@@ -1,0 +1,11 @@
+const fs=require('fs'),assert=require('assert'),path=require('path');
+const {chromium}=require(process.env.CAD_QA_PLAYWRIGHT||path.resolve(__dirname,'../../p0323-esti-mate-maintenance-frontend/node_modules/playwright'));
+(async()=>{const browser=await chromium.launch({executablePath:process.env.CAD_QA_CHROME||'C:/Program Files/Google/Chrome/Application/chrome.exe',headless:true,args:['--headless=new','--use-gl=angle','--use-angle=swiftshader','--enable-unsafe-swiftshader']});
+try{const page=await browser.newPage({viewport:{width:1440,height:900}}),errors=[];page.on('pageerror',e=>errors.push(e.message));
+await page.goto('http://127.0.0.1:8101/');await page.locator('#status').filter({hasText:'"ready":true'}).waitFor({timeout:120000});
+const loaded=JSON.parse(await page.locator('#status').innerText());assert.equal(loaded.layers,78);await page.screenshot({path:'out/ecs-three-full.png'});
+await page.locator('#text').click();const text=JSON.parse(await page.locator('#status').innerText());assert.deepEqual(text.lines,['SMALL REV','TRIANGLE FOR','PAPERSPACE']);assert(Math.abs(text.inkWidth-10439.290586630288)<1);await page.screenshot({path:'out/ecs-three-text.png'});
+await page.locator('#snap').click();await page.locator('canvas').click({position:{x:720,y:380}});const snap=JSON.parse(await page.locator('#status').innerText());assert.equal(snap.found,true);await page.screenshot({path:'out/ecs-three-snap.png'});
+await page.locator('#capture').click();await page.locator('#status').filter({hasText:'"captured":true'}).waitFor({timeout:120000});const capture=JSON.parse(await page.locator('#status').innerText());assert.deepEqual(errors,[]);
+const result={url:page.url(),source:'ECS Symbols & Layers-init.dwg',loaded,text,snap,capture,errors,scope:'Standalone bridge QA; production frontend and PDF registration not verified'};fs.writeFileSync('out/view-browser-result.json',JSON.stringify(result,null,2));console.log(JSON.stringify(result));
+}finally{await browser.close();}})().catch(e=>{console.error(e);process.exitCode=1;});

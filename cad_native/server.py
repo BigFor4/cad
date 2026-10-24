@@ -22,11 +22,15 @@ from urllib.parse import parse_qs, urlsplit
 import uuid
 
 from .__main__ import write_json
+from .binary import DwgError
 from .versions import READABLE, VERSIONS, capabilities
+from .conversion import ConversionError, FORMATS, READERS, preflight, sniff
+from .view import strict_json
 
 ARTIFACTS = {'drawing.json': 'application/json', 'layers.json': 'application/json',
              'blocks.json': 'application/json', 'inserts.json': 'application/json',
              'report.json': 'application/json', 'preview.svg': 'image/svg+xml'}
+ARTIFACTS.update({'output.svg':'image/svg+xml','output.dxf':'image/vnd.dxf','view.cadview':'application/octet-stream','metrics.json':'application/json'})
 JOB_ID = re.compile(r'^[0-9a-f]{32}$')
 ROOT = Path(__file__).resolve().parents[1]
 DOCS = {
@@ -97,6 +101,15 @@ class Store:
     def save(self, record):
         write_json(self.job_dir(record['id'])/'job.json', record)
 
+    def document(self, source_id):
+        if not JOB_ID.fullmatch(source_id):raise ApiError(404,'NOT_FOUND','Source version not found')
+        path=self.root/'documents'/source_id/'document.json'
+        try:return json.loads(path.read_text(encoding='utf-8'))
+        except FileNotFoundError:raise ApiError(404,'NOT_FOUND','Source version not found')
+
+    def source_path(self, document):
+        return self.root/'documents'/document['sourceVersionId']/document['filename']
+
     def work(self):
         while True:
             job_id = self.pending.get()
@@ -123,10 +136,12 @@ class Store:
         directory = self.job_dir(job_id)
         record.update(status='running', startedAt=now())
         self.save(record)
-        command = [sys.executable, '-m', 'cad_native', 'read', str(directory/'source.dwg'),
-                   '--out', str(directory/'artifacts')]
-        if record['svgPreview']:
-            command.append('--svg')
+        if record.get('kind')=='conversion':
+            source=self.source_path(self.document(record['sourceVersionId']))
+            command=[sys.executable,'-m','cad_native','convert','--input',str(source),'--request',str(directory/'request.json'),'--out',str(directory/'artifacts'),'--expected-sha256',record['sourceSha256']]
+        else:
+            command = [sys.executable, '-m', 'cad_native', 'read', str(directory/'source.dwg'),'--out', str(directory/'artifacts')]
+            if record['svgPreview']:command.append('--svg')
         with (directory/'worker.log').open('wb') as log:
             child = subprocess.Popen(command, cwd=Path(__file__).resolve().parents[1],
                                      stdout=log, stderr=subprocess.STDOUT,
@@ -141,8 +156,10 @@ class Store:
                     break
         if failure or child.returncode:
             record.update(status='failed', error={
-                'code': failure or 'NATIVE_READ_FAILED',
+                'code': failure or ('CONVERSION_FAILED' if record.get('kind')=='conversion' else 'NATIVE_READ_FAILED'),
                 'message': 'Native read did not finish successfully. Check worker.log on server.'})
+            diagnostic=directory/'artifacts'/'failure.json'
+            if diagnostic.is_file() and not failure:record['error']=json.loads(diagnostic.read_text(encoding='utf-8'))
         else:
             record.update(status='succeeded', complete=False, autocadComparisonVerified=False,
                           artifacts=[{'name': name, 'contentType': mime,
@@ -218,6 +235,10 @@ class Handler(BaseHTTPRequestHandler):
             self.upload(parse_qs(url.query, keep_blank_values=True))
             return
         parts = url.path.strip('/').split('/')
+        if self.command=='POST' and url.path=='/v1/documents':self.upload_document(parse_qs(url.query,keep_blank_values=True));return
+        if self.command=='POST' and url.path in ('/v1/conversions/preflight','/v1/conversions'):self.conversion(url.path.endswith('/preflight'));return
+        if self.command=='GET' and len(parts)==3 and parts[:2]==['v1','documents']:
+            record=self.server.store.document(parts[2]);self.json_response(200,{k:v for k,v in record.items() if k!='filename'});return
         if self.command == 'GET' and len(parts) in (3, 5) and parts[:2] == ['v1', 'jobs']:
             record = self.server.store.get(parts[2])
             if len(parts) == 3:
@@ -241,6 +262,61 @@ class Handler(BaseHTTPRequestHandler):
                     shutil.copyfileobj(stream, self.wfile, length=1024*1024)
                 return
         raise ApiError(404, 'NOT_FOUND', 'Route not implemented')
+
+    def content_length(self, limit):
+        values=self.headers.get_all('Content-Length',[])
+        if self.headers.get('Transfer-Encoding') or len(values)!=1 or not values[0].isdigit():raise ApiError(411,'CONTENT_LENGTH_REQUIRED','One fixed Content-Length is required')
+        value=int(values[0])
+        if not 0<value<=limit:raise ApiError(413,'INPUT_LIMIT_EXCEEDED','Request size outside configured limit')
+        return value
+
+    def upload_document(self, options):
+        if set(options)!={'formatForm'} or len(options['formatForm'])!=1 or options['formatForm'][0] not in FORMATS:raise ApiError(400,'INVALID_FORMAT_PAIR','Exactly one formatForm query key is required')
+        source_format=options['formatForm'][0]
+        if source_format not in READERS:raise ApiError(422,'UNSUPPORTED_CONVERSION','Source reader is not implemented')
+        if self.headers.get_content_type()!='application/octet-stream':raise ApiError(415,'UNSUPPORTED_MEDIA_TYPE','Send raw file or CADVIEW packet bytes')
+        store=self.server.store;length=self.content_length(store.max_upload)
+        if not store.slots.acquire(blocking=False):raise ApiError(429,'QUEUE_FULL','Upload/conversion queue is full')
+        source_id=uuid.uuid4().hex;directory=store.root/'documents'/source_id;ready=False
+        try:
+            directory.mkdir(parents=True)
+            filename='source'+{'DWG':'.dwg','DXF':'.dxf','THREEJSVIEW':'.cadview'}[source_format]
+            path=directory/filename;remaining=length
+            import hashlib
+            digest=hashlib.sha256()
+            with path.open('xb') as stream:
+                while remaining:
+                    chunk=self.rfile.read(min(1024*1024,remaining))
+                    if not chunk:raise ApiError(400,'TRUNCATED_UPLOAD','Upload ended early')
+                    stream.write(chunk);digest.update(chunk);remaining-=len(chunk)
+            if sniff(path)!=source_format:raise ApiError(422,'SOURCE_FORMAT_MISMATCH','Declared source does not match file/manifest')
+            record={'sourceVersionId':source_id,'formatForm':source_format,'filename':filename,'bytes':length,'sha256':digest.hexdigest(),'createdAt':now(),'immutable':True}
+            write_json(directory/'document.json',record);ready=True
+            self.json_response(201,{k:v for k,v in record.items() if k!='filename'})
+        finally:
+            store.slots.release()
+            if not ready and directory.is_relative_to(store.root/'documents') and directory.is_dir():shutil.rmtree(directory)
+
+    def conversion(self, check_only):
+        if self.headers.get_content_type()!='application/json':raise ApiError(415,'UNSUPPORTED_MEDIA_TYPE','Send JSON conversion options')
+        length=self.content_length(65536)
+        try:request=strict_json(self.rfile.read(length))
+        except (ValueError,UnicodeError,DwgError):raise ApiError(400,'INVALID_JSON','Invalid/duplicate-key/non-finite JSON')
+        assessment=preflight(request)
+        store=self.server.store;source=store.document(request['sourceVersionId'])
+        if source['formatForm']!=request['formatForm']:raise ApiError(422,'SOURCE_FORMAT_MISMATCH','formatForm does not match immutable source')
+        if check_only:self.json_response(200,{**assessment,'sourceVersionId':source['sourceVersionId']});return
+        if not store.slots.acquire(blocking=False):raise ApiError(429,'QUEUE_FULL','Worker queue is full')
+        job_id=uuid.uuid4().hex;directory=store.job_dir(job_id);queued=False
+        try:
+            directory.mkdir();write_json(directory/'request.json',request)
+            record={'id':job_id,'kind':'conversion','status':'queued','createdAt':now(),'sourceVersionId':source['sourceVersionId'],'sourceSha256':source['sha256'],
+                'formatForm':request['formatForm'],'formatTo':request['formatTo'],'complete':False,'autocadComparisonVerified':False,'statusUrl':f'/v1/jobs/{job_id}'}
+            store.save(record);store.pending.put(job_id);queued=True;self.json_response(202,record)
+        finally:
+            if not queued:
+                store.slots.release()
+                if directory.is_dir():shutil.rmtree(directory)
 
     def upload(self, options):
         if set(options)-{'svg'} or options.get('svg', ['false']) not in (['true'], ['false']):
@@ -302,6 +378,9 @@ class Handler(BaseHTTPRequestHandler):
         except ApiError as error:
             self.close_connection = True
             self.json_response(error.status, {'error': {'code': error.code, 'message': error.message}})
+        except ConversionError as error:
+            self.close_connection=True
+            self.json_response(error.status,{'error':{'code':error.code,'message':str(error)}})
         except (BrokenPipeError, ConnectionResetError, TimeoutError):
             self.close_connection = True
         except Exception:

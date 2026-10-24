@@ -120,8 +120,12 @@ class R21Container(Container):
     def read(self,name):
         if name in self._cache:return self._cache[name]
         s=self.sections[name]
-        if s['encrypted']:
+        if s['encrypted'] == 1:
             raise DwgError(f'Encrypted R21 section: {name}')
+        if s['encrypted'] not in (0, 2):
+            raise DwgError(f'Invalid R21 section encryption enum: {name}')
+        # Enum 2 is unspecified/unknown, not proof of password encryption.
+        # Decode normally, but every RS/CRC64/expanded checksum below remains mandatory.
         output=bytearray(s['size']);spans=[]
         for p in s['pages']:
             address,allocated=self.pages[p['pageId']]

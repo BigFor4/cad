@@ -59,8 +59,8 @@ class ApiTests(unittest.TestCase):
         connection.close()
         status, runtime = self.request('GET', '/openapi.json', auth=False)
         self.assertEqual(status, 200)
-        self.assertEqual(sum(len(methods) for methods in runtime['paths'].values()), 6)
-        self.assertNotIn('/v1/conversions', runtime['paths'])
+        self.assertEqual(sum(len(methods) for methods in runtime['paths'].values()), 10)
+        self.assertEqual(runtime['paths']['/v1/conversions']['post']['x-implementation-status'],'implemented-subset')
         status, proposal = self.request('GET', '/openapi-proposal.json', auth=False)
         self.assertEqual(status, 200)
         schema = proposal['paths']['/v1/conversions']['post']['requestBody']['content']['application/json']['schema']
@@ -69,7 +69,7 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(schema['properties']['formatForm']['enum'], keys)
         self.assertEqual(schema['required'], ['sourceVersionId', 'formatForm', 'formatTo'])
         self.assertNotIn('targetFormat', schema['properties'])
-        self.assertEqual(self.request('POST', '/v1/conversions', b'{}')[0], 404)
+        self.assertEqual(self.request('POST', '/v1/conversions', b'{}')[0], 415)
 
     def test_recognition_is_not_decode_support(self):
         status, result = self.request('POST', '/v1/drawings', b'AC1027'+b'\0'*100)
@@ -118,6 +118,34 @@ class ApiTests(unittest.TestCase):
     def test_second_instance_cannot_change_active_jobs(self):
         with self.assertRaisesRegex(RuntimeError, 'already owns'):
             Store(self.temp.name)
+
+    def test_format_pair_document_job_and_only_requested_output(self):
+        snapshot={'schemaVersion':'threejsview-snapshot-v1','units':{'unit':'mm'},
+            'layers':[{'id':'L','name':'Layer'}],'objects':[{'id':'edge','kind':'LineSegments','layerId':'L','positions':[0,0,0,3,4,0]}]}
+        status,source=self.request('POST','/v1/documents?formatForm=THREEJSVIEW',json.dumps(snapshot).encode())
+        self.assertEqual(status,201)
+        body={'sourceVersionId':source['sourceVersionId'],'formatForm':'THREEJSVIEW','formatTo':'SVG'}
+        headers={'Content-Type':'application/json'}
+        status,assessment=self.request('POST','/v1/conversions/preflight',json.dumps(body).encode(),headers=headers)
+        self.assertEqual(status,200)
+        status,job=self.request('POST','/v1/conversions',json.dumps(body).encode(),headers=headers)
+        self.assertEqual(status,202)
+        deadline=time.monotonic()+10
+        while time.monotonic()<deadline:
+            _,state=self.request('GET',job['statusUrl'])
+            if state['status'] in ('failed','succeeded'):break
+            time.sleep(.05)
+        self.assertEqual(state['status'],'succeeded',state)
+        self.assertEqual({a['name'] for a in state['artifacts']},{'output.svg','metrics.json','report.json'})
+        status,report=self.request('GET',job['statusUrl']+'/artifacts/report.json')
+        self.assertEqual(status,200)
+        self.assertEqual(report['metrics']['layers'][0]['totalLength3d'],5.)
+        status,error=self.request('POST','/v1/conversions',json.dumps({**body,'formatTo':'DWG'}).encode(),headers=headers)
+        self.assertEqual(status,422);self.assertEqual(error['error']['code'],'UNSUPPORTED_CONVERSION')
+        status,error=self.request('POST','/v1/conversions',json.dumps({**body,'targetFormat':'SVG'}).encode(),headers=headers)
+        self.assertEqual(status,400)
+        status,error=self.request('POST','/v1/conversions',json.dumps({**body,'formatForm':'DXF'}).encode(),headers=headers)
+        self.assertEqual(status,422);self.assertEqual(error['error']['code'],'SOURCE_FORMAT_MISMATCH')
 
 
 if __name__ == '__main__':

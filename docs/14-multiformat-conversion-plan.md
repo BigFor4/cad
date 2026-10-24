@@ -27,7 +27,7 @@ Kết quả probe chỉ đọc, không thay file:
 - 8 DWG mới AC1021: reader dừng với `Encrypted R21 section: AcDb:FileDepList`. Ví dụ metric có section flag `2`, trong khi header security bytes 24–27 bằng zero. Code hiện từ chối mọi nonzero flag. Đây là điểm cần sửa/kiểm chứng, **chưa kết luận file có password hoặc file hỏng**. Work package phải đối chiếu enum 0/1/2 với đặc tả R2007, kiểm checksum và phân biệt metadata opaque với dữ liệu thực sự được mã hóa; không bỏ qua section để báo fully verified.
 - `blocks_and_tables.dwf`: signature `(DWF V06.00)`, ZIP 18 entries, 345.938 bytes sau giải nén. Đã đọc và kiểm CRC toàn bộ entry, không extract ra filesystem. Có **2 sheet** “Blocks and Tables - Imperial” và “Blocks and Tables - Metric”, **4 W2D resources**, PNG thumbnails, font resources và markup XML. Chưa giải mã W2D geometry; mở ZIP/đọc manifest chưa phải hỗ trợ DWF conversion.
 
-Danh sách từng file và SHA256: [expanded corpus](validation/2026-10-24-expanded-corpus.json), [bảng phân loại](15-expanded-corpus-assessment.md). Sau probe SHA256 cả 28 input CAD khớp ban đầu. CTB/PC3 là tài nguyên plot riêng, cần khảo sát để đạt print fidelity; không mặc định đã giải mã.
+Danh sách từng file và SHA256: [expanded corpus](validation/2026-10-24-expanded-corpus.json), [bảng phân loại](finish/15-expanded-corpus-assessment.md). Sau probe SHA256 cả 28 input CAD khớp ban đầu. CTB/PC3 là tài nguyên plot riêng, cần khảo sát để đạt print fidelity; không mặc định đã giải mã.
 
 ## 3. Kết luận nghiên cứu và hệ quả thiết kế
 

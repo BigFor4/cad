@@ -25,6 +25,6 @@ ECS có 32.289 occurrence; còn MULTILEADER chưa hỗ trợ ở native modelspa
 
 Đã chạy 16 unit tests thành công. Đã xem SVG ECS bằng trình duyệt để kiểm tra bố cục tổng thể; chưa dùng AutoCAD OPEN/AUDIT, so sánh ảnh độc lập hoặc kiểm tra DWG writer.
 
-Chi tiết hash, object types, checksum counts, thời gian và graph issues: [báo cáo máy đọc được](validation/2026-10-24-corpus.json). Cách chạy và giới hạn: [reader-0.1](10-reader.md).
+Chi tiết hash, object types, checksum counts, thời gian và graph issues: [báo cáo máy đọc được](../validation/2026-10-24-corpus.json). Cách chạy và giới hạn: [reader-0.1](../10-reader.md).
 
 Ưu tiên tiếp theo theo plan: xử lý các biến thể native còn partial trong LSX; REGION/ACIS/WIPEOUT/MULTILEADER; bổ sung XREF bị thiếu; kiểm chứng tọa độ/rotation/scale/draw order/fonts với AutoCAD độc lập; sau đó mới nâng mức fidelity, mở HTTP API và triển khai writer theo các gate riêng.

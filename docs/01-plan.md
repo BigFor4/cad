@@ -6,7 +6,7 @@ Ngày lập: 24/10/2026, Asia/Bangkok. Đây là ước lượng kỹ thuật, c
 
 Cập nhật sau implementation/corpus: [roadmap 13 mã header](12-version-roadmap.md) điều chỉnh thứ tự phát triển theo các codec đã có. Hiện có reader một phần AC1021/24/32 và [HTTP adapter](13-running-service.md); AC1015 trong baseline bên dưới chưa được triển khai. Python stdlib đang là core thực tế; C++ chỉ chọn sau profiling. Các mốc dưới đây là kế hoạch gốc, không phải trạng thái runtime hiện tại.
 
-Phạm vi mới theo yêu cầu bổ sung: [kế hoạch DWG/DXF/DWF/DWFx/SVG](14-multiformat-conversion-plan.md) và [đánh giá 28 file CAD local](15-expanded-corpus-assessment.md). Các hướng chuyển đổi mới vẫn là kế hoạch, chưa có codec/writer runtime tương ứng.
+Phạm vi mới theo yêu cầu bổ sung: [kế hoạch DWG/DXF/DWF/DWFx/SVG](14-multiformat-conversion-plan.md) và [đánh giá 28 file CAD local](finish/15-expanded-corpus-assessment.md). Các hướng chuyển đổi mới vẫn là kế hoạch, chưa có codec/writer runtime tương ứng.
 
 Phạm vi mới nhất: [PDF vector, ma trận 6 format/30 hướng và xuất theo key](16-vector-pdf-and-universal-conversion-plan.md). Mỗi request gửi một `formatTo` và chỉ xuất đúng định dạng đó. PDF là input/output chính trong plan mới, chưa phải capability của service hiện tại.
 

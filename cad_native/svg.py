@@ -6,17 +6,19 @@ import json
 import math
 import re
 from .geometry import multiply, ocs, translate, transform, cross, normalize
+from .text_layout import layout
 
 
 def number(v):
     return format(v,'.15g')
 
 
-def color(style):
+def color(style,paper=False):
     rgb = style.get('resolvedRgb',style.get('rgb'))
     if rgb is not None:
         return f'#{rgb & 0xFFFFFF:06x}'
     aci = style.get('resolvedAci',style.get('aci',7))
+    if paper and aci==7:return '#000000'
     basic = ['#ffffff','#ff0000','#ffff00','#00ff00','#00ffff','#0000ff','#ff00ff','#ffffff','#808080','#c0c0c0']
     if 0<=aci<10:
         return basic[aci]
@@ -36,11 +38,12 @@ def plain_text(text):
     return text.replace('{','').replace('}','')
 
 
-def preview(report, destination):
+def preview(report, destination, paper=False, tolerance=1.):
     documents={doc['source']['sha256']:doc for doc in [report,*report.get('xrefDrawings',[])]}
     object_maps={key:{v['handle']:v for v in doc['objects']} for key,doc in documents.items()}
     layer_maps={key:{v['handle']:v for v in doc['layers']} for key,doc in documents.items()}
     fragments, points, omitted = [], [], {}
+    text_issues={}
 
     def record_points(matrix, values):
         points.extend(transform(matrix,p)[:2] for p in values)
@@ -63,7 +66,7 @@ def preview(report, destination):
         z = (g.get('center') or (g.get('vertices') or [[0,0,0]])[0])[2] if kind in ('CIRCLE','ARC','LWPOLYLINE','POLYLINE_2D','SOLID','TRACE') else g.get('elevation',0.)
         affine = [matrix[0],matrix[4],matrix[1],matrix[5],matrix[3]+matrix[2]*z,matrix[7]+matrix[6]*z]
         attributes = f'data-cad-entity-id="{entity["handle"]}" data-cad-occurrence="{html.escape(occurrence["occurrenceId"],quote=True)}" data-cad-layer="{html.escape(layers.get(occurrence["effectiveLayerHandle"],{}).get("name",""),quote=True)}"'
-        stroke = color(occurrence['style'])
+        stroke = color(occurrence['style'],paper)
         transform_attr = 'matrix('+ ' '.join(number(x) for x in affine)+')'
         common = f'{attributes} stroke="{stroke}" fill="none" stroke-width="1" vector-effect="non-scaling-stroke"'
         shape = None
@@ -146,18 +149,33 @@ def preview(report, destination):
                 orientation=(x[0],y[0],normal[0],0.,x[1],y[1],normal[1],0.,x[2],y[2],normal[2],0.,0.,0.,0.,1.)
             else:
                 c,s=math.cos(g.get('rotation',0.)),math.sin(g.get('rotation',0.))
-                width=g.get('widthFactor',1.)
-                orientation=(c*width,-s,0.,0.,s*width,c,0.,0.,0.,0.,1.,0.,0.,0.,0.,1.)
+                orientation=(c,-s,0.,0.,s,c,0.,0.,0.,0.,1.,0.,0.,0.,0.,1.)
             tm=multiply(multiply(matrix,translate(insertion)),orientation)
             at=[tm[0],tm[4],-tm[1],-tm[5],tm[3],tm[7]]
-            text=plain_text(g['text']);height=g['height']
-            anchor='middle' if g.get('horizontalAlign')==1 else ('end' if g.get('horizontalAlign')==2 else 'start')
-            lines=text.splitlines() or ['']
-            spans=''.join(f'<tspan x="0" dy="{number(height*1.2) if i else "0"}">{html.escape(line)}</tspan>' for i,line in enumerate(lines))
-            shape=f'<text {attributes} data-render-status="approximate-font-layout" fill="{stroke}" font-size="{number(height)}" text-anchor="{anchor}" transform="matrix({" ".join(number(x) for x in at)})">{spans}</text>'
-            record_points(tm,[[0.,0.,0.],[height*max(map(len,lines))*.65,-height*len(lines)*1.2,0.]])
+            text_layout=layout(g,object_maps[source].get(entity.get('styleHandle'),{}))
+            for code in text_layout['issues']:text_issues[code]=text_issues.get(code,0)+1
+            spans=[]
+            for line in text_layout['lines']:
+                for char in line:
+                    family=html.escape(char['family'],quote=True)
+                    spans.append(f'<tspan x="{number(char["x"])}" y="{number(-char["y"])}" font-family="{family}" font-size="{number(char["fontSize"])}" font-weight="{700 if char["bold"] else 400}" font-style="{"italic" if char["italic"] else "normal"}" textLength="{number(char["glyphAdvance"]/char["tracking"])}" lengthAdjust="spacingAndGlyphs">{html.escape(char["char"])}</tspan>')
+            shape=f'<text {attributes} data-render-status="font-metrics-layout" data-font-status="{text_layout["fontStatus"]}" fill="{stroke}" transform="matrix({" ".join(number(x) for x in at)})">{"".join(spans)}</text>'
+            for line in text_layout['lines']:
+                for char in line:
+                    record_points(tm,[[char['x'],char['y']-char['height']*.3,0.],[char['x']+char['advance'],char['y']+char['height'],0.]])
         elif kind=='POINT':
             p=transform(matrix,g['point']);points.append(p[:2]);shape=f'<circle {attributes} fill="{stroke}" cx="{number(p[0])}" cy="{number(p[1])}" r="1"/>'
+        elif kind in ('ELLIPSE','MESH'):
+            from .scene import primitive
+            p=primitive({'id':entity['handle'],'geometry':g,'matrix':matrix},tolerance)
+            shapes=[]
+            for path in p['paths']:
+                points.extend(v[:2] for v in path)
+                shapes.append(f'<path {common} d="M'+ ' L'.join(f'{number(v[0])} {number(v[1])}' for v in path)+'"/>')
+            for path in p['fills']:
+                points.extend(v[:2] for v in path)
+                shapes.append(f'<path {attributes} fill="{stroke}" d="M'+ ' L'.join(f'{number(v[0])} {number(v[1])}' for v in path)+' Z"/>')
+            shape=''.join(shapes)
         else:
             omitted[kind]=omitted.get(kind,0)+1
         if shape:
@@ -168,7 +186,8 @@ def preview(report, destination):
     xmax,ymax=max(p[0] for p in points),max(p[1] for p in points)
     margin=max(xmax-xmin,ymax-ymin,1.)*.02
     box=[xmin-margin,-ymax-margin,max(xmax-xmin,1.)+2*margin,max(ymax-ymin,1.)+2*margin]
-    metadata={'sourceSha256':report['source']['sha256'],'engineBuild':report['engineBuild'],'complete':False,'autocadComparisonVerified':False,'omittedVisibleOccurrences':omitted,'limitations':report['limitations']}
-    document=f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="{" ".join(number(v) for v in box)}" width="1600" height="1000"><title>Partial native DWG preview — AutoCAD parity not verified</title><metadata>{html.escape(json.dumps(metadata))}</metadata><rect x="{number(box[0])}" y="{number(box[1])}" width="{number(box[2])}" height="{number(box[3])}" fill="#1e1e1e"/><g transform="scale(1,-1)">'+''.join(fragments)+'</g></svg>'
+    metadata={'sourceSha256':report['source']['sha256'],'engineBuild':report['engineBuild'],'complete':False,'autocadComparisonVerified':False,'omittedVisibleOccurrences':omitted,'textIssues':text_issues,'limitations':report['limitations']}
+    background='#ffffff' if paper else '#1e1e1e'
+    document=f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="{" ".join(number(v) for v in box)}" width="1600" height="1000"><title>Partial CAD preview — independent parity not verified</title><metadata>{html.escape(json.dumps(metadata))}</metadata><rect x="{number(box[0])}" y="{number(box[1])}" width="{number(box[2])}" height="{number(box[3])}" fill="{background}"/><g transform="scale(1,-1)">'+''.join(fragments)+'</g></svg>'
     destination.write_text(document,encoding='utf-8')
-    return {'renderedShapes':len(fragments),'omittedVisibleOccurrences':omitted,'complete':False,'viewBox':box}
+    return {'renderedShapes':len(fragments),'omittedVisibleOccurrences':omitted,'textIssues':text_issues,'complete':False,'viewBox':box}

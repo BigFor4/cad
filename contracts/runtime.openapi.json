@@ -252,7 +252,11 @@
                 "blocks.json",
                 "inserts.json",
                 "report.json",
-                "preview.svg"
+                "preview.svg",
+                "output.svg",
+                "output.dxf",
+                "view.cadview",
+                "metrics.json"
               ]
             }
           }
@@ -355,6 +359,548 @@
           },
           "422": {
             "description": "Invalid or unsupported DWG",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Queue full",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/documents": {
+      "post": {
+        "operationId": "uploadDocument",
+        "summary": "Upload immutable DWG, ASCII DXF or CADVIEW snapshot",
+        "x-implementation-status": "implemented-subset",
+        "parameters": [
+          {
+            "name": "formatForm",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "DWG",
+                "DXF",
+                "DWF",
+                "DWFx",
+                "SVG",
+                "PDF",
+                "THREEJSVIEW"
+              ]
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/octet-stream": {
+              "schema": {
+                "type": "string",
+                "format": "binary"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Immutable source version",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid format key",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true
+                }
+              }
+            }
+          },
+          "411": {
+            "description": "Content-Length required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Too large",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "Raw bytes required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Reader unsupported or source mismatch",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Queue full",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/documents/{sourceVersionId}": {
+      "get": {
+        "operationId": "getDocument",
+        "summary": "Read immutable source metadata",
+        "x-implementation-status": "implemented",
+        "parameters": [
+          {
+            "name": "sourceVersionId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{32}$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Source metadata",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/conversions/preflight": {
+      "post": {
+        "summary": "Preflight one requested target",
+        "operationId": "runtimePreflight",
+        "x-implementation-status": "implemented-subset",
+        "description": "DWG/ASCII DXF/THREEJSVIEW -> SVG/ASCII DXF/THREEJSVIEW geometry subset. Other routes and strict-native return 422. No fallback. Preflight checks routing/options, not complete content fidelity.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "sourceVersionId",
+                  "formatForm",
+                  "formatTo"
+                ],
+                "properties": {
+                  "sourceVersionId": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "formatForm": {
+                    "type": "string",
+                    "enum": [
+                      "DWG",
+                      "DXF",
+                      "DWF",
+                      "DWFx",
+                      "SVG",
+                      "PDF",
+                      "THREEJSVIEW"
+                    ],
+                    "description": "Declared source format, validated against uploaded bytes or viewport snapshot."
+                  },
+                  "formatTo": {
+                    "type": "string",
+                    "enum": [
+                      "DWG",
+                      "DXF",
+                      "DWF",
+                      "DWFx",
+                      "SVG",
+                      "PDF",
+                      "THREEJSVIEW"
+                    ],
+                    "description": "Exactly one requested output format."
+                  },
+                  "mode": {
+                    "type": "string",
+                    "enum": [
+                      "geometry",
+                      "presentation",
+                      "strict-native"
+                    ]
+                  },
+                  "targetOptions": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                      "paper": {
+                        "type": "boolean",
+                        "default": true
+                      },
+                      "version": {
+                        "type": "string",
+                        "enum": [
+                          "AC1024"
+                        ]
+                      },
+                      "profile": {
+                        "type": "string",
+                        "enum": [
+                          "static-2d-subset",
+                          "ascii-ac1024-geometry-subset",
+                          "diagnostic-analytic-0.1"
+                        ]
+                      },
+                      "curveTolerance": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "required": [
+                          "value",
+                          "unit"
+                        ],
+                        "properties": {
+                          "value": {
+                            "type": "number",
+                            "exclusiveMinimum": 0
+                          },
+                          "unit": {
+                            "type": "string"
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              },
+              "example": {
+                "sourceVersionId": "replace-with-upload-id",
+                "formatForm": "DWG",
+                "formatTo": "THREEJSVIEW",
+                "targetOptions": {
+                  "profile": "diagnostic-analytic-0.1"
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Route/options ready (partial)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "INVALID_FORMAT_PAIR or INVALID_TARGET_OPTIONS",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "SOURCE_FORMAT_MISMATCH, VIEW_SNAPSHOT_INVALID, UNSUPPORTED_CONVERSION or calibration/coverage issue",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Source not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Queue full",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/conversions": {
+      "post": {
+        "summary": "Convert one formatForm to one formatTo",
+        "operationId": "runtimeConvert",
+        "x-implementation-status": "implemented-subset",
+        "description": "DWG/ASCII DXF/THREEJSVIEW -> SVG/ASCII DXF/THREEJSVIEW geometry subset. Other routes and strict-native return 422. No fallback. Preflight checks routing/options, not complete content fidelity.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "sourceVersionId",
+                  "formatForm",
+                  "formatTo"
+                ],
+                "properties": {
+                  "sourceVersionId": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "formatForm": {
+                    "type": "string",
+                    "enum": [
+                      "DWG",
+                      "DXF",
+                      "DWF",
+                      "DWFx",
+                      "SVG",
+                      "PDF",
+                      "THREEJSVIEW"
+                    ],
+                    "description": "Declared source format, validated against uploaded bytes or viewport snapshot."
+                  },
+                  "formatTo": {
+                    "type": "string",
+                    "enum": [
+                      "DWG",
+                      "DXF",
+                      "DWF",
+                      "DWFx",
+                      "SVG",
+                      "PDF",
+                      "THREEJSVIEW"
+                    ],
+                    "description": "Exactly one requested output format."
+                  },
+                  "mode": {
+                    "type": "string",
+                    "enum": [
+                      "geometry",
+                      "presentation",
+                      "strict-native"
+                    ]
+                  },
+                  "targetOptions": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                      "paper": {
+                        "type": "boolean",
+                        "default": true
+                      },
+                      "version": {
+                        "type": "string",
+                        "enum": [
+                          "AC1024"
+                        ]
+                      },
+                      "profile": {
+                        "type": "string",
+                        "enum": [
+                          "static-2d-subset",
+                          "ascii-ac1024-geometry-subset",
+                          "diagnostic-analytic-0.1"
+                        ]
+                      },
+                      "curveTolerance": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "required": [
+                          "value",
+                          "unit"
+                        ],
+                        "properties": {
+                          "value": {
+                            "type": "number",
+                            "exclusiveMinimum": 0
+                          },
+                          "unit": {
+                            "type": "string"
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              },
+              "example": {
+                "sourceVersionId": "replace-with-upload-id",
+                "formatForm": "DWG",
+                "formatTo": "THREEJSVIEW",
+                "targetOptions": {
+                  "profile": "diagnostic-analytic-0.1"
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Queued conversion job",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "INVALID_FORMAT_PAIR or INVALID_TARGET_OPTIONS",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "SOURCE_FORMAT_MISMATCH, VIEW_SNAPSHOT_INVALID, UNSUPPORTED_CONVERSION or calibration/coverage issue",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Source not found",
             "content": {
               "application/json": {
                 "schema": {

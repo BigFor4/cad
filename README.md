@@ -2,15 +2,15 @@
 
 Repo tự viết bộ đọc DWG và xuất SVG bằng Python standard library, chạy hoàn toàn local.
 
-Contract mới nhất: [formatForm → formatTo, nhận layer/mesh viewport và 42 hướng chuyển đổi](docs/19-viewport-input-and-format-pair-plan.md). Hai field đều nhận DWG/DXF/DWF/DWFx/SVG/PDF/THREEJSVIEW; một request chỉ xuất đúng một đích. Đây là plan, chưa có viewport conversion runtime.
+Contract mới nhất: [formatForm → formatTo, nhận layer/mesh viewport và 42 hướng chuyển đổi](docs/19-viewport-input-and-format-pair-plan.md). Một request chỉ xuất một đích. **Đã có runtime giới hạn cho nguồn DWG/DXF/THREEJSVIEW → đích SVG/DXF/THREEJSVIEW**; enum đủ 7 key nhưng codec chưa có trả 422. [Checklist đang làm/bước tiếp theo](docs/IMPLEMENTATION_STATUS.md) · [Các mốc hoàn tất](docs/finish/README.md).
 
-[Fidelity text/line/curve, THREEJSVIEW và snap](docs/17-fidelity-threejsview-and-api-plan.md) · [Test live browser theo layer](docs/18-live-fidelity-and-snap-test-plan.md). Docs UI cho API hiện có ở `http://127.0.0.1:8099/docs`, runtime OpenAPI `/openapi.json`, proposal `/openapi-proposal.json`; converter/snapshot API mới vẫn là kế hoạch.
+[Fidelity text/line/curve, THREEJSVIEW và snap](docs/17-fidelity-threejsview-and-api-plan.md) · [Test live browser theo layer](docs/18-live-fidelity-and-snap-test-plan.md). Docs UI có 10 operations tại `http://127.0.0.1:8099/docs`, runtime OpenAPI `/openapi.json`, proposal `/openapi-proposal.json`. [Cách gọi conversion API và bridge viewport](docs/20-conversion-runtime.md).
 
 [Thiết kế PDF vector](docs/16-vector-pdf-and-universal-conversion-plan.md) giữ baseline 6 document formats/30 hướng trước khi bổ sung viewport input; dùng plan 19 cho contract mới nhất. Đã kiểm cấu trúc mẫu PDF local; PDF codec vẫn là kế hoạch.
 
-Kế hoạch mở rộng mới: [DWG/DXF/DWF/DWFx/SVG và chuyển đổi hai chiều](docs/14-multiformat-conversion-plan.md), [đánh giá corpus bổ sung](docs/15-expanded-corpus-assessment.md). Thư mục hiện có 27 DWG + 1 DWF; probe mới phát hiện 8 DWG AC1021 chưa qua FileDepList. Đây là kết quả nghiên cứu trước implementation, chưa mở hỗ trợ runtime cho DXF/DWF/DWFx/SVG import hoặc các writer.
+Kế hoạch mở rộng mới: [DWG/DXF/DWF/DWFx/SVG và chuyển đổi hai chiều](docs/14-multiformat-conversion-plan.md), [audit lịch sử](docs/finish/15-expanded-corpus-assessment.md). Đã sửa FileDepList flag 2 và đọc inventory của 8 mẫu AC1021 trước đây bị từ chối; checksum vẫn được kiểm tra. Chưa có DWF/DWFx/PDF codecs hoặc SVG input.
 
-**Trạng thái ngày 24/10/2026: đã có reader CLI, HTTP adapter cho BE và SVG preview một phần.** Đã kiểm tra corpus 10 DWG AC1021/AC1024/AC1032. Chưa xác minh tương đương AutoCAD; chưa triển khai DWG writer hoặc SVG → DWG. 39 operations OpenAPI và canonical schema vẫn là thiết kế dự thảo, khác với adapter hiện tại. Repo Git local chưa có remote GitHub.
+**Trạng thái ngày 24/10/2026: reader và conversion subset chạy bằng Python stdlib.** ECS đã kiểm API, capture viewport, snap tĩnh, MTEXT Arial đậm xuống 3 dòng và vòng DXF bằng reader tự viết. Chưa xác minh tương đương AutoCAD; chưa có DWG writer. 39 operations OpenAPI/canonical schema cũ vẫn là dự thảo. Repo Git local chưa có remote GitHub.
 
 ## Chạy service cho BE
 
@@ -35,7 +35,7 @@ py -m unittest discover -s tests -v
 
 Kết quả đọc gồm `drawing.json`, `layers.json`, `blocks.json`, `inserts.json`, `report.json`; tùy chọn `--svg` thêm `preview.svg`. `inserts.json` chứa vị trí, rotation, scale, ma trận local → world và vị trí world cho từng occurrence. XREF chỉ được nạp trong resource root local. File nguồn không bị ghi lại.
 
-Chi tiết [reader và giới hạn](docs/10-reader.md), [kết quả từng file thật](docs/11-corpus-results.md). Trạng thái `partial` có nghĩa còn dữ liệu chưa hỗ trợ; exit code 0 không phải chứng nhận đủ thông tin như AutoCAD.
+Chi tiết [reader và giới hạn](docs/10-reader.md), [kết quả từng file thật](docs/finish/11-corpus-results.md). Trạng thái `partial` có nghĩa còn dữ liệu chưa hỗ trợ; exit code 0 không phải chứng nhận đủ thông tin như AutoCAD.
 
 ## Ràng buộc từ yêu cầu
 

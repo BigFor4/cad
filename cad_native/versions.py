@@ -10,6 +10,7 @@ READABLE = frozenset(('AC1021', 'AC1024', 'AC1032'))
 
 
 def capabilities():
+    from .conversion import FORMATS,READERS,WRITERS
     return {
         'engine': 'original-python-reader-0.1', 'complete': False,
         'autocadComparisonVerified': False,
@@ -21,4 +22,7 @@ def capabilities():
                        'svgPreview': True, 'strictExport': False, 'dwgWrite': False,
                        'svgToDwg': False, 'resourceUpload': False},
         'schemaVersion': 'reader-0.1',
+        'formatPairApi':True,'formatKeys':list(FORMATS),'sourceReaders':list(READERS),'targetWriters':list(WRITERS),
+        'conversionProfiles':{'SVG':'static-2d-subset','DXF':'ascii-ac1024-geometry-subset','THREEJSVIEW':'diagnostic-analytic-0.1'},
+        'routes':[{'formatForm':a,'formatTo':b,'implemented':a in READERS and b in WRITERS,'complete':False} for a in FORMATS for b in FORMATS if a!=b],
     }

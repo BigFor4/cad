@@ -1,5 +1,6 @@
 """Build the small implemented API contract separately from future conversion proposals."""
 import json
+import copy
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -35,7 +36,7 @@ def main():
             op['responses']['404'] = response('Not found', generic)
         if '{name}' in route:
             op['parameters'].append({'name': 'name', 'in': 'path', 'required': True,
-                'schema': {'type': 'string', 'enum': ['drawing.json', 'layers.json', 'blocks.json', 'inserts.json', 'report.json', 'preview.svg']}})
+                'schema': {'type': 'string', 'enum': ['drawing.json', 'layers.json', 'blocks.json', 'inserts.json', 'report.json', 'preview.svg','output.svg','output.dxf','view.cadview','metrics.json']}})
             op['responses']['409'] = response('MODEL_NOT_READY', generic)
             op['responses']['200'] = {'description': 'Artifact stream; SVG is partial', 'content': {
                 'application/json': {'schema': generic},
@@ -89,9 +90,34 @@ def main():
         'description': 'Design only. These routes have no conversion handlers. Do not execute against runtime.'},
         'x-implementation-status': 'planning-only', 'servers': [{'url': '/'}],
         'security': [{'InternalBearer': []}], 'components': {'securitySchemes': auth}, 'paths': proposal_paths}
+    runtime_schema=copy.deepcopy(conversion_schema)
+    runtime_schema['properties'].pop('calibration',None)
+    runtime_schema['properties'].pop('pageIds',None)
+    runtime_schema['properties'].pop('curveTolerance',None)
+    runtime_schema['properties']['targetOptions']={'type':'object','additionalProperties':False,'properties':{
+        'paper':{'type':'boolean','default':True},'version':{'type':'string','enum':['AC1024']},
+        'profile':{'type':'string','enum':['static-2d-subset','ascii-ac1024-geometry-subset','diagnostic-analytic-0.1']},
+        'curveTolerance':{'type':'object','additionalProperties':False,'required':['value','unit'],
+            'properties':{'value':{'type':'number','exclusiveMinimum':0},'unit':{'type':'string'}}}}}
+    runtime['paths']['/v1/documents']={'post':{'operationId':'uploadDocument','summary':'Upload immutable DWG, ASCII DXF or CADVIEW snapshot',
+        'x-implementation-status':'implemented-subset','parameters':[{'name':'formatForm','in':'query','required':True,'schema':{'type':'string','enum':keys}}],
+        'requestBody':{'required':True,'content':{'application/octet-stream':{'schema':{'type':'string','format':'binary'}}}},
+        'responses':{str(code):response(label,generic) for code,label in [(201,'Immutable source version'),(400,'Invalid format key'),(401,'Unauthorized'),(411,'Content-Length required'),(413,'Too large'),(415,'Raw bytes required'),(422,'Reader unsupported or source mismatch'),(429,'Queue full')]}}}
+    runtime['paths']['/v1/documents/{sourceVersionId}']={'get':{'operationId':'getDocument','summary':'Read immutable source metadata',
+        'x-implementation-status':'implemented','parameters':[{'name':'sourceVersionId','in':'path','required':True,'schema':{'type':'string','pattern':'^[0-9a-f]{32}$'}}],
+        'responses':{'200':response('Source metadata',generic),'401':response('Unauthorized',generic),'404':response('Not found',generic)}}}
+    for route in ('/v1/conversions/preflight','/v1/conversions'):
+        op=copy.deepcopy(proposal_paths[route]['post']);op['operationId']='runtime'+('Preflight' if route.endswith('preflight') else 'Convert')
+        op['x-implementation-status']='implemented-subset'
+        op['description']='DWG/ASCII DXF/THREEJSVIEW -> SVG/ASCII DXF/THREEJSVIEW geometry subset. Other routes and strict-native return 422. No fallback. Preflight checks routing/options, not complete content fidelity.'
+        op['requestBody']['content']['application/json']['schema']=runtime_schema
+        op['requestBody']['content']['application/json']['example']={'sourceVersionId':'replace-with-upload-id','formatForm':'DWG','formatTo':'THREEJSVIEW','targetOptions':{'profile':'diagnostic-analytic-0.1'}}
+        op['responses'].update({'401':response('Unauthorized',generic),'404':response('Source not found',generic),'429':response('Queue full',generic)})
+        op['responses']['200' if route.endswith('preflight') else '202']=response('Route/options ready (partial)' if route.endswith('preflight') else 'Queued conversion job',generic)
+        runtime['paths'][route]={'post':op}
     for name, value in [('runtime.openapi.json', runtime), ('conversion.proposal.openapi.json', proposal)]:
         (ROOT/'contracts'/name).write_text(json.dumps(value, ensure_ascii=False, indent=2)+'\n', encoding='utf-8')
-    print('Built runtime (6 operations) and proposal (2 planned operations) contracts.')
+    print('Built runtime (10 operations) and full-fidelity proposal contracts.')
 
 
 if __name__ == '__main__':

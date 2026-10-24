@@ -47,10 +47,10 @@ def main():
         'File LSX lớn nhất có 981.961 object và 877.536 occurrence; lượt audit này mất khoảng '+str(records[-1]['elapsedSeconds'])+' giây, không phải benchmark độc lập. Vẫn còn 1.671 object giải mã một phần và 58.656 object chưa hỗ trợ. Các occurrence còn thiếu gồm REGION, WIPEOUT, ARCALIGNEDTEXT, ACAD_TABLE và các biến thể LEADER/LWPOLYLINE/LINE/CIRCLE. Không dùng hình gần đúng để che những phần thiếu.', '',
         'ECS có 32.289 occurrence; còn MULTILEADER chưa hỗ trợ ở native modelspace. SVG còn bỏ qua một số type đã có JSON như ellipse, spline, leader, dimension và hatch phức tạp; không đánh đồng coverage JSON với coverage SVG.', '',
         'Đã chạy 16 unit tests thành công. Đã xem SVG ECS bằng trình duyệt để kiểm tra bố cục tổng thể; chưa dùng AutoCAD OPEN/AUDIT, so sánh ảnh độc lập hoặc kiểm tra DWG writer.', '',
-        'Chi tiết hash, object types, checksum counts, thời gian và graph issues: [báo cáo máy đọc được](validation/2026-10-24-corpus.json). Cách chạy và giới hạn: [reader-0.1](10-reader.md).', '',
+        'Chi tiết hash, object types, checksum counts, thời gian và graph issues: [báo cáo máy đọc được](../validation/2026-10-24-corpus.json). Cách chạy và giới hạn: [reader-0.1](../10-reader.md).', '',
         'Ưu tiên tiếp theo theo plan: xử lý các biến thể native còn partial trong LSX; REGION/ACIS/WIPEOUT/MULTILEADER; bổ sung XREF bị thiếu; kiểm chứng tọa độ/rotation/scale/draw order/fonts với AutoCAD độc lập; sau đó mới nâng mức fidelity, mở HTTP API và triển khai writer theo các gate riêng.', '',
     ]
-    (ROOT/'docs'/'11-corpus-results.md').write_text('\n'.join(lines), encoding='utf-8')
+    (ROOT/'docs'/'finish'/'11-corpus-results.md').write_text('\n'.join(lines), encoding='utf-8')
     print(f'Recorded {len(records)} files; source SHA256 unchanged for every file.')
 
 

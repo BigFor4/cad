@@ -1,6 +1,6 @@
 # Chạy HTTP reader service để BE gọi
 
-Giao diện tài liệu tự viết: `http://127.0.0.1:8099/docs`. Runtime OpenAPI tại `/openapi.json` mô tả 6 operations đang hoạt động; `/openapi-proposal.json` mô tả riêng 2 operations conversion dự kiến với 7 target keys. Docs có request console, cURL mẫu, upload raw DWG và job/artifact lookup. Bearer chỉ giữ trong memory; planned conversion không thể Execute. Không CDN hoặc dependency UI bên ngoài. Sinh lại contract bằng `py tools/build_runtime_docs.py`; đây không phải 39-operation full-service draft cũ.
+Giao diện tài liệu tự viết: `http://127.0.0.1:8099/docs`. Runtime OpenAPI tại `/openapi.json` mô tả **10 operations** đang hoạt động, gồm document upload/lookup và conversion preflight/submit. `/openapi-proposal.json` giữ riêng thiết kế đầy đủ chưa triển khai. Docs có request console, cURL, upload raw bytes, JSON conversion và job/artifact lookup; token chỉ giữ trong memory. Không CDN/dependency UI. Sinh lại bằng `py tools/build_runtime_docs.py`. [Hướng dẫn conversion và giới hạn từng profile](20-conversion-runtime.md).
 
 Đã kiểm docs UI desktop/mobile và upload/poll/report bằng `node tools/smoke_docs.cjs` với QA Playwright/Chrome có sẵn; xem [kế hoạch và evidence live QA](18-live-fidelity-and-snap-test-plan.md). Converter runtime vẫn chỉ cần Python stdlib.
 
@@ -30,6 +30,10 @@ py -m cad_native.server --host 127.0.0.1 --port 8099
 | GET | `/healthz`, `/readyz` | Kiểm server/worker thread đang sống; public, không parse DWG |
 | GET | `/v1/capabilities` | 13 header codes, 3 format có partial reader, limits và operations thật |
 | POST | `/v1/drawings?svg=true` | Upload raw DWG bytes; trả HTTP 202 cùng job ID/statusUrl |
+| POST | `/v1/documents?formatForm=DWG` | Upload source immutable; reader hiện có DWG/DXF/THREEJSVIEW |
+| GET | `/v1/documents/{sourceVersionId}` | Metadata nguồn và SHA256 |
+| POST | `/v1/conversions/preflight` | Kiểm cặp format/options, chưa kiểm toàn bộ nội dung |
+| POST | `/v1/conversions` | Chạy một formatForm → formatTo, trả HTTP 202 |
 | GET | `/v1/jobs/{jobId}` | `queued`, `running`, `succeeded`, `failed`; artifact URLs khi xong |
 | GET | `/v1/jobs/{jobId}/artifacts/{name}` | Stream artifact đã hoàn tất, whitelist filenames |
 
@@ -93,7 +97,7 @@ Job/source/artifacts/logs lưu trong `CAD_DATA_DIR/{id}/`. Khởi động lại 
 
 Lỗi HTTP trả `{error:{code,message}}`; đây là contract adapter nhỏ hơn draft. Các mã chính: 401 UNAUTHORIZED, 400 INVALID_OPTIONS/TRUNCATED_UPLOAD, 411 CONTENT_LENGTH_REQUIRED, 413 INPUT_LIMIT_EXCEEDED, 415 UNSUPPORTED_MEDIA_TYPE, 422 INVALID_DWG/UNSUPPORTED_DWG_VERSION, 429 QUEUE_FULL, 404 NOT_FOUND, 409 MODEL_NOT_READY. Lỗi parse sâu ở job: NATIVE_READ_FAILED, JOB_TIMEOUT, SERVICE_STOPPED, SERVICE_RESTARTED, WORKER_FAILED; chi tiết kỹ thuật lưu worker.log trên server, không trả filesystem path cho client.
 
-Health không đảm bảo disk còn dung lượng, file hợp lệ hay decoder đầy đủ. `complete=false`, `autocadComparisonVerified=false` được trả rõ; xem [coverage](11-corpus-results.md) và [roadmap](12-version-roadmap.md). Kiểm thử: `py -m unittest discover -s tests -v`; smoke thật qua `py tools/smoke_api.py --file "E1 - Standard/ECS Symbols & Layers-init.dwg"` khi server đang chạy.
+Health không đảm bảo disk còn dung lượng, file hợp lệ hay decoder đầy đủ. `complete=false`, `autocadComparisonVerified=false` được trả rõ; xem [coverage](finish/11-corpus-results.md) và [roadmap](12-version-roadmap.md). Kiểm thử: `py -m unittest discover -s tests -v`; smoke thật qua `py tools/smoke_api.py --file "E1 - Standard/ECS Symbols & Layers-init.dwg"` khi server đang chạy.
 
 ## Kết quả kiểm tra 24/10/2026
 

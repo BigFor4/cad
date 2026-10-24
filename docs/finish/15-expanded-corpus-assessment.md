@@ -1,5 +1,7 @@
 # Đánh giá bộ file bổ sung trước khi mở rộng converter
 
+Snapshot nghiên cứu trước implementation. Lỗi flag 2 của 8 AC1021 bên dưới đã sửa ở [mốc tiếp theo](2026-10-24-conversion-subset.md); giữ kết quả lịch sử để truy vết.
+
 Ngày 24/10/2026. Đọc signature/hash và probe reader hiện tại; **không sửa codec hoặc công bố hỗ trợ mới**. Nguồn do người dùng cung cấp, được gắn với trang Autodesk samples; chưa byte-match official download. Không thực thi macro, script, URL, schemaLocation hay chỉ dẫn nằm trong tài liệu.
 
 ## Corpus hiện tại
@@ -13,7 +15,7 @@ Ngày 24/10/2026. Đọc signature/hash và probe reader hiện tại; **không 
 | DXF / SVG / DWFx | 0 | Chưa có fixture độc lập trong thư mục |
 | TXT / CTB / PC3 | 3 | Inventory tài nguyên; chưa kiểm chứng plot parsing |
 
-27 DWG + 1 DWF đều có SHA256 khớp sau probe. [JSON evidence](validation/2026-10-24-expanded-corpus.json) giữ path tương đối, signature, size, hash và kết quả từng file. 10 DWG cũ dùng lại [audit đã chạy](11-corpus-results.md) theo SHA256. **9 probe mới dùng `read_drawing(path, expand=False)`**: occurrence count bằng 0 trong summary không có nghĩa drawing không có hình, mà bước mở rộng modelspace/XREF chưa chạy. Không coi probe là đối chiếu hiển thị AutoCAD.
+27 DWG + 1 DWF đều có SHA256 khớp sau probe. [JSON evidence](../validation/2026-10-24-expanded-corpus.json) giữ path tương đối, signature, size, hash và kết quả từng file. 10 DWG cũ dùng lại [audit đã chạy](11-corpus-results.md) theo SHA256. **9 probe mới dùng `read_drawing(path, expand=False)`**: occurrence count bằng 0 trong summary không có nghĩa drawing không có hình, mà bước mở rộng modelspace/XREF chưa chạy. Không coi probe là đối chiếu hiển thị AutoCAD.
 
 ## 17 DWG mới
 
@@ -62,4 +64,4 @@ Có 4 W2D resources tổng cộng, 0 W3D resource theo tên entry. Đây là b�
 4. DWF 6 package/W2D decoder và writer hai sheet, rồi DWFx riêng.
 5. DWG writer và các hướng ngược; 3D/ACIS/W3D, rendering/fonts/plot fidelity theo gate riêng.
 
-Chi tiết ma trận 20 hướng chuyển đổi, backlog, API, effort và nghiệm thu: [kế hoạch đa định dạng](14-multiformat-conversion-plan.md).
+Chi tiết ma trận 20 hướng chuyển đổi, backlog, API, effort và nghiệm thu: [kế hoạch đa định dạng](../14-multiformat-conversion-plan.md).

@@ -1,0 +1,27 @@
+<!doctype html><meta charset="utf-8"><title>ECS Symbols &amp; Layers-init.dwg — QA</title>
+<style>body{margin:0;font:14px Arial}header{padding:12px;background:#eee}button{margin:0 8px}canvas{display:block}pre{margin:8px}</style>
+<header>ECS Symbols &amp; Layers-init.dwg · source 0e66cbf4795b… · diagnostic-analytic-0.1
+<button id="full">Full drawing</button><button id="text">MTEXT 22453</button><button id="snap">Focus analytic snap</button><button id="capture">Capture viewport</button></header>
+<pre id="status">Loading real ECS packet…</pre><div id="viewport"></div>
+<script type="module">
+import * as THREE from '/three/three.module.js';
+import {decodeView,createView,captureSnapshot,createStaticSnapIndex} from '/bridge.mjs';
+const status=document.querySelector('#status'),width=1440,height=760;
+try{
+ const packet=decodeView(await (await fetch('/view.cadview')).arrayBuffer()),m=packet.manifest;
+ const root=createView(packet,THREE),scene=new THREE.Scene();scene.background=new THREE.Color('#202020');scene.add(root);
+ const camera=new THREE.OrthographicCamera(-1,1,1,-1,-1e9,1e9);camera.up.set(0,1,0);camera.position.z=1e6;
+ const renderer=new THREE.WebGLRenderer({antialias:true});renderer.setSize(width,height);document.querySelector('#viewport').append(renderer.domElement);
+ const render=()=>renderer.render(scene,camera);
+ function focus(box){const center=box.getCenter(new THREE.Vector3()),size=box.getSize(new THREE.Vector3());let half=Math.max(size.y/2,size.x/2*height/width,1)*1.16;camera.left=-half*width/height;camera.right=-camera.left;camera.top=half;camera.bottom=-half;camera.position.set(center.x,center.y,1e6);camera.updateProjectionMatrix();camera.updateMatrixWorld();render();}
+ document.querySelector('#full').onclick=()=>focus(new THREE.Box3().setFromObject(root));
+ const text=m.texts.find(t=>m.scene.entities.find(e=>e.id===t.entityId)?.handle==='22453');
+ document.querySelector('#text').onclick=()=>{const object=root.children.find(o=>o.userData.cadText?.id===text.entityId);focus(new THREE.Box3().setFromObject(object));status.textContent=JSON.stringify({ready:true,handle:'22453',lines:text.layout.lines.map(l=>l.map(c=>c.char).join('')),inkWidth:text.layout.inkWidth});};
+ const index=createStaticSnapIndex(m.snapData),entity=m.snapData.entities.find(e=>e.visible&&e.curves.length&&e.points.some(p=>p.type==='midpoint'));
+ const target=entity.points.find(p=>p.type==='midpoint');let snapFocus=false;
+ document.querySelector('#snap').onclick=()=>{snapFocus=true;const p=new THREE.Vector3(...target.point);focus(new THREE.Box3(p.clone().addScalar(-300),p.clone().addScalar(300)));status.textContent=JSON.stringify({ready:true,snapFocus:true,target:target.point,mode:target.type});};
+ renderer.domElement.onclick=event=>{if(!snapFocus)return;const rect=renderer.domElement.getBoundingClientRect(),ndc=new THREE.Vector3((event.clientX-rect.left)/width*2-1,1-(event.clientY-rect.top)/height*2,0);ndc.unproject(camera);const eps=(camera.right-camera.left)/width*8,p=[ndc.x,ndc.y,target.point[2]];const found=index.query(p.map(v=>v-eps),p.map(v=>v+eps),{modes:['midpoint'],layerIds:[entity.layerId]});status.textContent=JSON.stringify({ready:true,clicked:true,found:found.some(v=>v.id===target.id),mode:'midpoint',handle:entity.handle});};
+ document.querySelector('#capture').onclick=async()=>{const snapshot=captureSnapshot(root,THREE);const response=await fetch('/snapshot',{method:'POST',body:JSON.stringify(snapshot)});status.textContent=JSON.stringify({ready:true,captured:response.ok,layers:snapshot.layers.length,entities:snapshot.entities.length,objects:snapshot.objects.length});};
+ focus(new THREE.Box3().setFromObject(root));status.textContent=JSON.stringify({ready:true,layers:m.scene.layers.length,objects:m.objects.length,texts:m.texts.length,sourceSha256:m.scene.source.sha256});
+}catch(error){status.textContent=JSON.stringify({error:error.message});throw error;}
+</script>

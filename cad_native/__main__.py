@@ -24,10 +24,27 @@ def main():
     read.add_argument('--out',type=Path,required=True)
     read.add_argument('--svg',action='store_true',help='Also produce partial top-view SVG preview')
     read.add_argument('--resource-root',type=Path,help='Bounded directory for local XREFs; defaults to source directory')
+    conversion=commands.add_parser('convert',help='Convert exactly one implemented format pair')
+    conversion.add_argument('--input',type=Path,required=True)
+    conversion.add_argument('--request',type=Path,required=True)
+    conversion.add_argument('--out',type=Path,required=True)
+    conversion.add_argument('--expected-sha256')
     audit=commands.add_parser('audit',help='Read all DWG files recursively; produce per-file coverage')
     audit.add_argument('directory',type=Path)
     audit.add_argument('--out',type=Path,required=True)
     args=parser.parse_args()
+    if args.command=='convert':
+        from .conversion import convert
+        from .view import strict_json
+        try:report=convert(args.input,strict_json(args.request.read_bytes()),args.out,args.expected_sha256)
+        except (DwgError,ValueError,KeyError,IndexError,OSError,UnicodeError) as error:
+            args.out.mkdir(parents=True,exist_ok=True)
+            write_json(args.out/'failure.json',{'code':getattr(error,'code','INVALID_SOURCE_OR_GEOMETRY'),'message':str(error) if isinstance(error,DwgError) else 'Read/encode failed; see worker log.'})
+            print(str(error),file=sys.stderr)
+            return 2
+        print(json.dumps({'artifact':report['artifact'],'formatForm':report['formatForm'],'formatTo':report['formatTo'],'complete':False}))
+        (args.out/'failure.json').unlink(missing_ok=True)
+        return 0
     if args.command=='read':
         result=read_drawing(args.input,resource_root=args.resource_root)
         output=args.out.resolve();output.mkdir(parents=True,exist_ok=True)

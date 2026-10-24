@@ -2,7 +2,7 @@
 
 Ngày 24/10/2026, Asia/Bangkok. Tài liệu này cập nhật thứ tự thực hiện trong kế hoạch ban đầu theo corpus thật; không xóa các gate bảo toàn/interop của [kế hoạch tổng](01-plan.md). Reader thực tế hiện dùng Python stdlib; chỉ chuyển module nóng sang C++ sau profiling. Không dùng engine/SDK CAD, mã converter có sẵn hoặc cloud.
 
-Cập nhật corpus bổ sung: các fixture counts dưới đây thuộc snapshot 10 DWG ban đầu. [Đánh giá mới](15-expanded-corpus-assessment.md) có 27 DWG + 1 DWF và 8 file AC1021 chưa qua reader. [Kế hoạch đa định dạng](14-multiformat-conversion-plan.md) mở rộng DXF/DWF/DWFx/SVG; không lấy 3 mã nhận diện trong runtime làm chứng nhận đọc được mọi file cùng format.
+Cập nhật corpus: fixture counts dưới đây thuộc snapshot 10 DWG ban đầu. [Audit lịch sử](finish/15-expanded-corpus-assessment.md) có 27 DWG + 1 DWF; [mốc FileDepList](finish/2026-10-24-conversion-subset.md) đã mở lại inventory của 8 AC1021 trước bị chặn. [Kế hoạch đa định dạng](14-multiformat-conversion-plan.md) mở rộng codecs; không lấy mã nhận diện làm chứng nhận đọc được mọi file cùng format.
 
 ## 1. Kết quả nghiên cứu
 
