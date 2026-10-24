@@ -2,6 +2,8 @@
 
 Ngày 24/10/2026, Asia/Bangkok. Tài liệu này cập nhật thứ tự thực hiện trong kế hoạch ban đầu theo corpus thật; không xóa các gate bảo toàn/interop của [kế hoạch tổng](01-plan.md). Reader thực tế hiện dùng Python stdlib; chỉ chuyển module nóng sang C++ sau profiling. Không dùng engine/SDK CAD, mã converter có sẵn hoặc cloud.
 
+Cập nhật corpus bổ sung: các fixture counts dưới đây thuộc snapshot 10 DWG ban đầu. [Đánh giá mới](15-expanded-corpus-assessment.md) có 27 DWG + 1 DWF và 8 file AC1021 chưa qua reader. [Kế hoạch đa định dạng](14-multiformat-conversion-plan.md) mở rộng DXF/DWF/DWFx/SVG; không lấy 3 mã nhận diện trong runtime làm chứng nhận đọc được mọi file cùng format.
+
 ## 1. Kết quả nghiên cứu
 
 Header là mã định dạng lưu, không phải định danh duy nhất của phiên bản phần mềm đã tạo file. Một AutoCAD đời mới có thể lưu format cũ. Nhận diện đúng sáu byte đầu không xác nhận payload hợp lệ, object được hỗ trợ hoặc hiển thị đúng.

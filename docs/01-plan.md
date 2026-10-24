@@ -4,6 +4,8 @@ Ngày lập: 24/10/2026, Asia/Bangkok. Đây là ước lượng kỹ thuật, c
 
 Cập nhật sau implementation/corpus: [roadmap 13 mã header](12-version-roadmap.md) điều chỉnh thứ tự phát triển theo các codec đã có. Hiện có reader một phần AC1021/24/32 và [HTTP adapter](13-running-service.md); AC1015 trong baseline bên dưới chưa được triển khai. Python stdlib đang là core thực tế; C++ chỉ chọn sau profiling. Các mốc dưới đây là kế hoạch gốc, không phải trạng thái runtime hiện tại.
 
+Phạm vi mới theo yêu cầu bổ sung: [kế hoạch DWG/DXF/DWF/DWFx/SVG](14-multiformat-conversion-plan.md) và [đánh giá 28 file CAD local](15-expanded-corpus-assessment.md). Các hướng chuyển đổi mới vẫn là kế hoạch, chưa có codec/writer runtime tương ứng.
+
 ## 1. Kết quả cần đạt và phạm vi
 
 Xây repo độc lập, core C++ tự viết và API Python dùng standard library. Hệ thống nhận DWG, lập inventory, đọc dữ liệu theo ma trận hỗ trợ, xuất canonical JSON/SVG, nhập chỉnh sửa và ghi DWG bằng bộ ghi tự viết. Mọi đường xử lý production không dùng API cloud hoặc engine CAD ngoài.

@@ -2,6 +2,8 @@
 
 Repo tự viết bộ đọc DWG và xuất SVG bằng Python standard library, chạy hoàn toàn local.
 
+Kế hoạch mở rộng mới: [DWG/DXF/DWF/DWFx/SVG và chuyển đổi hai chiều](docs/14-multiformat-conversion-plan.md), [đánh giá corpus bổ sung](docs/15-expanded-corpus-assessment.md). Thư mục hiện có 27 DWG + 1 DWF; probe mới phát hiện 8 DWG AC1021 chưa qua FileDepList. Đây là kết quả nghiên cứu trước implementation, chưa mở hỗ trợ runtime cho DXF/DWF/DWFx/SVG import hoặc các writer.
+
 **Trạng thái ngày 24/10/2026: đã có reader CLI, HTTP adapter cho BE và SVG preview một phần.** Đã kiểm tra corpus 10 DWG AC1021/AC1024/AC1032. Chưa xác minh tương đương AutoCAD; chưa triển khai DWG writer hoặc SVG → DWG. 39 operations OpenAPI và canonical schema vẫn là thiết kế dự thảo, khác với adapter hiện tại. Repo Git local chưa có remote GitHub.
 
 ## Chạy service cho BE
