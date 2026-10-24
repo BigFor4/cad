@@ -6,6 +6,8 @@ Cập nhật sau implementation/corpus: [roadmap 13 mã header](12-version-roadm
 
 Phạm vi mới theo yêu cầu bổ sung: [kế hoạch DWG/DXF/DWF/DWFx/SVG](14-multiformat-conversion-plan.md) và [đánh giá 28 file CAD local](15-expanded-corpus-assessment.md). Các hướng chuyển đổi mới vẫn là kế hoạch, chưa có codec/writer runtime tương ứng.
 
+Phạm vi mới nhất: [PDF vector, ma trận 6 format/30 hướng và một nguồn → nhiều đích](16-vector-pdf-and-universal-conversion-plan.md). PDF là input/output chính trong plan mới, chưa phải capability của service hiện tại.
+
 ## 1. Kết quả cần đạt và phạm vi
 
 Xây repo độc lập, core C++ tự viết và API Python dùng standard library. Hệ thống nhận DWG, lập inventory, đọc dữ liệu theo ma trận hỗ trợ, xuất canonical JSON/SVG, nhập chỉnh sửa và ghi DWG bằng bộ ghi tự viết. Mọi đường xử lý production không dùng API cloud hoặc engine CAD ngoài.

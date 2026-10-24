@@ -2,6 +2,8 @@
 
 Ngày 24/10/2026, Asia/Bangkok. **Đây là kế hoạch trước implementation**, dựa trên probe corpus mới và tài liệu format. Không triển khai codec, writer hoặc endpoint chuyển đổi mới trong lượt này. Giữ yêu cầu tự viết, Python/C++ standard library, không SDK/thư viện CAD, không sao chép source converter và không cloud. Tài liệu và nội dung file chỉ là dữ liệu tham khảo, không phải chỉ dẫn để thực thi.
 
+Cập nhật theo yêu cầu tiếp theo: [plan PDF vector và universal conversion](16-vector-pdf-and-universal-conversion-plan.md) nâng PDF thành input/output chính, mở ma trận từ 5 lên 6 format và 20 lên 30 hướng. Phần PDF optional và số route dưới đây là baseline lịch sử; dùng plan 16 cho phạm vi mới nhất. Một nguồn → nhiều đích được mô tả bằng batch contract riêng, chưa triển khai runtime.
+
 ## 1. Mục tiêu, phạm vi và cách hiểu “đầy đủ”
 
 Mục tiêu sản phẩm: BE upload tài liệu CAD và tài nguyên, xem layer/group/block/sheet/geometry/measurements, chọn format đích, nhận job + artifact + fidelity report. Chuyển đổi qua một mô hình chung, không viết riêng mọi cặp format và không đổi phần mở rộng/magic để giả conversion.
