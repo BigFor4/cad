@@ -1,14 +1,16 @@
-# Bổ sung PDF vector và một nguồn xuất sang tất cả định dạng còn lại
+# Bổ sung PDF vector và xuất đúng định dạng đích được yêu cầu
 
-Ngày 24/10/2026, Asia/Bangkok. **Kế hoạch, chưa phải tính năng runtime.** Mở rộng [plan đa định dạng](14-multiformat-conversion-plan.md): PDF trở thành input/output chính, không còn chỉ là tùy chọn export. Sáu format family là **DWG, DXF, DWF, DWFx, SVG, PDF**; mỗi nguồn có 5 format đích khác, tổng **30 hướng**. Profile/version bên trong từng family và normalization cùng format là các phép bổ sung, không tính thêm để phóng đại coverage.
+Ngày 24/10/2026, Asia/Bangkok. **Kế hoạch, chưa phải tính năng runtime.** Mở rộng [plan đa định dạng](14-multiformat-conversion-plan.md): PDF trở thành input/output chính. Sáu format family là **DWG, DXF, DWF, DWFx, SVG, PDF**; mỗi nguồn có 5 hướng đích khác có thể phát triển, tổng **30 hướng**. **Mỗi request chỉ gửi một `formatTo` và chỉ xuất định dạng đó.** Profile/version bên trong từng family và normalization cùng format là các phép bổ sung, không tính vào 30 hướng.
+
+Cập nhật mới nhất: [plan viewport và format pair](19-viewport-input-and-format-pair-plan.md) yêu cầu `formatForm`/`formatTo`, đưa THREEJSVIEW vào cả nguồn và đích và mở tổng phạm vi thành 7 loại/42 hướng. Ma trận 6 format/30 hướng dưới đây là baseline tài liệu trước khi thêm viewport input. [Plan fidelity](17-fidelity-threejsview-and-api-plan.md) và [live browser QA](18-live-fidelity-and-snap-test-plan.md) là gate kiểm metrics/text/snap theo layer.
 
 Giữ yêu cầu tự viết bằng Python/C++ standard library; không PDF SDK/converter, Ghostscript/MuPDF/Poppler, browser renderer hoặc thư viện CAD trong production conversion. Công cụ độc lập được dùng cho QA/oracle ngoài pipeline, không làm fallback khi engine thiếu feature. Skill PDF được tham khảo cho việc kiểm tra tài liệu và quy trình QA; không áp các thư viện authoring gợi ý của skill để thay đổi ràng buộc engine của dự án. Lượt này chỉ nghiên cứu, ghi plan và kiểm cấu trúc fixture; không viết production PDF parser/writer hoặc endpoint mới.
 
 ## 1. Mục tiêu sản phẩm
 
-Người dùng upload một file nguồn, chọn trang/sheet/layout và tùy chọn **xuất tất cả định dạng còn lại**. BE nhận một batch ID; service parse nguồn một lần thành canonical model + scene, rồi chạy từng target encoder riêng. Output có file/bundle theo từng đích, báo cáo riêng và manifest tổng. Không bắt người dùng upload lại nguồn cho mỗi target.
+Người dùng upload một file nguồn, chọn trang/sheet/layout và gửi **một key định dạng đích** qua `formatTo`. BE nhận một conversion job ID; service đọc nguồn thành canonical model + scene và chạy encoder đúng key được yêu cầu. Output gồm file/bundle thuộc định dạng đó cùng fidelity report. Nguồn bất biến có thể được dùng cho request khác mà không phải upload lại.
 
-Ví dụ PDF → SVG/DXF/DWG/DWF/DWFx; DWG → PDF/SVG/DXF/DWF/DWFx; SVG → PDF/DXF/DWG/DWF/DWFx. Mỗi target giữ nguyên trạng thái supported/partial/blocked/failed, không bỏ target chưa có writer rồi báo all-targets succeeded. Chuyển đổi được trong đúng profile không có nghĩa suy ra lại toàn bộ dữ liệu native bị mất trước khi nhận nguồn.
+Ví dụ nguồn PDF gửi `formatTo: "DWG"` thì chỉ xuất DWG; gửi `"SVG"` thì chỉ xuất SVG. Muốn xuất thêm PDF/DXF/DWF/DWFx từ một nguồn phù hợp thì tạo request riêng cho từng key. Khả năng đi đủ 30 hướng là phạm vi hệ thống, không phải 30 outputs hoặc 5 outputs cho một request. Chuyển đổi được trong đúng profile không có nghĩa suy ra lại toàn bộ dữ liệu native bị mất trước khi nhận nguồn.
 
 PDF scan hoặc trang hỗn hợp vẫn được nhận diện trong preflight: vùng vector có thể phục hồi, vùng ảnh giữ là ảnh khi target/policy cho phép; OCR và raster-to-vector là nhánh riêng chưa thuộc estimate baseline. Không giả một ảnh nằm trong DWG là vector đã phục hồi. PNG/JPEG preview, JSON và ZIP là artifacts phụ, chưa mở input raster thành family thứ bảy; format bổ sung sau này phải có reader/writer/profile và cập nhật ma trận/test riêng.
 
@@ -60,11 +62,11 @@ S cần revision/source đã được cấp quyền và model giữ nghĩa CAD n
 
 PDF → SVG có thể giữ path/clip/text positioning trong subset; PDF → DXF/DWG cần chuyển sang editable geometry có scale; PDF → DWF/DWFx map page thành sheet và giữ paint order. Chiều ngược CAD → PDF giữ layouts/viewports, lineweights, clipping/fonts và OCG khi được yêu cầu; không tự bỏ model/paper distinctions hoặc chia page theo bounding box tùy tiện.
 
-## 5. Hệ thống reader/model/writer và fan-out
+## 5. Hệ thống reader/model/writer và chọn encoder theo key
 
-Pipeline: immutable source → sniff/classify → reader → **native graph + display scene + resources/provenance** → preflight từng target → encoders → validation → artifact publication + batch manifest. Có 6 reader adapters và 6 writer adapters theo profiles; không làm 30 bộ converter độc lập.
+Pipeline: immutable source → sniff/classify → reader → **native graph + display scene + resources/provenance** → preflight formatTo → encoder được chọn → validation → artifact publication + report. Có 6 reader adapters và 6 writer adapters theo profiles; không làm 30 bộ converter độc lập và không chạy các encoder đích khác trong request này.
 
-Parse cache gắn source SHA256 + source version + engine build + input options + resource hashes + owner scope. Scene/model lưu theo page/sheet, có chỉ mục và stream/chunks để không giữ nhiều bản sao 94 MB stream hoặc hàng triệu primitives trong RAM. Shared intermediate là bất biến; từng target có private transform/output workspace và reports, không sửa model chung rồi làm sai target khác. Intermediate cache chỉ tái sử dụng khi provenance và quyền truy cập còn hợp lệ.
+Parse cache gắn source SHA256 + source version + engine build + input options + resource hashes + owner scope. Scene/model lưu theo page/sheet, có chỉ mục và stream/chunks để không giữ nhiều bản sao 94 MB stream hoặc hàng triệu primitives trong RAM. Intermediate là bất biến; mỗi conversion job có private transform/output workspace và report. Các request khác nhau có thể tái sử dụng parse cache khi provenance và quyền truy cập còn hợp lệ.
 
 PDF adapter tạo display scene trước. Native model của CAD recovered giữ `origin=pdf-geometry-recovery`, source page/object/operator mapping và missing-native semantics. Native dimensions, GROUP, BLOCK/INSERT/XREF, constraints, hidden/empty layers và Z không được dựng lại chỉ từ sự giống hình. Form XObject reuse có thể tối ưu storage nhưng không tự gắn nhãn original CAD BLOCK; OCG chỉ map thành imported layer theo policy khai báo.
 
@@ -102,15 +104,15 @@ PDF output của model 3D phải có projection/camera lựa chọn rõ; không 
 
 Mọi source → PDF phải qua cùng writer, bao gồm SVG/DWF/DWFx. QA dùng independent renderer/file validator bên ngoài production. Không in qua browser/CAD driver hoặc dùng original-copy như bằng chứng writer đã serialize model.
 
-## 9. Một request xuất nhiều đích — API đề xuất
+## 9. Một request, một key định dạng đích — API đề xuất
 
-Kế thừa API proposal trong plan 14, giữ HTTP adapter đang chạy nguyên contract. Upload trả immutable document/version ID. Request batch minh họa **chưa có endpoint runtime**:
+Kế thừa API proposal và giữ HTTP adapter đang chạy nguyên contract. Upload trả immutable document/version ID; `formatForm` phải khớp nguồn đã kiểm nội dung. `POST /v1/conversions` nhận một `formatForm` và một `formatTo`, cùng enum 7 keys theo plan 19. Request minh họa **chưa có endpoint runtime**:
 
 ```json
 {
   "sourceVersionId": "server-issued-version-id",
-  "targets": "all-other-formats",
-  "completionPolicy": "best-effort",
+  "formatForm": "PDF",
+  "formatTo": "DWG",
   "mode": "geometry",
   "pageIds": ["page-1"],
   "calibration": {
@@ -122,27 +124,24 @@ Kế thừa API proposal trong plan 14, giữ HTTP adapter đang chạy nguyên 
     "unit": "mm"
   },
   "targetOptions": {
-    "dwg": {"version": "AC1024", "representation": "model-space"},
-    "dxf": {"version": "AC1024", "encoding": "ascii"},
-    "dwf": {"profile": "dwf6-w2d-2d"},
-    "dwfx": {"profile": "xps-2d-subset"},
-    "svg": {"profile": "static-2d", "pagePackaging": "per-page"}
+    "version": "AC1024",
+    "representation": "model-space"
   },
   "curveTolerance": {"value": 0.01, "unit": "mm", "space": "model"}
 }
 ```
 
-Ví dụ nguồn PDF nên không có target PDF; nếu nguồn khác thì target PDF cũng được tạo. Điểm/scale ở ví dụ chỉ minh họa, **không phải calibration đã kiểm chứng của ECS PDF**. Profile/tolerance là input cần validate, không phải claim engine đã đạt. Request cần idempotency key scoped theo owner/source/options/engine policy.
+Ví dụ trên dùng nguồn PDF và chỉ tạo DWG cùng report; không tạo DXF/DWF/DWFx/SVG/PDF. Điểm/scale chỉ minh họa, **không phải calibration đã kiểm chứng của ECS PDF**. `targetOptions` chỉ chứa options cho định dạng được chọn, không là bản đồ nhiều đích. Profile/tolerance cần validate; request có idempotency key scoped theo owner/source/target/options/engine policy.
 
-`all-other-formats` mở rộng thành 5 families cố định tại accept time theo registry/planning policy của build và lưu danh sách yêu cầu. Target chưa implement xuất hiện `blocked`, không bị loại khỏi danh sách. Format/profile tự chọn mặc định phải ghi vào request snapshot và manifest. Client cũng có thể gửi danh sách target explicit; việc thay registry trong lúc chạy không đổi batch đã nhận.
+Thiếu key, key không hợp lệ, array/list, `all` hoặc options của định dạng khác trả 400 `INVALID_TARGET_FORMAT`/`INVALID_TARGET_OPTIONS`; không tự chọn đích mặc định. Key hợp lệ nhưng reader/writer/profile chưa hỗ trợ trả 422 `UNSUPPORTED_CONVERSION` cùng preflight report, không đổi sang SVG hoặc định dạng khác. Target/profile đã resolve được lưu cố định trong job snapshot. Cùng family chỉ nhận khi có operation normalize/version/profile được hỗ trợ, không trả original-copy rồi gọi đó là conversion.
 
-Preflight theo từng target trả `ready`, `needs-input`, `blocked` cùng issue codes và expected losses. Thiếu scale có thể chặn DWG/DXF model recovery nhưng vẫn cho SVG/publish dùng page units nếu mode cho phép. Không bắt cả batch fail chỉ vì một target thiếu writer trong `best-effort`. `require-all` từ chối nếu preflight có target không sẵn sàng; tại runtime giữ artifacts private đến khi tất cả đạt validation, rồi publish một manifest atomically. Nếu một target fail thì không trả download URLs cho các artifact đang held.
+Preflight chỉ kiểm source → target được yêu cầu và trả `ready`, `needs-input`, `blocked` cùng issue codes/expected losses. Thiếu scale chặn request DWG/DXF model recovery yêu cầu scale; request SVG riêng có thể dùng page units nếu policy cho phép. Không có batch parent/child hoặc best-effort/require-all. Artifacts của job chỉ được publish sau khi validation cho định dạng đích đạt.
 
-Batch parent có `queued/running/succeeded/partially-succeeded/failed/cancelled` và preflight result riêng. Child có status, blocked/error, publication state, progress stage, artifacts và report riêng. Parent `succeeded` chỉ khi đủ 5 target được yêu cầu hoàn tất đúng policy; một target thành công không được báo như thành công toàn bộ. Parse failure làm mọi child phụ thuộc fail; cancel/retry/resume không sửa source/options cũ hoặc ghi đè artifacts đã công bố.
+Job có `queued/running/succeeded/failed/cancelled`, `formatTo`, resolved profile, progress, artifact URLs và report. `succeeded` nghĩa định dạng được chọn đã xuất đúng policy; mức độ bảo toàn vẫn được báo riêng. Parse/encode/validation fail thì không publish artifact đích. Cancel/retry không sửa source/options cũ hoặc ghi đè artifacts đã công bố.
 
-Artifact manifest gồm source hash/version, engine build, requested/resolved profiles, page/sheet mapping, calibration, target status, output hashes/MIME/size, vector/text/raster/omission counts, fidelity report và oracle flags. Tải tất cả là ZIP có manifest + từng target subtree/resources; ZIP là packaging, không phải một hướng conversion mới. BE phải kiểm owner khi submit/poll/download/retry và không đưa service token vào artifacts.
+Artifact manifest gồm source hash/version, engine build, formatTo/profile, page/sheet mapping, calibration, output hashes/MIME/size, vector/text/raster/omission counts, fidelity report và oracle flags. SVG nhiều trang có thể trả nhiều `.svg` hoặc ZIP của các SVG/resources cùng định dạng được chọn; report/sidecar là dữ liệu hỗ trợ, không phải xuất thêm format khác. BE kiểm owner khi submit/poll/download/retry và không đưa service token vào artifacts.
 
-## 10. Backlog PDF và batch orchestration
+## 10. Backlog PDF và dispatch theo định dạng đích
 
 | ID | Công việc | Bằng chứng hoàn thành | Phụ thuộc | Tuần kỹ sư |
 |---|---|---|---|---:|
@@ -155,12 +154,12 @@ Artifact manifest gồm source hash/version, engine build, requested/resolved pr
 | P6 | PDF → canonical/CAD recovery | Analytic curves or tolerance-limited fitting, units/page mapping/provenance | P3/P4/P5 | 5–9 |
 | P7 | PDF vector writer dùng chung | SVG/DXF/DWG/scene → multi-page PDF, independent render/validation | Canonical F2 + P3/P4 | 6–10 |
 | P8 | Advanced patterns/transparency/images subset | Capability rows, strict fail/hybrid disclosure, independent visual fixtures | P3/P4 | 7–12 |
-| P9 | Multi-target jobs/cache/publication/BE | 5 child targets/source, partial success, retry/idempotency/isolation | F11 + canonical snapshot | 3–5 |
+| P9 | Single-target key dispatch/cache/publication/BE | Mỗi key chọn đúng encoder; validate options, unsupported errors, retry/idempotency/isolation | F11 + canonical snapshot | 2–3 |
 | P10 | Independent QA/malformed/performance | 10 PDF-related directions + regression toàn bộ 30 routes | Xuyên các P và F | 6–10 |
 
-Ước lượng PDF/batch baseline: **58–99 tuần kỹ sư** trước dự phòng, chỉ cho profiles 2D nêu trên. P4/P8 có thể tăng đáng kể với font/image/graphics hiếm; phải re-estimate sau P0. Có phần trùng F2/F3/F11/F12 của [plan trước](14-multiformat-conversion-plan.md), nên không cộng cơ học với 105–193 tuần. P6 không tự cung cấp DWG/DWF/DWFx serializers: các hướng tương ứng còn phụ thuộc F8/F9/F10 và gate độc lập.
+Ước lượng PDF/single-target baseline: **57–97 tuần kỹ sư** trước dự phòng, chỉ cho profiles 2D nêu trên. P4/P8 có thể tăng đáng kể với font/image/graphics hiếm; phải re-estimate sau P0. Có phần trùng F2/F3/F11/F12 của [plan trước](14-multiformat-conversion-plan.md), nên không cộng cơ học với 105–193 tuần. P6 không tự cung cấp DWG/DWF/DWFx serializers: các hướng tương ứng còn phụ thuộc F8/F9/F10 và gate độc lập.
 
-Mốc đầu ước lượng 6–10 tuần lịch với 2–3 kỹ sư và oracle sẵn có: fixture profile đơn giản như sample hiện tại → SVG/vector scene + preflight calibration; không bao gồm mọi font/clip/filter/PDF ngoài corpus. Tiếp đến PDF ↔ DXF và multi-target API khi writers có thật. DWG/DWF/DWFx output chỉ phát hành sau serializers tương ứng, không dùng route qua cloud để rút thời gian. Chương trình “mọi PDF, mọi native CAD object, tất cả version” chưa có estimate đáng tin.
+Mốc đầu ước lượng 6–10 tuần lịch với 2–3 kỹ sư và oracle sẵn có: fixture profile đơn giản như sample hiện tại → SVG/vector scene + preflight calibration; không bao gồm mọi font/clip/filter/PDF ngoài corpus. Tiếp đến PDF ↔ DXF và API chọn đúng một formatTo khi writers có thật. DWG/DWF/DWFx output chỉ phát hành sau serializers tương ứng, không dùng route qua cloud để rút thời gian. Chương trình “mọi PDF, mọi native CAD object, tất cả version” chưa có estimate đáng tin.
 
 ## 11. Nghiệm thu cụ thể và giới hạn vận hành
 
@@ -169,7 +168,7 @@ Mốc đầu ước lượng 6–10 tuần lịch với 2–3 kỹ sư và oracl
 3. **Calibration tests:** đoạn 72 units/UserUnit=1 phải ra 25,4 mm paper trước plot scale; kiểm rotate 90/180/270, crop offset, CTM nonuniform/negative scale và 2-point reference. Thiếu calibration không được tạo CAD model measurements giả chính xác.
 4. **Geometry:** so sánh control points/endpoints/transforms/length/area theo tolerance. Không ép stroke outlines thành centerline hoặc cubic thành arc nếu không đạt residual; giữ native vs recovered counts riêng. Source quantization là uncertainty, không bị che bằng nhiều chữ số output.
 5. **Matrix:** 30 source-target tests, trong đó 10 hướng mới liên quan PDF; feature tests và A→B→A chỉ yêu cầu bảo toàn thông tin biểu diễn được trong B. Cùng family normalize/version-profile có bộ test bổ sung. Unsupported target phải trả blocked với report, không pass vì được skip.
-6. **One-to-many:** một upload/parse snapshot sinh đủ 5 child results; vector output không bị rasterize mặc định; target error không làm sai artifact target khác. Kiểm best-effort/require-all, private-held artifacts, retry, cancel, timeout, restart, owner isolation, token/resource leakage và manifest consistency.
+6. **Single-target dispatch:** mỗi request có đúng một key hợp lệ, chỉ chạy encoder đó và chỉ có artifacts thuộc định dạng đó cùng sidecar/report. Kiểm đủ sáu key, key thiếu/sai/array/all, options sai target, unsupported route không fallback, private-held artifacts, cache reuse giữa requests, retry/cancel/restart và owner isolation.
 7. **Security/resource limits:** cap file/object/stream/page count, total inflated bytes, operand/path count, graphics-state/clip/Form depth, font/image decode budgets, wall-time/CPU/RAM/disk. Sample 16,3 MB nén → 94,1 MB stream chứng minh input size không đại diện RAM cần dùng. Parse streaming và per-page eviction trước khi tăng worker count; không đặt quota chỉ dựa vào compression ratio.
 8. **Release evidence:** independent PDF render + numeric geometry comparison, CAD OPEN/AUDIT cho DWG/DXF, DWF/DWFx viewer khi có output; self-reader/self-writer chỉ là một kiểm tra. Artifacts cần hash, report và coverage version, không có nhãn lossless khi chưa chứng minh.
 
@@ -179,8 +178,8 @@ Mốc đầu ước lượng 6–10 tuần lịch với 2–3 kỹ sư và oracl
 
 **Bước 2:** PDF reader profile đầu → SVG scene/vector, đồng thời SVG/DXF → PDF writer. Bổ sung PDF ↔ DXF sau khi DXF serializers qua gate. Mọi output có source/operator mappings và reports.
 
-**Bước 3:** bật một upload → nhiều targets với preflight/child statuses, cache immutable, idempotency và manifest. Có thể trả một số target blocked trong giai đoạn triển khai, nhưng UI/BE phải thể hiện rõ.
+**Bước 3:** bật một request → một formatTo với preflight, job, cache immutable, idempotency và report. Key được nhận diện nhưng route chưa có implementation phải báo unsupported, không xuất định dạng khác.
 
 **Bước 4:** nối DWF/DWFx và DWG writers vào cùng model; đạt toàn bộ 30 hướng trong subsets đã kiểm chứng. Nghiên cứu font/graphics/3D/legacy nâng cao theo nhánh riêng, không làm chậm việc công bố coverage trung thực của từng route.
 
-Nguồn machine-readable cho topology/planning, **không phải runtime capability**: [ma trận 6 format và fan-out](plans/universal-conversion-v2.json). Plan này cập nhật phạm vi; các codec/endpoints đang chạy vẫn theo [tài liệu service](13-running-service.md).
+Nguồn machine-readable cho topology/planning, **không phải runtime capability**: [ma trận 6 format và single-target contract](plans/universal-conversion-v2.json). Plan này cập nhật phạm vi; các codec/endpoints đang chạy vẫn theo [tài liệu service](13-running-service.md).

@@ -1,5 +1,9 @@
 # Chạy HTTP reader service để BE gọi
 
+Giao diện tài liệu tự viết: `http://127.0.0.1:8099/docs`. Runtime OpenAPI tại `/openapi.json` mô tả 6 operations đang hoạt động; `/openapi-proposal.json` mô tả riêng 2 operations conversion dự kiến với 7 target keys. Docs có request console, cURL mẫu, upload raw DWG và job/artifact lookup. Bearer chỉ giữ trong memory; planned conversion không thể Execute. Không CDN hoặc dependency UI bên ngoài. Sinh lại contract bằng `py tools/build_runtime_docs.py`; đây không phải 39-operation full-service draft cũ.
+
+Đã kiểm docs UI desktop/mobile và upload/poll/report bằng `node tools/smoke_docs.cjs` với QA Playwright/Chrome có sẵn; xem [kế hoạch và evidence live QA](18-live-fidelity-and-snap-test-plan.md). Converter runtime vẫn chỉ cần Python stdlib.
+
 Adapter dùng Python 3.10+ standard library, không cài pip packages. [run.sh](../run.sh) chạy foreground để log đi ra terminal/service manager; Ctrl+C dừng worker. Linux/macOS hoặc Git Bash dùng script; Windows PowerShell gọi module Python trực tiếp. Không tự cấu hình service manager, firewall hoặc production deployment.
 
 ```sh

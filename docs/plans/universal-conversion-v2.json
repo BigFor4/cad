@@ -1,32 +1,109 @@
 {
   "status": "planning-only",
   "date": "2026-10-24",
-  "formats": ["dwg", "dxf", "dwf", "dwfx", "svg", "pdf"],
-  "directedCrossFormatRouteCount": 30,
-  "targetsPerSource": 5,
+  "formats": [
+    "dwg",
+    "dxf",
+    "dwf",
+    "dwfx",
+    "svg",
+    "pdf",
+    "threejsview"
+  ],
+  "directedCrossFormatRouteCount": 42,
+  "possibleOtherTargetsPerSource": 6,
+  "targetsPerRequest": 1,
   "diagonalOperationsExcludedFromRouteCount": true,
   "routesVia": "immutable canonical native graph + display scene + resources/provenance",
   "matrixModes": {
-    "dwg": {"dxf": "native-subset", "dwf": "presentation", "dwfx": "presentation", "svg": "presentation-or-semantic-bundle", "pdf": "presentation"},
-    "dxf": {"dwg": "native-subset", "dwf": "presentation", "dwfx": "presentation", "svg": "presentation-or-semantic-bundle", "pdf": "presentation"},
-    "dwf": {"dwg": "geometry-recovery-or-semantic-source-bundle", "dxf": "geometry-recovery-or-semantic-source-bundle", "dwfx": "presentation", "svg": "presentation", "pdf": "presentation"},
-    "dwfx": {"dwg": "geometry-recovery-or-semantic-source-bundle", "dxf": "geometry-recovery-or-semantic-source-bundle", "dwf": "presentation", "svg": "presentation", "pdf": "presentation"},
-    "svg": {"dwg": "geometry-or-semantic-bundle", "dxf": "geometry-or-semantic-bundle", "dwf": "presentation", "dwfx": "presentation", "pdf": "presentation"},
-    "pdf": {"dwg": "geometry-recovery-or-semantic-source-bundle", "dxf": "geometry-recovery-or-semantic-source-bundle", "dwf": "presentation", "dwfx": "presentation", "svg": "presentation-or-semantic-bundle"}
+    "dwg": {
+      "dxf": "native-subset",
+      "dwf": "presentation",
+      "dwfx": "presentation",
+      "svg": "presentation-or-semantic-bundle",
+      "pdf": "presentation",
+      "threejsview": "view-package-with-geometry-metrics-and-snap"
+    },
+    "dxf": {
+      "dwg": "native-subset",
+      "dwf": "presentation",
+      "dwfx": "presentation",
+      "svg": "presentation-or-semantic-bundle",
+      "pdf": "presentation",
+      "threejsview": "view-package-with-geometry-metrics-and-snap"
+    },
+    "dwf": {
+      "dwg": "geometry-recovery-or-semantic-source-bundle",
+      "dxf": "geometry-recovery-or-semantic-source-bundle",
+      "dwfx": "presentation",
+      "svg": "presentation",
+      "pdf": "presentation",
+      "threejsview": "view-package-with-geometry-metrics-and-snap"
+    },
+    "dwfx": {
+      "dwg": "geometry-recovery-or-semantic-source-bundle",
+      "dxf": "geometry-recovery-or-semantic-source-bundle",
+      "dwf": "presentation",
+      "svg": "presentation",
+      "pdf": "presentation",
+      "threejsview": "view-package-with-geometry-metrics-and-snap"
+    },
+    "svg": {
+      "dwg": "geometry-or-semantic-bundle",
+      "dxf": "geometry-or-semantic-bundle",
+      "dwf": "presentation",
+      "dwfx": "presentation",
+      "pdf": "presentation",
+      "threejsview": "view-package-with-geometry-metrics-and-snap"
+    },
+    "pdf": {
+      "dwg": "geometry-recovery-or-semantic-source-bundle",
+      "dxf": "geometry-recovery-or-semantic-source-bundle",
+      "dwf": "presentation",
+      "dwfx": "presentation",
+      "svg": "presentation-or-semantic-bundle",
+      "threejsview": "view-package-with-geometry-metrics-and-snap"
+    },
+    "threejsview": {
+      "dwg": "native-replay-or-geometry-recovery",
+      "dxf": "native-replay-or-geometry-recovery",
+      "dwf": "presentation-or-semantic-bundle",
+      "dwfx": "presentation-or-semantic-bundle",
+      "svg": "presentation-or-semantic-bundle",
+      "pdf": "presentation-or-semantic-bundle"
+    }
   },
-  "batchPolicy": {
+  "singleTargetRequestPolicy": {
     "sourceUploads": 1,
-    "parseSnapshot": "one immutable snapshot shared by all child targets",
-    "allOtherFormatsExpandsTo": "all five other configured families, including blocked targets",
-    "completionPolicies": ["best-effort", "require-all"],
-    "blockedTargetsMayBeSilentlySkipped": false,
+    "allowedKeys": [
+      "DWG",
+      "DXF",
+      "DWF",
+      "DWFx",
+      "SVG",
+      "PDF",
+      "THREEJSVIEW"
+    ],
+    "parseSnapshot": "immutable source snapshot; cache may be reused across separate authorized requests",
+    "targetOptionsScope": "selected target only",
+    "multipleTargetsAllowed": false,
+    "allTargetsAllowed": false,
+    "missingOrInvalidTargetHttpStatus": 400,
+    "recognizedButUnsupportedConversionHttpStatus": 422,
+    "fallbackToDifferentFormatAllowed": false,
     "defaultPdfRenderStrategy": "vector-only",
     "calibrationRequiredForPdfModelSpaceRecovery": true,
     "semanticImportRequiresAuthorizedSourceRevision": true,
     "artifactPublicationRequiresValidation": true,
-    "sourceOverwriteAllowed": false
+    "sourceOverwriteAllowed": false,
+    "requestFields": [
+      "formatForm",
+      "formatTo"
+    ],
+    "sourceDeclarationMustMatchValidatedPayload": true,
+    "viewportInputRequiresVersionedSnapshotAndBuffers": true
   },
   "productionImplementationClaim": false,
   "pdfFixtureEvidence": "../validation/2026-10-24-pdf-fixture.json",
-  "roadmap": "../16-vector-pdf-and-universal-conversion-plan.md"
+  "roadmap": "../19-viewport-input-and-format-pair-plan.md"
 }

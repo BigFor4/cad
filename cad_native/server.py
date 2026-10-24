@@ -28,6 +28,16 @@ ARTIFACTS = {'drawing.json': 'application/json', 'layers.json': 'application/jso
              'blocks.json': 'application/json', 'inserts.json': 'application/json',
              'report.json': 'application/json', 'preview.svg': 'image/svg+xml'}
 JOB_ID = re.compile(r'^[0-9a-f]{32}$')
+ROOT = Path(__file__).resolve().parents[1]
+DOCS = {
+    '/docs': (ROOT/'cad_native/web/docs.html', 'text/html; charset=utf-8'),
+    '/docs/': (ROOT/'cad_native/web/docs.html', 'text/html; charset=utf-8'),
+    '/docs/app.js': (ROOT/'cad_native/web/app.js', 'text/javascript; charset=utf-8'),
+    '/docs/style.css': (ROOT/'cad_native/web/style.css', 'text/css; charset=utf-8'),
+    '/docs/icon.svg': (ROOT/'cad_native/web/icon.svg', 'image/svg+xml'),
+    '/openapi.json': (ROOT/'contracts/runtime.openapi.json', 'application/json'),
+    '/openapi-proposal.json': (ROOT/'contracts/conversion.proposal.openapi.json', 'application/json'),
+}
 
 
 def now():
@@ -181,6 +191,18 @@ class Handler(BaseHTTPRequestHandler):
 
     def dispatch(self):
         url = urlsplit(self.path)
+        if self.command == 'GET' and url.path in DOCS:
+            path, mime = DOCS[url.path]
+            with path.open('rb') as stream:
+                self.send_response(200)
+                self.send_header('Content-Type', mime)
+                self.send_header('Content-Length', str(path.stat().st_size))
+                self.send_header('X-Content-Type-Options', 'nosniff')
+                self.send_header('Cache-Control', 'no-store')
+                self.send_header('Content-Security-Policy', "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'")
+                self.end_headers()
+                shutil.copyfileobj(stream, self.wfile)
+            return
         if self.command == 'GET' and url.path in ('/healthz', '/readyz'):
             ready = not self.server.store.stopping.is_set() and self.server.store.thread.is_alive()
             self.json_response(200 if ready else 503, {'status': 'ok' if ready else 'unavailable'})

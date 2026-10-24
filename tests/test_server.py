@@ -48,6 +48,29 @@ class ApiTests(unittest.TestCase):
         self.assertEqual({v['header'] for v in data['versions'] if v['read'] == 'partial'}, READABLE)
         self.assertFalse(data['operations']['dwgWrite'])
 
+    def test_docs_runtime_and_proposal_are_distinct(self):
+        connection = http.client.HTTPConnection('127.0.0.1', self.server.server_port)
+        connection.request('GET', '/docs')
+        response = connection.getresponse()
+        html = response.read().decode('utf-8')
+        self.assertEqual(response.status, 200)
+        self.assertIn("script-src 'self'", response.getheader('Content-Security-Policy'))
+        self.assertIn('API CONSOLE', html)
+        connection.close()
+        status, runtime = self.request('GET', '/openapi.json', auth=False)
+        self.assertEqual(status, 200)
+        self.assertEqual(sum(len(methods) for methods in runtime['paths'].values()), 6)
+        self.assertNotIn('/v1/conversions', runtime['paths'])
+        status, proposal = self.request('GET', '/openapi-proposal.json', auth=False)
+        self.assertEqual(status, 200)
+        schema = proposal['paths']['/v1/conversions']['post']['requestBody']['content']['application/json']['schema']
+        keys = schema['properties']['formatTo']['enum']
+        self.assertEqual(keys, ['DWG', 'DXF', 'DWF', 'DWFx', 'SVG', 'PDF', 'THREEJSVIEW'])
+        self.assertEqual(schema['properties']['formatForm']['enum'], keys)
+        self.assertEqual(schema['required'], ['sourceVersionId', 'formatForm', 'formatTo'])
+        self.assertNotIn('targetFormat', schema['properties'])
+        self.assertEqual(self.request('POST', '/v1/conversions', b'{}')[0], 404)
+
     def test_recognition_is_not_decode_support(self):
         status, result = self.request('POST', '/v1/drawings', b'AC1027'+b'\0'*100)
         self.assertEqual(status, 422)

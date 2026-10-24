@@ -1,0 +1,326 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "CAD Native — Conversion Proposal",
+    "version": "0.2.0-draft",
+    "description": "Design only. These routes have no conversion handlers. Do not execute against runtime."
+  },
+  "x-implementation-status": "planning-only",
+  "servers": [
+    {
+      "url": "/"
+    }
+  ],
+  "security": [
+    {
+      "InternalBearer": []
+    }
+  ],
+  "components": {
+    "securitySchemes": {
+      "InternalBearer": {
+        "type": "http",
+        "scheme": "bearer",
+        "description": "Required when CAD_API_TOKEN is configured; always required for non-loopback binding."
+      }
+    }
+  },
+  "paths": {
+    "/v1/conversions/preflight": {
+      "post": {
+        "summary": "Preflight one requested target",
+        "operationId": "planPreflight",
+        "x-implementation-status": "planning-only",
+        "description": "NOT IMPLEMENTED. Exact fields formatForm and formatTo; seven formats on both sides including THREEJSVIEW snapshots. One output per request, no array/all/fallback.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "sourceVersionId",
+                  "formatForm",
+                  "formatTo"
+                ],
+                "properties": {
+                  "sourceVersionId": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "formatForm": {
+                    "type": "string",
+                    "enum": [
+                      "DWG",
+                      "DXF",
+                      "DWF",
+                      "DWFx",
+                      "SVG",
+                      "PDF",
+                      "THREEJSVIEW"
+                    ],
+                    "description": "Declared source format, validated against uploaded bytes or viewport snapshot."
+                  },
+                  "formatTo": {
+                    "type": "string",
+                    "enum": [
+                      "DWG",
+                      "DXF",
+                      "DWF",
+                      "DWFx",
+                      "SVG",
+                      "PDF",
+                      "THREEJSVIEW"
+                    ],
+                    "description": "Exactly one requested output format."
+                  },
+                  "mode": {
+                    "type": "string",
+                    "enum": [
+                      "geometry",
+                      "presentation",
+                      "strict-native"
+                    ]
+                  },
+                  "targetOptions": {
+                    "type": "object",
+                    "additionalProperties": true,
+                    "description": "Validated per selected target profile; detailed profile schema is still planned."
+                  },
+                  "calibration": {
+                    "type": "object",
+                    "additionalProperties": true
+                  },
+                  "pageIds": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    },
+                    "minItems": 1,
+                    "uniqueItems": true
+                  },
+                  "curveTolerance": {
+                    "type": "object",
+                    "required": [
+                      "value",
+                      "unit"
+                    ],
+                    "properties": {
+                      "value": {
+                        "type": "number",
+                        "exclusiveMinimum": 0
+                      },
+                      "unit": {
+                        "type": "string"
+                      },
+                      "space": {
+                        "type": "string",
+                        "enum": [
+                          "model",
+                          "paper"
+                        ]
+                      }
+                    }
+                  }
+                }
+              },
+              "example": {
+                "sourceVersionId": "viewport-snapshot-version-id",
+                "formatForm": "THREEJSVIEW",
+                "formatTo": "DWG",
+                "targetOptions": {
+                  "version": "AC1024",
+                  "profile": "cad-2d-subset"
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Planned response only",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "INVALID_FORMAT_PAIR or INVALID_TARGET_OPTIONS",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "SOURCE_FORMAT_MISMATCH, VIEW_SNAPSHOT_INVALID, UNSUPPORTED_CONVERSION or calibration/coverage issue",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/conversions": {
+      "post": {
+        "summary": "Convert one formatForm to one formatTo",
+        "operationId": "planConvert",
+        "x-implementation-status": "planning-only",
+        "description": "NOT IMPLEMENTED. Exact fields formatForm and formatTo; seven formats on both sides including THREEJSVIEW snapshots. One output per request, no array/all/fallback.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "sourceVersionId",
+                  "formatForm",
+                  "formatTo"
+                ],
+                "properties": {
+                  "sourceVersionId": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "formatForm": {
+                    "type": "string",
+                    "enum": [
+                      "DWG",
+                      "DXF",
+                      "DWF",
+                      "DWFx",
+                      "SVG",
+                      "PDF",
+                      "THREEJSVIEW"
+                    ],
+                    "description": "Declared source format, validated against uploaded bytes or viewport snapshot."
+                  },
+                  "formatTo": {
+                    "type": "string",
+                    "enum": [
+                      "DWG",
+                      "DXF",
+                      "DWF",
+                      "DWFx",
+                      "SVG",
+                      "PDF",
+                      "THREEJSVIEW"
+                    ],
+                    "description": "Exactly one requested output format."
+                  },
+                  "mode": {
+                    "type": "string",
+                    "enum": [
+                      "geometry",
+                      "presentation",
+                      "strict-native"
+                    ]
+                  },
+                  "targetOptions": {
+                    "type": "object",
+                    "additionalProperties": true,
+                    "description": "Validated per selected target profile; detailed profile schema is still planned."
+                  },
+                  "calibration": {
+                    "type": "object",
+                    "additionalProperties": true
+                  },
+                  "pageIds": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    },
+                    "minItems": 1,
+                    "uniqueItems": true
+                  },
+                  "curveTolerance": {
+                    "type": "object",
+                    "required": [
+                      "value",
+                      "unit"
+                    ],
+                    "properties": {
+                      "value": {
+                        "type": "number",
+                        "exclusiveMinimum": 0
+                      },
+                      "unit": {
+                        "type": "string"
+                      },
+                      "space": {
+                        "type": "string",
+                        "enum": [
+                          "model",
+                          "paper"
+                        ]
+                      }
+                    }
+                  }
+                }
+              },
+              "example": {
+                "sourceVersionId": "viewport-snapshot-version-id",
+                "formatForm": "THREEJSVIEW",
+                "formatTo": "DWG",
+                "targetOptions": {
+                  "version": "AC1024",
+                  "profile": "cad-2d-subset"
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Planned response only",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "INVALID_FORMAT_PAIR or INVALID_TARGET_OPTIONS",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "SOURCE_FORMAT_MISMATCH, VIEW_SNAPSHOT_INVALID, UNSUPPORTED_CONVERSION or calibration/coverage issue",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

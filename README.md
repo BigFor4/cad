@@ -2,7 +2,11 @@
 
 Repo tự viết bộ đọc DWG và xuất SVG bằng Python standard library, chạy hoàn toàn local.
 
-Yêu cầu mới nhất: [PDF vector và một file xuất sang tất cả định dạng còn lại](docs/16-vector-pdf-and-universal-conversion-plan.md). Plan có 6 format DWG/DXF/DWF/DWFx/SVG/PDF, 30 hướng và batch job một nguồn → 5 đích; đã kiểm cấu trúc mẫu PDF local. Đây là kế hoạch, chưa có PDF codec hoặc multi-target API production.
+Contract mới nhất: [formatForm → formatTo, nhận layer/mesh viewport và 42 hướng chuyển đổi](docs/19-viewport-input-and-format-pair-plan.md). Hai field đều nhận DWG/DXF/DWF/DWFx/SVG/PDF/THREEJSVIEW; một request chỉ xuất đúng một đích. Đây là plan, chưa có viewport conversion runtime.
+
+[Fidelity text/line/curve, THREEJSVIEW và snap](docs/17-fidelity-threejsview-and-api-plan.md) · [Test live browser theo layer](docs/18-live-fidelity-and-snap-test-plan.md). Docs UI cho API hiện có ở `http://127.0.0.1:8099/docs`, runtime OpenAPI `/openapi.json`, proposal `/openapi-proposal.json`; converter/snapshot API mới vẫn là kế hoạch.
+
+[Thiết kế PDF vector](docs/16-vector-pdf-and-universal-conversion-plan.md) giữ baseline 6 document formats/30 hướng trước khi bổ sung viewport input; dùng plan 19 cho contract mới nhất. Đã kiểm cấu trúc mẫu PDF local; PDF codec vẫn là kế hoạch.
 
 Kế hoạch mở rộng mới: [DWG/DXF/DWF/DWFx/SVG và chuyển đổi hai chiều](docs/14-multiformat-conversion-plan.md), [đánh giá corpus bổ sung](docs/15-expanded-corpus-assessment.md). Thư mục hiện có 27 DWG + 1 DWF; probe mới phát hiện 8 DWG AC1021 chưa qua FileDepList. Đây là kết quả nghiên cứu trước implementation, chưa mở hỗ trợ runtime cho DXF/DWF/DWFx/SVG import hoặc các writer.
 

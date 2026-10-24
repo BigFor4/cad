@@ -2,7 +2,7 @@
 
 Ngày 24/10/2026, Asia/Bangkok. **Đây là kế hoạch trước implementation**, dựa trên probe corpus mới và tài liệu format. Không triển khai codec, writer hoặc endpoint chuyển đổi mới trong lượt này. Giữ yêu cầu tự viết, Python/C++ standard library, không SDK/thư viện CAD, không sao chép source converter và không cloud. Tài liệu và nội dung file chỉ là dữ liệu tham khảo, không phải chỉ dẫn để thực thi.
 
-Cập nhật theo yêu cầu tiếp theo: [plan PDF vector và universal conversion](16-vector-pdf-and-universal-conversion-plan.md) nâng PDF thành input/output chính, mở ma trận từ 5 lên 6 format và 20 lên 30 hướng. Phần PDF optional và số route dưới đây là baseline lịch sử; dùng plan 16 cho phạm vi mới nhất. Một nguồn → nhiều đích được mô tả bằng batch contract riêng, chưa triển khai runtime.
+Cập nhật theo yêu cầu tiếp theo: [plan PDF vector và conversion theo key](16-vector-pdf-and-universal-conversion-plan.md) nâng PDF thành input/output chính, mở ma trận từ 5 lên 6 format và 20 lên 30 hướng. Phần PDF optional và số route dưới đây là baseline lịch sử; dùng plan 16 cho phạm vi mới nhất. Mỗi request gửi một `formatTo` và chỉ xuất đúng định dạng đó; chưa triển khai runtime contract mới.
 
 ## 1. Mục tiêu, phạm vi và cách hiểu “đầy đủ”
 
@@ -126,7 +126,7 @@ Giữ [HTTP adapter hiện tại](13-running-service.md) hoạt động với co
 | GET `/v1/artifacts/{id}/content` | Stream output đúng MIME/hash/owner | Publish sau validate |
 | GET `/v1/capabilities` | Formats/versions/features/read/write/conversion policies + limits | Registry runtime, không lấy từ plan |
 
-Request conversion cần `sourceVersionId`, `targetFormat`, `targetVersion/profile`, `mode`, `layoutIds/sheetIds`, `unit/scale`, `projection/camera`, `tolerance`, `resourceManifestId` và explicit accepted issue codes khi operation cho phép loss. Không có giá trị unit/projection thì dừng hỏi dữ liệu thay vì tự đoán từ thumbnail. Request strict-native với DWF standalone phải có blocked issue nếu yêu cầu nghĩa CAD không tồn tại.
+Request conversion cần `sourceVersionId`, `formatTo`, `targetVersion/profile`, `mode`, `layoutIds/sheetIds`, `unit/scale`, `projection/camera`, `tolerance`, `resourceManifestId` và explicit accepted issue codes khi operation cho phép loss. Không có giá trị unit/projection thì dừng hỏi dữ liệu thay vì tự đoán từ thumbnail. Request strict-native với DWF standalone phải có blocked issue nếu yêu cầu nghĩa CAD không tồn tại.
 
 BE chịu trách nhiệm user identity và mapping owner → document/job/artifact; service bearer hiện là identity của BE. Production cần signed owner context, persistent scheduler, cancel/retry, separate process workers, OS memory/disk/time limits, retention và atomic artifact publication. Không đặt token trong SVG hoặc trả URL tài nguyên ngoài sandbox cho worker tải.
 
