@@ -1,0 +1,45 @@
+{
+  "schemaVersion": "0.1.0",
+  "reportId": "synthetic-report",
+  "operation": "validation",
+  "fidelityPolicy": "strict",
+  "source": {
+    "drawingId": null,
+    "versionId": null,
+    "sourceSha256": null
+  },
+  "outcome": "blocked",
+  "complete": false,
+  "method": "synthetic-contract-example",
+  "coverage": {
+    "objectsTotal": 6,
+    "read": 6,
+    "represented": 1,
+    "preserved": 0,
+    "editable": 1,
+    "rebuilt": 0,
+    "unsupported": 0,
+    "approximated": 0,
+    "missingDependency": 0
+  },
+  "issues": [
+    {
+      "code": "IMPLEMENTATION_NOT_AVAILABLE",
+      "severity": "error",
+      "objectId": null,
+      "property": null,
+      "message": "Synthetic example only; no DWG conversion or compatibility test has run.",
+      "action": "fail"
+    }
+  ],
+  "invariants": [
+    {
+      "name": "native-cad-interop",
+      "status": "not-run",
+      "details": "No reader/writer is implemented in the planning repository."
+    }
+  ],
+  "artifacts": [],
+  "engineBuild": "planning-only",
+  "createdAt": "2026-10-24T00:00:00+07:00"
+}

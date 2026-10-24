@@ -1,0 +1,237 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://cad-native-converter.invalid/schemas/fidelity-report-0.1.0.json",
+  "title": "Draft fidelity report",
+  "type": "object",
+  "properties": {
+    "schemaVersion": {
+      "const": "0.1.0"
+    },
+    "reportId": {
+      "type": "string",
+      "minLength": 1
+    },
+    "operation": {
+      "enum": [
+        "import",
+        "analysis",
+        "validation",
+        "export",
+        "change-validation",
+        "changes",
+        "svg-import"
+      ]
+    },
+    "fidelityPolicy": {
+      "enum": [
+        "strict",
+        "allow-loss"
+      ]
+    },
+    "source": {
+      "type": "object",
+      "properties": {
+        "drawingId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "versionId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "sourceSha256": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "drawingId",
+        "versionId",
+        "sourceSha256"
+      ],
+      "additionalProperties": false
+    },
+    "outcome": {
+      "enum": [
+        "complete",
+        "partial",
+        "blocked"
+      ]
+    },
+    "complete": {
+      "type": "boolean"
+    },
+    "method": {
+      "type": "string"
+    },
+    "coverage": {
+      "type": "object",
+      "properties": {
+        "objectsTotal": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "read": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "represented": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "preserved": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "editable": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "rebuilt": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "unsupported": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "approximated": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "missingDependency": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "objectsTotal",
+        "read",
+        "represented",
+        "preserved",
+        "editable",
+        "rebuilt",
+        "unsupported",
+        "approximated",
+        "missingDependency"
+      ],
+      "additionalProperties": false
+    },
+    "issues": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "string"
+          },
+          "severity": {
+            "enum": [
+              "info",
+              "warning",
+              "error"
+            ]
+          },
+          "objectId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "property": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "message": {
+            "type": "string"
+          },
+          "action": {
+            "enum": [
+              "fail",
+              "omit",
+              "approximate",
+              "preserve-verified",
+              "original-byte-copy",
+              "none"
+            ]
+          }
+        },
+        "required": [
+          "code",
+          "severity",
+          "objectId",
+          "property",
+          "message",
+          "action"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "invariants": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "pass",
+              "fail",
+              "not-run"
+            ]
+          },
+          "details": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "status",
+          "details"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "artifacts": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
+    "engineBuild": {
+      "type": "string"
+    },
+    "createdAt": {
+      "type": "string",
+      "format": "date-time"
+    }
+  },
+  "required": [
+    "schemaVersion",
+    "reportId",
+    "operation",
+    "fidelityPolicy",
+    "source",
+    "outcome",
+    "complete",
+    "method",
+    "coverage",
+    "issues",
+    "invariants",
+    "artifacts",
+    "engineBuild",
+    "createdAt"
+  ],
+  "additionalProperties": false
+}

@@ -1,0 +1,953 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://cad-native-converter.invalid/schemas/cad-model-0.1.0.json",
+  "title": "Draft canonical CAD model",
+  "description": "Planning contract only. Entity semantics, native codecs and cross-reference invariants require implementation and corpus validation.",
+  "type": "object",
+  "properties": {
+    "schemaVersion": {
+      "const": "0.1.0"
+    },
+    "provenance": {
+      "type": "object",
+      "properties": {
+        "origin": {
+          "enum": [
+            "dwg-import",
+            "svg-geometry-import",
+            "semantic-svg-import",
+            "synthetic-example"
+          ]
+        },
+        "sourceSha256": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "sourceDwgVersion": {
+          "type": ["string", "null"],
+          "description": "Null when the primary source has no native DWG version, e.g. geometry-only SVG import."
+        },
+        "buildId": {
+          "type": "string"
+        },
+        "generatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "origin",
+        "sourceSha256",
+        "sourceDwgVersion",
+        "buildId",
+        "generatedAt"
+      ],
+      "additionalProperties": false
+    },
+    "units": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "enum": [
+            "mm",
+            "cm",
+            "m",
+            "inch",
+            "foot",
+            "drawing-unit"
+          ]
+        },
+        "metersPerUnit": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "exclusiveMinimum": 0
+        },
+        "confirmed": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "name",
+        "metersPerUnit",
+        "confirmed"
+      ],
+      "additionalProperties": false
+    },
+    "coordinateConvention": {
+      "type": "object",
+      "properties": {
+        "matrixStorage": {
+          "const": "row-major"
+        },
+        "vectors": {
+          "const": "column"
+        },
+        "nativeAxes": {
+          "const": "cad-xyz"
+        }
+      },
+      "required": [
+        "matrixStorage",
+        "vectors",
+        "nativeAxes"
+      ],
+      "additionalProperties": false
+    },
+    "layers": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/Layer"
+      }
+    },
+    "layerCollections": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "kind": {
+            "enum": [
+              "native-group-filter",
+              "native-property-filter",
+              "ui-derived"
+            ]
+          },
+          "name": {
+            "type": "string"
+          },
+          "parentId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "memberLayerIds": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "filterExpression": {
+            "type": [
+              "object",
+              "string",
+              "null"
+            ]
+          },
+          "evaluationSupported": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "name",
+          "parentId",
+          "memberLayerIds",
+          "filterExpression",
+          "evaluationSupported"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "groups": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/NativeGroup"
+      }
+    },
+    "blockDefinitions": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "handle": {
+            "type": "string",
+            "pattern": "^[0-9A-Fa-f]+$"
+          },
+          "name": {
+            "type": "string"
+          },
+          "basePoint": {
+            "type": "array",
+            "items": {
+              "type": "number"
+            },
+            "minItems": 3,
+            "maxItems": 3
+          },
+          "entityIds": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "layoutId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "handle",
+          "name",
+          "basePoint",
+          "entityIds",
+          "layoutId"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "occurrences": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "entityId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "blockDefinitionId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "instancePath": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "localToWorld": {
+            "type": "array",
+            "items": {
+              "type": "number"
+            },
+            "minItems": 16,
+            "maxItems": 16
+          },
+          "effectiveLayerId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "arrayIndex": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
+        },
+        "required": [
+          "id",
+          "entityId",
+          "blockDefinitionId",
+          "instancePath",
+          "localToWorld",
+          "effectiveLayerId",
+          "arrayIndex"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "xrefs": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "sourceName": {
+            "type": "string"
+          },
+          "state": {
+            "enum": [
+              "resolved",
+              "missing",
+              "unresolved",
+              "unsupported"
+            ]
+          },
+          "sourceSha256": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "dependencyIds": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        },
+        "required": [
+          "id",
+          "sourceName",
+          "state",
+          "dependencyIds"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "layouts": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "name": {
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "model",
+              "paper"
+            ]
+          },
+          "nativeProperties": {
+            "type": "object"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "kind",
+          "nativeProperties"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "entities": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/Entity"
+      }
+    },
+    "completeness": {
+      "type": "object",
+      "properties": {
+        "objectsTotal": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "objectsDecoded": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "unknownObjects": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "complete": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "objectsTotal",
+        "objectsDecoded",
+        "unknownObjects",
+        "complete"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "required": [
+    "schemaVersion",
+    "provenance",
+    "units",
+    "coordinateConvention",
+    "layers",
+    "layerCollections",
+    "groups",
+    "blockDefinitions",
+    "occurrences",
+    "xrefs",
+    "layouts",
+    "entities",
+    "completeness"
+  ],
+  "additionalProperties": false,
+  "$defs": {
+    "Layer": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "handle": {
+          "type": "string",
+          "pattern": "^[0-9A-Fa-f]+$"
+        },
+        "name": {
+          "type": "string"
+        },
+        "flags": {
+          "type": "object",
+          "properties": {
+            "off": {
+              "type": "boolean"
+            },
+            "frozen": {
+              "type": "boolean"
+            },
+            "locked": {
+              "type": "boolean"
+            },
+            "plot": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "off",
+            "frozen",
+            "locked",
+            "plot"
+          ],
+          "additionalProperties": false
+        },
+        "style": {
+          "type": "object"
+        },
+        "xrefId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "sourceProperties": {
+          "type": "object"
+        }
+      },
+      "required": [
+        "id",
+        "handle",
+        "name",
+        "flags",
+        "style",
+        "xrefId"
+      ],
+      "additionalProperties": false
+    },
+    "NativeGroup": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "handle": {
+          "type": "string",
+          "pattern": "^[0-9A-Fa-f]+$"
+        },
+        "name": {
+          "type": "string"
+        },
+        "description": {
+          "type": "string"
+        },
+        "selectable": {
+          "type": "boolean"
+        },
+        "memberEntityIds": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      },
+      "required": [
+        "id",
+        "handle",
+        "name",
+        "selectable",
+        "memberEntityIds"
+      ],
+      "additionalProperties": false
+    },
+    "Entity": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "handle": {
+          "type": "string",
+          "pattern": "^[0-9A-Fa-f]+$"
+        },
+        "nativeType": {
+          "type": "string"
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "declaredLayerId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "nativeCoordinateSpace": {
+          "enum": [
+            "WCS",
+            "OCS",
+            "BLOCK_LOCAL"
+          ]
+        },
+        "nativeToWcs": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "minItems": 16,
+          "maxItems": 16
+        },
+        "geometry": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "const": "LINE"
+                },
+                "start": {
+                  "type": "array",
+                  "items": {
+                    "type": "number"
+                  },
+                  "minItems": 3,
+                  "maxItems": 3
+                },
+                "end": {
+                  "type": "array",
+                  "items": {
+                    "type": "number"
+                  },
+                  "minItems": 3,
+                  "maxItems": 3
+                }
+              },
+              "required": [
+                "kind",
+                "start",
+                "end"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "const": "CIRCLE"
+                },
+                "center": {
+                  "type": "array",
+                  "items": {
+                    "type": "number"
+                  },
+                  "minItems": 3,
+                  "maxItems": 3
+                },
+                "radius": {
+                  "type": "number",
+                  "exclusiveMinimum": 0
+                },
+                "normal": {
+                  "type": "array",
+                  "items": {
+                    "type": "number"
+                  },
+                  "minItems": 3,
+                  "maxItems": 3
+                }
+              },
+              "required": [
+                "kind",
+                "center",
+                "radius",
+                "normal"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "const": "ARC"
+                },
+                "center": {
+                  "type": "array",
+                  "items": {
+                    "type": "number"
+                  },
+                  "minItems": 3,
+                  "maxItems": 3
+                },
+                "radius": {
+                  "type": "number",
+                  "exclusiveMinimum": 0
+                },
+                "startAngle": {
+                  "type": "number"
+                },
+                "sweepAngle": {
+                  "type": "number"
+                },
+                "normal": {
+                  "type": "array",
+                  "items": {
+                    "type": "number"
+                  },
+                  "minItems": 3,
+                  "maxItems": 3
+                }
+              },
+              "required": [
+                "kind",
+                "center",
+                "radius",
+                "startAngle",
+                "sweepAngle",
+                "normal"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "const": "LWPOLYLINE"
+                },
+                "vertices": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "point": {
+                        "type": "array",
+                        "items": {
+                          "type": "number"
+                        },
+                        "minItems": 3,
+                        "maxItems": 3
+                      },
+                      "bulge": {
+                        "type": "number"
+                      },
+                      "startWidth": {
+                        "type": "number"
+                      },
+                      "endWidth": {
+                        "type": "number"
+                      }
+                    },
+                    "required": [
+                      "point",
+                      "bulge",
+                      "startWidth",
+                      "endWidth"
+                    ],
+                    "additionalProperties": false
+                  }
+                },
+                "closed": {
+                  "type": "boolean"
+                },
+                "normal": {
+                  "type": "array",
+                  "items": {
+                    "type": "number"
+                  },
+                  "minItems": 3,
+                  "maxItems": 3
+                }
+              },
+              "required": [
+                "kind",
+                "vertices",
+                "closed",
+                "normal"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "const": "ELLIPSE"
+                },
+                "center": {
+                  "type": "array",
+                  "items": {
+                    "type": "number"
+                  },
+                  "minItems": 3,
+                  "maxItems": 3
+                },
+                "majorAxis": {
+                  "type": "array",
+                  "items": {
+                    "type": "number"
+                  },
+                  "minItems": 3,
+                  "maxItems": 3
+                },
+                "ratio": {
+                  "type": "number",
+                  "exclusiveMinimum": 0,
+                  "maximum": 1
+                },
+                "startParameter": {
+                  "type": "number"
+                },
+                "endParameter": {
+                  "type": "number"
+                },
+                "normal": {
+                  "type": "array",
+                  "items": {
+                    "type": "number"
+                  },
+                  "minItems": 3,
+                  "maxItems": 3
+                }
+              },
+              "required": [
+                "kind",
+                "center",
+                "majorAxis",
+                "ratio",
+                "startParameter",
+                "endParameter",
+                "normal"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "const": "SPLINE"
+                },
+                "degree": {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                "knots": {
+                  "type": "array",
+                  "items": {
+                    "type": "number"
+                  }
+                },
+                "controlPoints": {
+                  "type": "array",
+                  "items": {
+                    "type": "array",
+                    "items": {
+                      "type": "number"
+                    },
+                    "minItems": 3,
+                    "maxItems": 3
+                  }
+                },
+                "weights": {
+                  "type": "array",
+                  "items": {
+                    "type": "number"
+                  }
+                },
+                "closed": {
+                  "type": "boolean"
+                },
+                "periodic": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "kind",
+                "degree",
+                "knots",
+                "controlPoints",
+                "weights",
+                "closed",
+                "periodic"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "style": {
+          "type": "object"
+        },
+        "nativeProperties": {
+          "type": "object"
+        },
+        "references": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string"
+              },
+              "targetId": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "required": [
+              "kind",
+              "targetId"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "support": {
+          "$ref": "#/$defs/Support"
+        },
+        "metrics": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/Metric"
+          }
+        },
+        "rawEvidence": {
+          "type": [
+            "object",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "handle",
+        "nativeType",
+        "ownerId",
+        "declaredLayerId",
+        "nativeCoordinateSpace",
+        "nativeToWcs",
+        "geometry",
+        "style",
+        "nativeProperties",
+        "references",
+        "support",
+        "metrics"
+      ],
+      "additionalProperties": false
+    },
+    "Metric": {
+      "type": "object",
+      "properties": {
+        "value": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "unit": {
+          "type": "string"
+        },
+        "method": {
+          "type": "string"
+        },
+        "tolerance": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "status": {
+          "enum": [
+            "exact",
+            "numerical",
+            "unsupported",
+            "undefined"
+          ]
+        },
+        "coordinateSpace": {
+          "enum": [
+            "world",
+            "definition",
+            "projected"
+          ]
+        },
+        "reason": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "value",
+        "unit",
+        "method",
+        "tolerance",
+        "status",
+        "coordinateSpace"
+      ],
+      "additionalProperties": false
+    },
+    "Support": {
+      "type": "object",
+      "properties": {
+        "read": {
+          "type": "boolean"
+        },
+        "represented": {
+          "type": "boolean"
+        },
+        "measurable": {
+          "type": "boolean"
+        },
+        "editable": {
+          "type": "boolean"
+        },
+        "serializable": {
+          "type": "boolean"
+        },
+        "preservationVerified": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "read",
+        "represented",
+        "measurable",
+        "editable",
+        "serializable",
+        "preservationVerified"
+      ],
+      "additionalProperties": false
+    }
+  }
+}

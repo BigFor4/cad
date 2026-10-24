@@ -1,0 +1,185 @@
+{
+  "schemaVersion": "0.1.0",
+  "provenance": {
+    "origin": "synthetic-example",
+    "sourceSha256": null,
+    "sourceDwgVersion": "AC1015",
+    "buildId": "planning-only",
+    "generatedAt": "2026-10-24T00:00:00+07:00"
+  },
+  "units": {
+    "name": "mm",
+    "metersPerUnit": 0.001,
+    "confirmed": true
+  },
+  "coordinateConvention": {
+    "matrixStorage": "row-major",
+    "vectors": "column",
+    "nativeAxes": "cad-xyz"
+  },
+  "layers": [
+    {
+      "id": "layer-0",
+      "handle": "10",
+      "name": "0",
+      "flags": {
+        "off": false,
+        "frozen": false,
+        "locked": false,
+        "plot": true
+      },
+      "style": {
+        "colorMode": "ByLayer",
+        "aci": 7,
+        "lineType": "CONTINUOUS"
+      },
+      "xrefId": null
+    },
+    {
+      "id": "layer-empty",
+      "handle": "11",
+      "name": "EMPTY",
+      "flags": {
+        "off": false,
+        "frozen": true,
+        "locked": true,
+        "plot": false
+      },
+      "style": {
+        "aci": 3
+      },
+      "xrefId": null
+    }
+  ],
+  "layerCollections": [
+    {
+      "id": "layer-collection-1",
+      "kind": "ui-derived",
+      "name": "Demo view",
+      "parentId": null,
+      "memberLayerIds": [
+        "layer-0",
+        "layer-empty"
+      ],
+      "filterExpression": null,
+      "evaluationSupported": true
+    }
+  ],
+  "groups": [
+    {
+      "id": "group-1",
+      "handle": "20",
+      "name": "DEMO_GROUP",
+      "description": "Synthetic membership example",
+      "selectable": true,
+      "memberEntityIds": [
+        "entity-line-1"
+      ]
+    }
+  ],
+  "blockDefinitions": [
+    {
+      "id": "model-space",
+      "handle": "30",
+      "name": "*Model_Space",
+      "basePoint": [
+        0,
+        0,
+        0
+      ],
+      "entityIds": [
+        "entity-line-1"
+      ],
+      "layoutId": "layout-model"
+    }
+  ],
+  "occurrences": [],
+  "xrefs": [],
+  "layouts": [
+    {
+      "id": "layout-model",
+      "name": "Model",
+      "kind": "model",
+      "nativeProperties": {}
+    }
+  ],
+  "entities": [
+    {
+      "id": "entity-line-1",
+      "handle": "40",
+      "nativeType": "LINE",
+      "ownerId": "model-space",
+      "declaredLayerId": "layer-0",
+      "nativeCoordinateSpace": "WCS",
+      "nativeToWcs": [
+        1,
+        0,
+        0,
+        0,
+        0,
+        1,
+        0,
+        0,
+        0,
+        0,
+        1,
+        0,
+        0,
+        0,
+        0,
+        1
+      ],
+      "geometry": {
+        "kind": "LINE",
+        "start": [
+          0,
+          0,
+          0
+        ],
+        "end": [
+          3000,
+          4000,
+          0
+        ]
+      },
+      "style": {
+        "colorMode": "ByLayer"
+      },
+      "nativeProperties": {},
+      "references": [
+        {
+          "kind": "owner",
+          "targetId": "model-space"
+        },
+        {
+          "kind": "layer",
+          "targetId": "layer-0"
+        }
+      ],
+      "support": {
+        "read": true,
+        "represented": true,
+        "measurable": true,
+        "editable": true,
+        "serializable": true,
+        "preservationVerified": false
+      },
+      "metrics": {
+        "length3d": {
+          "value": 5000,
+          "unit": "mm",
+          "method": "euclidean-3d",
+          "tolerance": 0.000001,
+          "status": "exact",
+          "coordinateSpace": "world"
+        }
+      }
+    }
+  ],
+  "completeness": {
+    "objectsTotal": 6,
+    "objectsDecoded": 6,
+    "unknownObjects": 0,
+    "complete": true
+  }
+}
