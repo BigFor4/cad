@@ -93,6 +93,18 @@ const report = await reportResponse.json();
 
 ## Hạn mức và lỗi
 
+### Khởi động: không cần requirements.txt
+
+Converter/service chỉ dùng Python standard library, cần Python 3.10+; không cần `pip install` hoặc `requirements.txt`. Với Git Bash: `sh run.sh`. Với PowerShell: `py -m cad_native.server`.
+
+Nếu có lỗi `Another service already owns this data-dir` hoặc `Cannot lock data directory`, một instance có thể đang giữ OS lock của `data/service`. Kiểm tra service đang chạy bằng `curl http://127.0.0.1:8099/healthz`, dùng instance đó hoặc Ctrl+C ở terminal đang chạy trước khi mở lại. Không xóa `.service.lock` khi process còn giữ khóa. Nếu không có instance nào, kiểm quyền thư mục; không mặc định cần chạy Administrator.
+
+Muốn chạy hai instance độc lập, cần đổi **cả port và data-dir**, ví dụ:
+
+```sh
+sh run.sh --port 8100 --data-dir data/service-8100
+```
+
 Một subprocess worker; mặc định tối đa 4 request đang upload/queued/running tổng cộng. Quá hạn mức trả 429 `QUEUE_FULL`; file quá 128 MiB trả 413. Timeout job 900 giây; socket upload idle/read timeout 30 giây. Không hạn chế đầy đủ RAM, disk retention hoặc HTTP connection count bằng OS: cần hardening trước production.
 
 Job/source/artifacts/logs lưu trong `CAD_DATA_DIR/{id}/`. Khởi động lại đánh dấu queued/running trước đó là failed `SERVICE_RESTARTED`; không tự retry. Chỉ chạy **một instance cho một data-dir**; OS file lock chặn instance thứ hai trước khi phục hồi jobs. Có thể giữ lâu dài job đã xong, nhưng chưa có API delete/quota/retention; dọn dữ liệu theo quy trình vận hành khi job đã kết thúc, không xóa job đang xử lý.

@@ -17,6 +17,7 @@ Cập nhật 24/10/2026. Yêu cầu có hiệu lực: **21 (content/URL source) 
 F03–F09 có [báo cáo và evidence](finish/2026-10-24-conversion-subset.md). Đây là các đầu việc nhỏ đã xong, **không phải hoàn tất toàn bộ plan 17/18/19**. Mọi codec vẫn `complete=false`, chưa có AutoCAD oracle.
 
 - [x] F10 / U00 — [Plan 21](21-content-and-url-source-plan.md), proposal URL import và docs UI hai cách content/URL. Hoàn tất thiết kế/tài liệu, **chưa có URL downloader**. [Báo cáo tài liệu](finish/2026-10-24-source-input-design.md).
+- [x] F11 — [Startup data-dir lock](finish/2026-10-24-startup-lock.md): dừng phiên QA cũ không có job, CLI báo rõ duplicate instance; giữ nguyên OS lock. Không cần requirements.txt cho stdlib runtime.
 
 ## Backlog bổ sung: content / URL trước converter
 

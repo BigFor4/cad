@@ -11,3 +11,5 @@ Chỉ lưu đầu việc đã có kết quả/bằng chứng; các plan lớn c�
 Việc đang làm và bước tiếp theo nằm trong checklist; các plan 14–19 chưa hoàn tất vẫn ở docs.
 
 - F10 / U00: [thiết kế nguồn content/URL và API docs](2026-10-24-source-input-design.md). URL downloader chưa triển khai; plan 21 ở ngoài finish để làm tiếp U01–U06.
+
+- F11: [khởi động trùng instance/data-dir lock](2026-10-24-startup-lock.md), thêm thông báo lỗi rõ và dừng phiên QA cũ đang rảnh.

@@ -53,6 +53,10 @@ class ApiError(Exception):
         self.status, self.code, self.message = status, code, message
 
 
+class StoreLockedError(RuntimeError):
+    """A service cannot acquire the exclusive data-directory lock."""
+
+
 class Store:
     def __init__(self, root, max_upload=128*1024*1024, max_jobs=4, timeout=900):
         self.root = Path(root).resolve()
@@ -71,7 +75,7 @@ class Store:
                 fcntl.flock(self.lock_file.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
         except OSError:
             self.lock_file.close()
-            raise RuntimeError('Another service already owns this data-dir')
+            raise StoreLockedError('Another service already owns this data-dir') from None
         self.max_upload, self.timeout = max_upload, timeout
         self.slots = threading.BoundedSemaphore(max_jobs)
         self.pending = queue.Queue()
@@ -408,7 +412,15 @@ def main():
         parser.error('Upload, queue and timeout limits must be positive')
     if args.max_upload_mib > 128:
         parser.error('Reader input limit is 128 MiB; upload limit cannot exceed it')
-    store = Store(args.data_dir, args.max_upload_mib*1024*1024, args.max_jobs, args.job_timeout)
+    try:
+        store = Store(args.data_dir, args.max_upload_mib*1024*1024, args.max_jobs, args.job_timeout)
+    except StoreLockedError:
+        parser.exit(2,
+            f'Cannot lock data directory: {Path(args.data_dir).resolve()}\n'
+            'Another service may already be running. Stop that instance before restarting, '
+            'or use a different --port AND --data-dir for a separate instance.\n'
+            'If no instance is running, check directory permissions. '
+            'Installing packages or deleting .service.lock will not fix an active OS lock.\n')
     try:
         with Server((args.host, args.port), store, token) as server:
             print(f'CAD reader API listening at http://{args.host}:{server.server_port}', flush=True)
