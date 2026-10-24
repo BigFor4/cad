@@ -1,9 +1,9 @@
 {
   "openapi": "3.1.0",
   "info": {
-    "title": "CAD Native — Runtime Reader API",
+    "title": "CAD Native — Runtime Reader and Conversion API",
     "version": "0.1.0",
-    "description": "Implemented routes only. All native reads and SVG previews are partial; complete=false."
+    "description": "Implemented routes only. Upload raw file content to /v1/documents, then convert its sourceVersionId. URL import is planning-only in /openapi-proposal.json. Native fidelity remains partial; complete=false."
   },
   "x-implementation-status": "implemented-partial-reader",
   "servers": [
@@ -386,6 +386,7 @@
       "post": {
         "operationId": "uploadDocument",
         "summary": "Upload immutable DWG, ASCII DXF or CADVIEW snapshot",
+        "description": "Send file content directly as raw bytes (Buffer/file/known-length stream), not JSON/base64 or multipart. Fixed Content-Length, at most 128 MiB. Returns immutable sourceVersionId/SHA256; use that ID in conversion preflight/submit. URL JSON is not accepted here; /v1/documents/from-url is planning-only in the proposal.",
         "x-implementation-status": "implemented-subset",
         "parameters": [
           {

@@ -1,0 +1,49 @@
+{
+  "date": "2026-10-24",
+  "scope": "Plan and API docs only; URL downloader is NOT implemented",
+  "runtimeOperationCount": 10,
+  "proposalOperationCount": 3,
+  "contractExamplesValidated": [
+    "request",
+    "accepted",
+    "succeeded",
+    "failed"
+  ],
+  "urlImportImplemented": false,
+  "browser": {
+    "url": "http://127.0.0.1:8099/docs",
+    "passed": true,
+    "viewports": [
+      [
+        1440,
+        900
+      ],
+      [
+        390,
+        844
+      ]
+    ],
+    "runtimeOperations": 10,
+    "registeredSourceKeys": 7,
+    "registeredTargetKeys": 7,
+    "formatPairExamplesChecked": [
+      "THREEJSVIEW->DWG",
+      "PDF->SVG"
+    ],
+    "uploadJobSucceeded": true,
+    "jobId": "d2a32201437c4b4592f0d12488598914",
+    "conversionUiJobId": "62c34abd28474c599b9e5937808e3d0b",
+    "documentPreflightConvertUiPassed": true,
+    "consoleErrors": [],
+    "externalRequests": [],
+    "productionCadViewerTested": false,
+    "sourceContentAndUrlDocsChecked": true,
+    "urlImportExecuted": false
+  },
+  "unitTests": 35,
+  "screenshots": [
+    "out/docs-source-input-desktop.png",
+    "out/docs-source-input-mobile.png",
+    "out/docs-source-input-source-input.png"
+  ]
+}

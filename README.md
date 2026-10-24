@@ -2,6 +2,8 @@
 
 Repo tự viết bộ đọc DWG và xuất SVG bằng Python standard library, chạy hoàn toàn local.
 
+Mới: [plan nhận file content hoặc URL để tải về rồi convert](docs/21-content-and-url-source-plan.md). Content upload đã có runtime; URL import đang ở mức thiết kế, có request/job/error contract và mục riêng trên docs UI.
+
 Contract mới nhất: [formatForm → formatTo, nhận layer/mesh viewport và 42 hướng chuyển đổi](docs/19-viewport-input-and-format-pair-plan.md). Một request chỉ xuất một đích. **Đã có runtime giới hạn cho nguồn DWG/DXF/THREEJSVIEW → đích SVG/DXF/THREEJSVIEW**; enum đủ 7 key nhưng codec chưa có trả 422. [Checklist đang làm/bước tiếp theo](docs/IMPLEMENTATION_STATUS.md) · [Các mốc hoàn tất](docs/finish/README.md).
 
 [Fidelity text/line/curve, THREEJSVIEW và snap](docs/17-fidelity-threejsview-and-api-plan.md) · [Test live browser theo layer](docs/18-live-fidelity-and-snap-test-plan.md). Docs UI có 10 operations tại `http://127.0.0.1:8099/docs`, runtime OpenAPI `/openapi.json`, proposal `/openapi-proposal.json`. [Cách gọi conversion API và bridge viewport](docs/20-conversion-runtime.md).

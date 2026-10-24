@@ -1,6 +1,7 @@
 const fs=require('fs');
 const path=require('path');
 const assert=require('assert');
+const artifactPrefix=process.env.CAD_QA_DOCS_PREFIX||'out/docs';
 // QA dependency comes from the existing frontend; it is never used by the converter.
 const {chromium}=require(process.env.CAD_QA_PLAYWRIGHT || path.resolve(__dirname,'../../p0323-esti-mate-maintenance-frontend/node_modules/playwright'));
 (async()=>{
@@ -14,12 +15,20 @@ const {chromium}=require(process.env.CAD_QA_PLAYWRIGHT || path.resolve(__dirname
   assert.equal(await page.locator('.operation').count(),10);
   assert.equal(await page.locator('#target option').count(),7);
   assert.equal(await page.locator('#source-format option').count(),7);
+  assert((await page.locator('#url-import-plan').innerText()).includes('PLANNING · CHƯA EXECUTE'));
+  assert.equal(await page.locator('#url-import-plan button').count(),0);
+  assert.equal(JSON.parse(await page.locator('#source-url-example').innerText()).formatForm,'DWG');
+  assert.equal(JSON.parse(await page.locator('#source-url-accepted').innerText()).status,'queued');
+  assert.equal(JSON.parse(await page.locator('#source-url-completed').innerText()).sourceVersionId.length,32);
+  assert.equal(JSON.parse(await page.locator('#source-url-failed').innerText()).error.code,'SOURCE_HASH_MISMATCH');
+  assert((await page.locator('#source-url-responses').innerText()).includes('HTTP 503'));
   await page.locator('#getRuntimeCapabilities').click();await page.locator('#execute').click();
   await page.locator('#response-status').filter({hasText:'HTTP 200'}).waitFor();await page.locator('#response').filter({hasText:'original-python'}).waitFor();
   await page.locator('#token').fill('temporary-qa-placeholder');
   assert(!(await page.locator('#curl').innerText()).includes('temporary-qa-placeholder'));
   await page.locator('#token').fill('');
-  await page.screenshot({path:'out/docs-desktop.png',fullPage:true});
+  await page.screenshot({path:artifactPrefix+'-desktop.png',fullPage:true});
+  await page.locator('#source-ingestion').screenshot({path:artifactPrefix+'-source-input.png'});
   await page.locator('#source-format').selectOption('THREEJSVIEW');await page.locator('#target').selectOption('DWG');
   let example=JSON.parse(await page.locator('#proposal-example').innerText());assert(example.formatForm==='THREEJSVIEW'&&example.formatTo==='DWG');
   await page.locator('#source-format').selectOption('PDF');await page.locator('#target').selectOption('SVG');
@@ -46,10 +55,12 @@ const {chromium}=require(process.env.CAD_QA_PLAYWRIGHT || path.resolve(__dirname
   assert.equal(state.status,'succeeded');assert.deepEqual(state.artifacts.map(a=>a.name).sort(),['metrics.json','output.svg','report.json']);
   await page.setViewportSize({width:390,height:844});await page.goto('http://127.0.0.1:8099/docs');await page.locator('#service-status').filter({hasText:'SERVICE ONLINE'}).waitFor();
   assert((await page.locator('main').boundingBox()).width<=391);
+  assert(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth));
   await page.locator('#getRuntimeHealth').click();await page.locator('#execute').click();await page.locator('#response-status').filter({hasText:'HTTP 200'}).waitFor();
-  await page.screenshot({path:'out/docs-mobile.png',fullPage:true});
+  await page.screenshot({path:artifactPrefix+'-mobile.png',fullPage:true});
   assert.deepEqual(errors,[]);assert.deepEqual(external,[]);
   const result={url:'http://127.0.0.1:8099/docs',passed:true,viewports:[[1440,900],[390,844]],runtimeOperations:10,registeredSourceKeys:7,registeredTargetKeys:7,formatPairExamplesChecked:['THREEJSVIEW->DWG','PDF->SVG'],uploadJobSucceeded:true,jobId:job.id,conversionUiJobId:conversion.id,documentPreflightConvertUiPassed:true,consoleErrors:errors,externalRequests:external,productionCadViewerTested:false};
-  fs.writeFileSync('out/docs-browser-result.json',JSON.stringify(result,null,2));console.log(JSON.stringify(result));
+  result.sourceContentAndUrlDocsChecked=true;result.urlImportExecuted=false;
+  fs.writeFileSync(artifactPrefix+'-browser-result.json',JSON.stringify(result,null,2));console.log(JSON.stringify(result));
  }finally{await browser.close();}
 })().catch(e=>{console.error(e);process.exitCode=1;});

@@ -55,8 +55,8 @@ def main():
     }}
     auth = {'InternalBearer': {'type': 'http', 'scheme': 'bearer',
                               'description': 'Required when CAD_API_TOKEN is configured; always required for non-loopback binding.'}}
-    runtime = {'openapi': '3.1.0', 'info': {'title': 'CAD Native — Runtime Reader API', 'version': '0.1.0',
-        'description': 'Implemented routes only. All native reads and SVG previews are partial; complete=false.'},
+    runtime = {'openapi': '3.1.0', 'info': {'title': 'CAD Native — Runtime Reader and Conversion API', 'version': '0.1.0',
+        'description': 'Implemented routes only. Upload raw file content to /v1/documents, then convert its sourceVersionId. URL import is planning-only in /openapi-proposal.json. Native fidelity remains partial; complete=false.'},
         'x-implementation-status': 'implemented-partial-reader', 'servers': [{'url': '/'}],
         'security': [{'InternalBearer': []}], 'components': {'securitySchemes': auth}, 'paths': paths}
     keys = ['DWG', 'DXF', 'DWF', 'DWFx', 'SVG', 'PDF', 'THREEJSVIEW']
@@ -79,15 +79,15 @@ def main():
                          ('/v1/conversions', 'Convert one formatForm to one formatTo')):
         proposal_paths[route] = {'post': {'summary': name, 'operationId': 'plan'+('Preflight' if route.endswith('preflight') else 'Convert'),
             'x-implementation-status': 'planning-only',
-            'description': 'NOT IMPLEMENTED. Exact fields formatForm and formatTo; seven formats on both sides including THREEJSVIEW snapshots. One output per request, no array/all/fallback.',
+            'description': 'Full-fidelity profiles are NOT IMPLEMENTED; implemented subsets are described separately in /openapi.json. Exact fields formatForm and formatTo; sourceVersionId comes from raw content upload or, once implemented, URL import. Seven formats on both sides, one output per request, no array/all/fallback.',
             'requestBody': {'required': True, 'content': {'application/json': {'schema': conversion_schema,
                 'example': {'sourceVersionId': 'viewport-snapshot-version-id', 'formatForm': 'THREEJSVIEW',
                             'formatTo': 'DWG', 'targetOptions': {'version': 'AC1024', 'profile': 'cad-2d-subset'}}}}},
             'responses': {'200' if route.endswith('preflight') else '202': response('Planned response only', generic),
                           '400': response('INVALID_FORMAT_PAIR or INVALID_TARGET_OPTIONS', generic),
                           '422': response('SOURCE_FORMAT_MISMATCH, VIEW_SNAPSHOT_INVALID, UNSUPPORTED_CONVERSION or calibration/coverage issue', generic)}}}
-    proposal = {'openapi': '3.1.0', 'info': {'title': 'CAD Native — Conversion Proposal', 'version': '0.2.0-draft',
-        'description': 'Design only. These routes have no conversion handlers. Do not execute against runtime.'},
+    proposal = {'openapi': '3.1.0', 'info': {'title': 'CAD Native — Source Import and Full Conversion Proposal', 'version': '0.3.0-draft',
+        'description': 'Design only: URL source import and full-fidelity conversion profiles. Runtime already has raw content upload and partial conversion handlers; use /openapi.json for executable operations.'},
         'x-implementation-status': 'planning-only', 'servers': [{'url': '/'}],
         'security': [{'InternalBearer': []}], 'components': {'securitySchemes': auth}, 'paths': proposal_paths}
     runtime_schema=copy.deepcopy(conversion_schema)
@@ -100,6 +100,7 @@ def main():
         'curveTolerance':{'type':'object','additionalProperties':False,'required':['value','unit'],
             'properties':{'value':{'type':'number','exclusiveMinimum':0},'unit':{'type':'string'}}}}}
     runtime['paths']['/v1/documents']={'post':{'operationId':'uploadDocument','summary':'Upload immutable DWG, ASCII DXF or CADVIEW snapshot',
+        'description':'Send file content directly as raw bytes (Buffer/file/known-length stream), not JSON/base64 or multipart. Fixed Content-Length, at most 128 MiB. Returns immutable sourceVersionId/SHA256; use that ID in conversion preflight/submit. URL JSON is not accepted here; /v1/documents/from-url is planning-only in the proposal.',
         'x-implementation-status':'implemented-subset','parameters':[{'name':'formatForm','in':'query','required':True,'schema':{'type':'string','enum':keys}}],
         'requestBody':{'required':True,'content':{'application/octet-stream':{'schema':{'type':'string','format':'binary'}}}},
         'responses':{str(code):response(label,generic) for code,label in [(201,'Immutable source version'),(400,'Invalid format key'),(401,'Unauthorized'),(411,'Content-Length required'),(413,'Too large'),(415,'Raw bytes required'),(422,'Reader unsupported or source mismatch'),(429,'Queue full')]}}}
@@ -115,9 +116,65 @@ def main():
         op['responses'].update({'401':response('Unauthorized',generic),'404':response('Source not found',generic),'429':response('Queue full',generic)})
         op['responses']['200' if route.endswith('preflight') else '202']=response('Route/options ready (partial)' if route.endswith('preflight') else 'Queued conversion job',generic)
         runtime['paths'][route]={'post':op}
+
+    source_id={'type':'string','pattern':'^[0-9a-f]{32}$'}
+    sha={'type':'string','pattern':'^[0-9a-f]{64}$'}
+    source_request={'type':'object','additionalProperties':False,'required':['formatForm','url'],'properties':{
+        'formatForm':{'type':'string','enum':keys,'description':'Must have an implemented source reader before any upstream request.'},
+        'url':{'type':'string','format':'uri','pattern':r'^https://[^\s]+$','maxLength':8192,'writeOnly':True,
+            'description':'Direct HTTPS file download URL; signed query allowed. No userinfo/fragment/custom auth headers. Never returned or logged.'},
+        'filename':{'type':'string','minLength':1,'maxLength':255,'description':'Display name only; never a filesystem path.'},
+        'expectedSha256':{**sha,'description':'Optional digest of exact downloaded bytes; mismatch fails the import job.'}}}
+    import_errors=['INVALID_JSON','INVALID_SOURCE_REQUEST','INVALID_SOURCE_URL','UNAUTHORIZED','INPUT_LIMIT_EXCEEDED',
+        'UNSUPPORTED_MEDIA_TYPE','UNSUPPORTED_CONVERSION','SOURCE_URL_BLOCKED','QUEUE_FULL','SOURCE_URL_IMPORT_DISABLED',
+        'DOWNLOAD_DNS_FAILED','DOWNLOAD_TLS_FAILED','DOWNLOAD_TIMEOUT','DOWNLOAD_REDIRECT_LIMIT','DOWNLOAD_HTTP_ERROR',
+        'DOWNLOAD_TOO_LARGE','DOWNLOAD_TRUNCATED','DOWNLOAD_ENCODING_UNSUPPORTED','SOURCE_FORMAT_MISMATCH',
+        'SOURCE_HASH_MISMATCH','INVALID_SOURCE_OR_GEOMETRY','STORAGE_LIMIT_EXCEEDED','SOURCE_IMPORT_INTERRUPTED']
+    import_error={'type':'object','additionalProperties':False,'required':['code','message'],'properties':{
+        'code':{'type':'string','enum':import_errors},'message':{'type':'string','description':'Sanitized; no source URL/query/credentials.'},
+        'upstreamStatus':{'type':'integer','minimum':100,'maximum':599}}}
+    imported_source={'type':'object','additionalProperties':False,'required':['formatForm','sha256','bytes','immutable'],'properties':{
+        'formatForm':{'type':'string','enum':keys},'sha256':sha,'bytes':{'type':'integer','minimum':1,'maximum':128*1024*1024},
+        'immutable':{'type':'boolean','const':True}}}
+    def import_state(statuses,phases,extra=None):
+        return {'type':'object','additionalProperties':False,'required':['id','kind','status','phase',*(extra or {})],
+            'properties':{'id':source_id,'kind':{'type':'string','const':'source-import'},
+                'status':{'type':'string','enum':statuses},'phase':{'type':'string','enum':phases},
+                'statusUrl':{'type':'string','pattern':'^/v1/jobs/[0-9a-f]{32}$'},
+                'artifacts':{'type':'array','maxItems':0},**(extra or {})}}
+    import_job={'oneOf':[
+        import_state(['queued'],['queued']),
+        import_state(['running'],['downloading','validating','persisting']),
+        import_state(['succeeded'],['completed'],{'sourceVersionId':source_id,'source':imported_source}),
+        import_state(['failed'],['failed'],{'error':import_error})]}
+    proposal['components']['schemas']={'UrlSourceRequest':source_request,'SourceImportJob':import_job,
+        'SourceImportError':{'type':'object','additionalProperties':False,'required':['error'],'properties':{'error':import_error}}}
+    error_response=lambda label:response(label,{'$ref':'#/components/schemas/SourceImportError'})
+    accepted={'id':'2'*32,'kind':'source-import','status':'queued','phase':'queued','statusUrl':'/v1/jobs/'+'2'*32}
+    completed={'id':'2'*32,'kind':'source-import','status':'succeeded','phase':'completed','sourceVersionId':'1'*32,
+               'source':{'formatForm':'DWG','sha256':'a'*64,'bytes':767854,'immutable':True},'artifacts':[]}
+    proposal_paths['/v1/documents/from-url']={'post':{
+        'operationId':'planImportDocumentUrl','summary':'Import file content from a direct HTTPS URL (planned)',
+        'tags':['Source ingestion'],'x-implementation-status':'planning-only',
+        'description':'NOT IMPLEMENTED; current runtime returns 404. Async download -> byte limit/hash/format/structural validation -> immutable sourceVersionId. Poll GET /v1/jobs/{jobId}; succeeded exposes sourceVersionId for the existing preflight/conversion flow. Failures after HTTP 202 are failed job records returned by GET with HTTP 200. HTTPS/443, public destination policy, pinned validated DNS/peer, manually checked redirects <=3, no implicit proxy or forwarded service bearer. Stream <=128 MiB, total download deadline 120s, connect/DNS 10s and idle read 15s. No remote fetch when viewing docs. See docs/21-content-and-url-source-plan.md.',
+        'requestBody':{'required':True,'content':{'application/json':{
+            'schema':{'$ref':'#/components/schemas/UrlSourceRequest'},
+            'example':{'formatForm':'DWG','url':'https://files.example.com/drawings/example.dwg','filename':'example.dwg','expectedSha256':'a'*64}}}},
+        'responses':{
+            '202':{'description':'Queued source-import, not yet a valid source and not a conversion job.',
+                'content':{'application/json':{'schema':{'$ref':'#/components/schemas/SourceImportJob'},'example':accepted}}},
+            '400':error_response('INVALID_JSON / INVALID_SOURCE_REQUEST / INVALID_SOURCE_URL'),
+            '401':error_response('UNAUTHORIZED'), '413':error_response('INPUT_LIMIT_EXCEEDED (request JSON)'),
+            '415':error_response('UNSUPPORTED_MEDIA_TYPE'),
+            '422':error_response('UNSUPPORTED_CONVERSION / SOURCE_URL_BLOCKED detected before enqueue'),
+            '429':error_response('QUEUE_FULL'), '503':error_response('SOURCE_URL_IMPORT_DISABLED / STORAGE_LIMIT_EXCEEDED')},
+        'x-poll':{'method':'GET','path':'/v1/jobs/{jobId}','successHttpStatus':200,
+            'schema':{'$ref':'#/components/schemas/SourceImportJob'},
+            'examples':{'succeeded':completed,'failed':{'id':'2'*32,'kind':'source-import','status':'failed','phase':'failed',
+                'error':{'code':'SOURCE_HASH_MISMATCH','message':'Downloaded bytes do not match expectedSha256.'}}}}}}
     for name, value in [('runtime.openapi.json', runtime), ('conversion.proposal.openapi.json', proposal)]:
         (ROOT/'contracts'/name).write_text(json.dumps(value, ensure_ascii=False, indent=2)+'\n', encoding='utf-8')
-    print('Built runtime (10 operations) and full-fidelity proposal contracts.')
+    print('Built runtime (10 operations) and proposal (3 operations: URL import + full-fidelity conversion).')
 
 
 if __name__ == '__main__':

@@ -1,6 +1,6 @@
 # Checklist triển khai — đọc trước khi tiếp tục
 
-Cập nhật 24/10/2026. Yêu cầu có hiệu lực: **19 → 17 → 18 → 16/14 → các plan ban đầu**. Sửa đổi muộn hơn được ưu tiên. Giữ chính xác `formatForm`/`formatTo`, một request một đích; không alias/batch/all, không cloud/CAD SDK hoặc converter bên ngoài. 42 hướng là roadmap.
+Cập nhật 24/10/2026. Yêu cầu có hiệu lực: **21 (content/URL source) → 19 → 17 → 18 → 16/14 → các plan ban đầu**. Sửa đổi muộn hơn được ưu tiên. Giữ chính xác `formatForm`/`formatTo`, một request một đích; không alias/batch/all, không cloud/CAD SDK hoặc converter bên ngoài. 42 hướng là roadmap.
 
 ## Các mốc đã hoàn tất trong phạm vi ghi rõ
 
@@ -16,6 +16,17 @@ Cập nhật 24/10/2026. Yêu cầu có hiệu lực: **19 → 17 → 18 → 16/
 
 F03–F09 có [báo cáo và evidence](finish/2026-10-24-conversion-subset.md). Đây là các đầu việc nhỏ đã xong, **không phải hoàn tất toàn bộ plan 17/18/19**. Mọi codec vẫn `complete=false`, chưa có AutoCAD oracle.
 
+- [x] F10 / U00 — [Plan 21](21-content-and-url-source-plan.md), proposal URL import và docs UI hai cách content/URL. Hoàn tất thiết kế/tài liệu, **chưa có URL downloader**. [Báo cáo tài liệu](finish/2026-10-24-source-input-design.md).
+
+## Backlog bổ sung: content / URL trước converter
+
+- [ ] U01 — Shared staging/hash/validation/atomic publish cho hai cách nhận nguồn.
+- [ ] U02 — HTTPS downloader: URL/DNS/peer/redirect checks, limits/timeouts, secret redaction.
+- [ ] U03 — Source-import async jobs/phases/result sourceVersionId, auth/slots, restart cleanup.
+- [ ] U04 — Dùng lại pipeline preflight/convert; cùng bytes qua content/URL cho cùng hash/geometry/metrics.
+- [ ] U05 — Sau gate mới bật runtime OpenAPI/capabilities/Execute URL, cập nhật BE examples.
+- [ ] U06 — Integration/security/live browser regression và evidence theo plan 21.
+
 ## Đang làm / bước tiếp theo theo thứ tự
 
 1. [ ] N01 — Hoàn thiện viewport collector: material groups/drawRange mapping, InstancedMesh, parent visibility, edit/delete identity. Hiện groups/instances bị reject; test geometry thật trước khi bật capability.
@@ -29,11 +40,11 @@ F03–F09 có [báo cáo và evidence](finish/2026-10-24-conversion-subset.md). 
 9. [ ] N09 — DWG writer theo version gate + OPEN/AUDIT; giữ opaque/native graph trước strict-native replay. Chưa DWG export.
 10. [ ] N10 — Bổ sung 10 header DWG chưa decode, entity families/XREF/layouts/plot; fuzz/quota/corpus, đủ 42 hướng theo profile đã kiểm chứng.
 
-**Điểm bắt đầu lần tiếp theo: N01**, đọc plan 19 phần collector/decomposition trước khi sửa. N02 phải dùng đúng source SHA; chưa registration thì không coi PDF/modelspace cùng sheet. Chỉ đánh dấu gate xong sau code + regression + evidence + giới hạn rõ ràng.
+**Điểm bắt đầu lần tiếp theo: U01**, đọc plan 21 trước khi triển khai ingestion mới; sau U01–U06 tiếp tục N01 theo plan 19 collector/decomposition. N02 phải dùng đúng source SHA; chưa registration thì không coi PDF/modelspace cùng sheet. Chỉ đánh dấu gate xong sau code + regression + evidence + giới hạn rõ ràng.
 
 ## Quy tắc lưu tài liệu
 
 - `docs/finish/`: báo cáo đầu việc đã làm, ngày/hash/kết quả/test; cập nhật README folder khi thêm mốc.
 - `docs/validation/`: evidence JSON nhỏ; bản vẽ/snapshot/render lớn ở `out/` hoặc `data/` đã ignore.
-- Plan 14–19 còn dở, usage/architecture giữ ngoài finish để tiếp tục tra cứu.
+- Plan 14–19 và 21 còn dở, usage/architecture giữ ngoài finish để tiếp tục tra cứu.
 - Không chuyển cả plan lớn vào finish chỉ vì một profile chạy được. Không sửa ngược audit lịch sử; thêm mốc mới có link truy vết.

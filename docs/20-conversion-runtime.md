@@ -16,6 +16,8 @@ Trạng thái 24/10/2026: bản triển khai giới hạn của plan 19, tự vi
 
 Upload raw bytes, không multipart, không server path/URL từ client:
 
+Đây là cách **gửi file content**: body có thể đến từ Buffer/stream biết độ dài của BE, không bắt buộc BE có file trên ổ đĩa. Cách thứ hai **gửi URL để service download** đã được thiết kế trong [plan 21](21-content-and-url-source-plan.md); `POST /v1/documents/from-url` hiện chưa có handler. Cả hai cách sẽ hội tụ vào sourceVersionId và giữ nguyên request conversion bên dưới. Xem request/job/error schemas ở `/openapi-proposal.json` và mục “Hai cách gửi file nguồn” trên docs UI.
+
 ```sh
 curl -X POST 'http://127.0.0.1:8099/v1/documents?formatForm=DWG' \
   -H 'Content-Type: application/octet-stream' \

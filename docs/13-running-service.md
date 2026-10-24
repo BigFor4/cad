@@ -2,6 +2,8 @@
 
 Giao diện tài liệu tự viết: `http://127.0.0.1:8099/docs`. Runtime OpenAPI tại `/openapi.json` mô tả **10 operations** đang hoạt động, gồm document upload/lookup và conversion preflight/submit. `/openapi-proposal.json` giữ riêng thiết kế đầy đủ chưa triển khai. Docs có request console, cURL, upload raw bytes, JSON conversion và job/artifact lookup; token chỉ giữ trong memory. Không CDN/dependency UI. Sinh lại bằng `py tools/build_runtime_docs.py`. [Hướng dẫn conversion và giới hạn từng profile](20-conversion-runtime.md).
 
+[Plan 21: file content hoặc URL](21-content-and-url-source-plan.md) bổ sung thiết kế URL import async: `POST /v1/documents/from-url` → poll import job → sourceVersionId → conversion. Endpoint URL **chưa có runtime**, chỉ có trong proposal (3 operations); docs UI phân biệt rõ hai cách, request/response/errors. Upload content hiện tại vẫn dùng raw bytes, Content-Length cố định.
+
 Đã kiểm docs UI desktop/mobile và upload/poll/report bằng `node tools/smoke_docs.cjs` với QA Playwright/Chrome có sẵn; xem [kế hoạch và evidence live QA](18-live-fidelity-and-snap-test-plan.md). Converter runtime vẫn chỉ cần Python stdlib.
 
 Adapter dùng Python 3.10+ standard library, không cài pip packages. [run.sh](../run.sh) chạy foreground để log đi ra terminal/service manager; Ctrl+C dừng worker. Linux/macOS hoặc Git Bash dùng script; Windows PowerShell gọi module Python trực tiếp. Không tự cấu hình service manager, firewall hoặc production deployment.

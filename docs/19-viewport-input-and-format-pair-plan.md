@@ -1,5 +1,7 @@
 # Contract mới nhất: formatForm → formatTo và export từ Three.js viewport
 
+Bổ sung mới hơn: [plan 21 — source content/URL](21-content-and-url-source-plan.md). Cách nhận nguồn mở rộng, contract conversion vẫn dùng sourceVersionId + formatForm/formatTo, một đích/request.
+
 Ngày 24/10/2026. Tài liệu này cập nhật plan 14/16/17/18 theo yêu cầu mới nhất. **Tên field chính xác là `formatForm` và `formatTo`**, giữ đúng cách viết người dùng yêu cầu; không tự đổi thành `formatFrom`. Mỗi request chỉ chọn một cặp nguồn/đích. Đã triển khai một phần; xem [runtime thực tế](20-conversion-runtime.md) và [checklist](IMPLEMENTATION_STATUS.md). Các profile/route trong phần thiết kế bên dưới chỉ được coi là runtime khi có trong capabilities.
 
 Hai field nhận cùng enum: **DWG, DXF, DWF, DWFx, SVG, PDF, THREEJSVIEW**. THREEJSVIEW hiện là cả nguồn snapshot viewport và đích view package. Ma trận trở thành **7 nguồn × 6 đích khác = 42 hướng**. Chuyển cùng format chỉ nhận normalize/version/profile operation có capability riêng; không đổi extension hoặc original-copy rồi tính conversion thành công. Phạm vi “đầy đủ” là đủ hướng theo profile đã kiểm chứng, không phục hồi dữ liệu native vốn không tồn tại trong mesh/PDF.

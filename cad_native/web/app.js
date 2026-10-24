@@ -77,6 +77,13 @@ async function init() {
     refreshCapabilities=value=>{Object.assign(capability,value);$('target').dispatchEvent(new Event('change'));};
     for(const [path,methods] of Object.entries(runtime.paths)) for(const [method,op] of Object.entries(methods)) if(['get','post'].includes(method)) operations.push({...op,path,method});
     showOperations();selectOperation(operations[0]);
+    const urlImport=proposal.paths['/v1/documents/from-url'].post;
+    $('source-content-example').textContent="curl -X POST '"+location.origin+"/v1/documents?formatForm=DWG' -H 'Content-Type: application/octet-stream' -H 'Authorization: Bearer $CAD_API_TOKEN' --data-binary '@drawing.dwg'";
+    $('source-url-example').textContent=JSON.stringify(urlImport.requestBody.content['application/json'].example,null,2);
+    $('source-url-accepted').textContent=JSON.stringify(urlImport.responses['202'].content['application/json'].example,null,2);
+    $('source-url-completed').textContent=JSON.stringify(urlImport['x-poll'].examples.succeeded,null,2);
+    $('source-url-failed').textContent=JSON.stringify(urlImport['x-poll'].examples.failed,null,2);
+    $('source-url-responses').textContent='Trước enqueue: '+Object.entries(urlImport.responses).filter(([code])=>code!=='202').map(([code,value])=>`HTTP ${code}: ${value.description}`).join(' · ')+'. Sau 202, lỗi tải/format/hash nằm trong job failed (GET job HTTP 200).';
     const schema=proposal.paths['/v1/conversions'].post.requestBody.content['application/json'].schema;
     const keys=schema.properties.formatTo.enum;
     for(const key of keys){const span=document.createElement('span');span.textContent=key;$('target-keys').append(span);const option=document.createElement('option');option.value=key;option.textContent=key;$('target').append(option);}

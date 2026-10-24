@@ -1,9 +1,9 @@
 {
   "openapi": "3.1.0",
   "info": {
-    "title": "CAD Native — Conversion Proposal",
-    "version": "0.2.0-draft",
-    "description": "Design only. These routes have no conversion handlers. Do not execute against runtime."
+    "title": "CAD Native — Source Import and Full Conversion Proposal",
+    "version": "0.3.0-draft",
+    "description": "Design only: URL source import and full-fidelity conversion profiles. Runtime already has raw content upload and partial conversion handlers; use /openapi.json for executable operations."
   },
   "x-implementation-status": "planning-only",
   "servers": [
@@ -23,6 +23,363 @@
         "scheme": "bearer",
         "description": "Required when CAD_API_TOKEN is configured; always required for non-loopback binding."
       }
+    },
+    "schemas": {
+      "UrlSourceRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "formatForm",
+          "url"
+        ],
+        "properties": {
+          "formatForm": {
+            "type": "string",
+            "enum": [
+              "DWG",
+              "DXF",
+              "DWF",
+              "DWFx",
+              "SVG",
+              "PDF",
+              "THREEJSVIEW"
+            ],
+            "description": "Must have an implemented source reader before any upstream request."
+          },
+          "url": {
+            "type": "string",
+            "format": "uri",
+            "pattern": "^https://[^\\s]+$",
+            "maxLength": 8192,
+            "writeOnly": true,
+            "description": "Direct HTTPS file download URL; signed query allowed. No userinfo/fragment/custom auth headers. Never returned or logged."
+          },
+          "filename": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 255,
+            "description": "Display name only; never a filesystem path."
+          },
+          "expectedSha256": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$",
+            "description": "Optional digest of exact downloaded bytes; mismatch fails the import job."
+          }
+        }
+      },
+      "SourceImportJob": {
+        "oneOf": [
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "id",
+              "kind",
+              "status",
+              "phase"
+            ],
+            "properties": {
+              "id": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{32}$"
+              },
+              "kind": {
+                "type": "string",
+                "const": "source-import"
+              },
+              "status": {
+                "type": "string",
+                "enum": [
+                  "queued"
+                ]
+              },
+              "phase": {
+                "type": "string",
+                "enum": [
+                  "queued"
+                ]
+              },
+              "statusUrl": {
+                "type": "string",
+                "pattern": "^/v1/jobs/[0-9a-f]{32}$"
+              },
+              "artifacts": {
+                "type": "array",
+                "maxItems": 0
+              }
+            }
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "id",
+              "kind",
+              "status",
+              "phase"
+            ],
+            "properties": {
+              "id": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{32}$"
+              },
+              "kind": {
+                "type": "string",
+                "const": "source-import"
+              },
+              "status": {
+                "type": "string",
+                "enum": [
+                  "running"
+                ]
+              },
+              "phase": {
+                "type": "string",
+                "enum": [
+                  "downloading",
+                  "validating",
+                  "persisting"
+                ]
+              },
+              "statusUrl": {
+                "type": "string",
+                "pattern": "^/v1/jobs/[0-9a-f]{32}$"
+              },
+              "artifacts": {
+                "type": "array",
+                "maxItems": 0
+              }
+            }
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "id",
+              "kind",
+              "status",
+              "phase",
+              "sourceVersionId",
+              "source"
+            ],
+            "properties": {
+              "id": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{32}$"
+              },
+              "kind": {
+                "type": "string",
+                "const": "source-import"
+              },
+              "status": {
+                "type": "string",
+                "enum": [
+                  "succeeded"
+                ]
+              },
+              "phase": {
+                "type": "string",
+                "enum": [
+                  "completed"
+                ]
+              },
+              "statusUrl": {
+                "type": "string",
+                "pattern": "^/v1/jobs/[0-9a-f]{32}$"
+              },
+              "artifacts": {
+                "type": "array",
+                "maxItems": 0
+              },
+              "sourceVersionId": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{32}$"
+              },
+              "source": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "formatForm",
+                  "sha256",
+                  "bytes",
+                  "immutable"
+                ],
+                "properties": {
+                  "formatForm": {
+                    "type": "string",
+                    "enum": [
+                      "DWG",
+                      "DXF",
+                      "DWF",
+                      "DWFx",
+                      "SVG",
+                      "PDF",
+                      "THREEJSVIEW"
+                    ]
+                  },
+                  "sha256": {
+                    "type": "string",
+                    "pattern": "^[0-9a-f]{64}$"
+                  },
+                  "bytes": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 134217728
+                  },
+                  "immutable": {
+                    "type": "boolean",
+                    "const": true
+                  }
+                }
+              }
+            }
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "id",
+              "kind",
+              "status",
+              "phase",
+              "error"
+            ],
+            "properties": {
+              "id": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{32}$"
+              },
+              "kind": {
+                "type": "string",
+                "const": "source-import"
+              },
+              "status": {
+                "type": "string",
+                "enum": [
+                  "failed"
+                ]
+              },
+              "phase": {
+                "type": "string",
+                "enum": [
+                  "failed"
+                ]
+              },
+              "statusUrl": {
+                "type": "string",
+                "pattern": "^/v1/jobs/[0-9a-f]{32}$"
+              },
+              "artifacts": {
+                "type": "array",
+                "maxItems": 0
+              },
+              "error": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "code",
+                  "message"
+                ],
+                "properties": {
+                  "code": {
+                    "type": "string",
+                    "enum": [
+                      "INVALID_JSON",
+                      "INVALID_SOURCE_REQUEST",
+                      "INVALID_SOURCE_URL",
+                      "UNAUTHORIZED",
+                      "INPUT_LIMIT_EXCEEDED",
+                      "UNSUPPORTED_MEDIA_TYPE",
+                      "UNSUPPORTED_CONVERSION",
+                      "SOURCE_URL_BLOCKED",
+                      "QUEUE_FULL",
+                      "SOURCE_URL_IMPORT_DISABLED",
+                      "DOWNLOAD_DNS_FAILED",
+                      "DOWNLOAD_TLS_FAILED",
+                      "DOWNLOAD_TIMEOUT",
+                      "DOWNLOAD_REDIRECT_LIMIT",
+                      "DOWNLOAD_HTTP_ERROR",
+                      "DOWNLOAD_TOO_LARGE",
+                      "DOWNLOAD_TRUNCATED",
+                      "DOWNLOAD_ENCODING_UNSUPPORTED",
+                      "SOURCE_FORMAT_MISMATCH",
+                      "SOURCE_HASH_MISMATCH",
+                      "INVALID_SOURCE_OR_GEOMETRY",
+                      "STORAGE_LIMIT_EXCEEDED",
+                      "SOURCE_IMPORT_INTERRUPTED"
+                    ]
+                  },
+                  "message": {
+                    "type": "string",
+                    "description": "Sanitized; no source URL/query/credentials."
+                  },
+                  "upstreamStatus": {
+                    "type": "integer",
+                    "minimum": 100,
+                    "maximum": 599
+                  }
+                }
+              }
+            }
+          }
+        ]
+      },
+      "SourceImportError": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "error"
+        ],
+        "properties": {
+          "error": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "code",
+              "message"
+            ],
+            "properties": {
+              "code": {
+                "type": "string",
+                "enum": [
+                  "INVALID_JSON",
+                  "INVALID_SOURCE_REQUEST",
+                  "INVALID_SOURCE_URL",
+                  "UNAUTHORIZED",
+                  "INPUT_LIMIT_EXCEEDED",
+                  "UNSUPPORTED_MEDIA_TYPE",
+                  "UNSUPPORTED_CONVERSION",
+                  "SOURCE_URL_BLOCKED",
+                  "QUEUE_FULL",
+                  "SOURCE_URL_IMPORT_DISABLED",
+                  "DOWNLOAD_DNS_FAILED",
+                  "DOWNLOAD_TLS_FAILED",
+                  "DOWNLOAD_TIMEOUT",
+                  "DOWNLOAD_REDIRECT_LIMIT",
+                  "DOWNLOAD_HTTP_ERROR",
+                  "DOWNLOAD_TOO_LARGE",
+                  "DOWNLOAD_TRUNCATED",
+                  "DOWNLOAD_ENCODING_UNSUPPORTED",
+                  "SOURCE_FORMAT_MISMATCH",
+                  "SOURCE_HASH_MISMATCH",
+                  "INVALID_SOURCE_OR_GEOMETRY",
+                  "STORAGE_LIMIT_EXCEEDED",
+                  "SOURCE_IMPORT_INTERRUPTED"
+                ]
+              },
+              "message": {
+                "type": "string",
+                "description": "Sanitized; no source URL/query/credentials."
+              },
+              "upstreamStatus": {
+                "type": "integer",
+                "minimum": 100,
+                "maximum": 599
+              }
+            }
+          }
+        }
+      }
     }
   },
   "paths": {
@@ -31,7 +388,7 @@
         "summary": "Preflight one requested target",
         "operationId": "planPreflight",
         "x-implementation-status": "planning-only",
-        "description": "NOT IMPLEMENTED. Exact fields formatForm and formatTo; seven formats on both sides including THREEJSVIEW snapshots. One output per request, no array/all/fallback.",
+        "description": "Full-fidelity profiles are NOT IMPLEMENTED; implemented subsets are described separately in /openapi.json. Exact fields formatForm and formatTo; sourceVersionId comes from raw content upload or, once implemented, URL import. Seven formats on both sides, one output per request, no array/all/fallback.",
         "requestBody": {
           "required": true,
           "content": {
@@ -179,7 +536,7 @@
         "summary": "Convert one formatForm to one formatTo",
         "operationId": "planConvert",
         "x-implementation-status": "planning-only",
-        "description": "NOT IMPLEMENTED. Exact fields formatForm and formatTo; seven formats on both sides including THREEJSVIEW snapshots. One output per request, no array/all/fallback.",
+        "description": "Full-fidelity profiles are NOT IMPLEMENTED; implemented subsets are described separately in /openapi.json. Exact fields formatForm and formatTo; sourceVersionId comes from raw content upload or, once implemented, URL import. Seven formats on both sides, one output per request, no array/all/fallback.",
         "requestBody": {
           "required": true,
           "content": {
@@ -316,6 +673,156 @@
                   "type": "object",
                   "additionalProperties": true
                 }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/documents/from-url": {
+      "post": {
+        "operationId": "planImportDocumentUrl",
+        "summary": "Import file content from a direct HTTPS URL (planned)",
+        "tags": [
+          "Source ingestion"
+        ],
+        "x-implementation-status": "planning-only",
+        "description": "NOT IMPLEMENTED; current runtime returns 404. Async download -> byte limit/hash/format/structural validation -> immutable sourceVersionId. Poll GET /v1/jobs/{jobId}; succeeded exposes sourceVersionId for the existing preflight/conversion flow. Failures after HTTP 202 are failed job records returned by GET with HTTP 200. HTTPS/443, public destination policy, pinned validated DNS/peer, manually checked redirects <=3, no implicit proxy or forwarded service bearer. Stream <=128 MiB, total download deadline 120s, connect/DNS 10s and idle read 15s. No remote fetch when viewing docs. See docs/21-content-and-url-source-plan.md.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UrlSourceRequest"
+              },
+              "example": {
+                "formatForm": "DWG",
+                "url": "https://files.example.com/drawings/example.dwg",
+                "filename": "example.dwg",
+                "expectedSha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Queued source-import, not yet a valid source and not a conversion job.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SourceImportJob"
+                },
+                "example": {
+                  "id": "22222222222222222222222222222222",
+                  "kind": "source-import",
+                  "status": "queued",
+                  "phase": "queued",
+                  "statusUrl": "/v1/jobs/22222222222222222222222222222222"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "INVALID_JSON / INVALID_SOURCE_REQUEST / INVALID_SOURCE_URL",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SourceImportError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UNAUTHORIZED",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SourceImportError"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "INPUT_LIMIT_EXCEEDED (request JSON)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SourceImportError"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "UNSUPPORTED_MEDIA_TYPE",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SourceImportError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "UNSUPPORTED_CONVERSION / SOURCE_URL_BLOCKED detected before enqueue",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SourceImportError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "QUEUE_FULL",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SourceImportError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "SOURCE_URL_IMPORT_DISABLED / STORAGE_LIMIT_EXCEEDED",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SourceImportError"
+                }
+              }
+            }
+          }
+        },
+        "x-poll": {
+          "method": "GET",
+          "path": "/v1/jobs/{jobId}",
+          "successHttpStatus": 200,
+          "schema": {
+            "$ref": "#/components/schemas/SourceImportJob"
+          },
+          "examples": {
+            "succeeded": {
+              "id": "22222222222222222222222222222222",
+              "kind": "source-import",
+              "status": "succeeded",
+              "phase": "completed",
+              "sourceVersionId": "11111111111111111111111111111111",
+              "source": {
+                "formatForm": "DWG",
+                "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                "bytes": 767854,
+                "immutable": true
+              },
+              "artifacts": []
+            },
+            "failed": {
+              "id": "22222222222222222222222222222222",
+              "kind": "source-import",
+              "status": "failed",
+              "phase": "failed",
+              "error": {
+                "code": "SOURCE_HASH_MISMATCH",
+                "message": "Downloaded bytes do not match expectedSha256."
               }
             }
           }
