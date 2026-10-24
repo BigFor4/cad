@@ -4,7 +4,7 @@
   "info": {
     "title": "CAD Native Converter — design draft",
     "version": "0.1.0",
-    "description": "Planning-only contract. Fully original C++/Python stdlib implementation is planned; no conversion API currently exists. Support must be advertised from actual runtime coverage, never from this draft."
+    "description": "Planning-only contract for the full service. A smaller original Python stdlib reader adapter now exists; see docs/13-running-service.md for its distinct runtime contract. These 39 draft operations are not implemented as a set. Support must be advertised from actual runtime coverage, never from this draft."
   },
   "servers": [
     {

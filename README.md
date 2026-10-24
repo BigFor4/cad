@@ -2,7 +2,17 @@
 
 Repo tự viết bộ đọc DWG và xuất SVG bằng Python standard library, chạy hoàn toàn local.
 
-**Trạng thái ngày 24/10/2026: đã có reader CLI và SVG preview một phần.** Đã kiểm tra corpus 10 DWG AC1021/AC1024/AC1032. Chưa xác minh tương đương AutoCAD; chưa triển khai DWG writer, SVG → DWG hay HTTP endpoints. OpenAPI và canonical schema vẫn là thiết kế dự thảo. Repo Git local chưa có remote GitHub.
+**Trạng thái ngày 24/10/2026: đã có reader CLI, HTTP adapter cho BE và SVG preview một phần.** Đã kiểm tra corpus 10 DWG AC1021/AC1024/AC1032. Chưa xác minh tương đương AutoCAD; chưa triển khai DWG writer hoặc SVG → DWG. 39 operations OpenAPI và canonical schema vẫn là thiết kế dự thảo, khác với adapter hiện tại. Repo Git local chưa có remote GitHub.
+
+## Chạy service cho BE
+
+```sh
+sh run.sh
+```
+
+Windows PowerShell: `py -m cad_native.server`. Mặc định `http://127.0.0.1:8099`; `GET /v1/capabilities`, `POST /v1/drawings?svg=true` nhận raw DWG bytes, `GET /v1/jobs/{id}` và tải artifacts khi xong. Cấu hình `CAD_HOST`, `CAD_PORT`, `CAD_DATA_DIR`, `CAD_API_TOKEN`; token bắt buộc nếu bind ngoài loopback.
+
+[API và ví dụ BE Node.js/cURL](docs/13-running-service.md) · [Roadmap đủ 13 mã header](docs/12-version-roadmap.md). Các mã chưa có decoder trả 422; không đổi magic header hoặc tự dùng converter khác.
 
 ## Chạy reader
 

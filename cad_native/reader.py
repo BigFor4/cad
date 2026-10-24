@@ -70,7 +70,7 @@ def _read_native(path, max_input=128*1024*1024, progress=None):
         'groups':[v for v in objects.values() if v['nativeType']=='GROUP'],
         'objects':list(objects.values()),'occurrences':expanded,
         'errors':errors,'graphIssues':graph_issues,
-        'limitations':['Read-only implementation: DWG writer and HTTP API are not implemented.','Unimplemented native objects are inventoried, not silently converted.','SVG preview is partial and has approximate text/font/style rendering.','No comparison against AutoCAD OPEN/AUDIT or an independent native oracle has been performed.'],
+        'limitations':['Read-only implementation: DWG writer is not implemented; the HTTP adapter exposes partial reads only.','Unimplemented native objects are inventoried, not silently converted.','SVG preview is partial and has approximate text/font/style rendering.','No comparison against AutoCAD OPEN/AUDIT or an independent native oracle has been performed.'],
         'elapsedSeconds':round(time.perf_counter()-started,3)
     }
     return report

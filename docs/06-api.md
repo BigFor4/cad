@@ -2,6 +2,8 @@
 
 `contracts/openapi.json` là OpenAPI 3.1 draft v0.1, không phải server đã hoạt động. API service nội bộ đặt tên `/v1`; facade app vẫn giữ `/api/cad-drawings` như tài liệu migration. Capability runtime phải phản ánh implementation thật, không lấy feature có trong draft làm feature đã hỗ trợ.
 
+Cập nhật: đã có [HTTP adapter reader](13-running-service.md) với upload raw bytes, job polling và artifact download. Adapter chưa triển khai đầy đủ bảng operations bên dưới và không dùng canonical response của draft. Xem tài liệu adapter để BE gọi đúng contract đang chạy.
+
 ## Danh mục operation
 
 Mọi `.../versions/{versionId}` chỉ nguồn bất biến; query và job không tự chuyển sang activeVersion mới giữa chừng.

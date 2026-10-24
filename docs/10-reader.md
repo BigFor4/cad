@@ -1,6 +1,6 @@
 # Reader tự viết — reader-0.1
 
-Ngày 24/10/2026, triển khai Python standard library trong `cad_native/`. Không dùng SDK CAD, thư viện CAD, mã nguồn converter bên ngoài hoặc cloud. Tài liệu format công khai là dữ liệu tham khảo, không phải mã được tích hợp. Python phù hợp giai đoạn giải mã và kiểm chứng bitstream; kết quả corpus sẽ quyết định phần nào cần C++ để giảm thời gian và bộ nhớ.
+Ngày 24/10/2026, triển khai Python standard library trong `cad_native/`. Không dùng SDK CAD, thư viện CAD, mã nguồn converter bên ngoài hoặc cloud. Tài liệu format công khai là dữ liệu tham khảo, không phải mã được tích hợp. Python phù hợp giai đoạn giải mã và kiểm chứng bitstream; kết quả corpus sẽ quyết định phần nào cần C++ để giảm thời gian và bộ nhớ. Đã bổ sung [HTTP adapter](13-running-service.md) cho BE; giới hạn bên dưới mô tả reader core.
 
 ## Luồng xử lý hiện có
 
