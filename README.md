@@ -1,13 +1,28 @@
 # CAD Native Converter
 
-Repo mới cho kế hoạch tự viết bộ đọc/ghi DWG và chuyển đổi SVG bằng C++/Python, chạy trên hạ tầng riêng.
+Repo tự viết bộ đọc DWG và xuất SVG bằng Python standard library, chạy hoàn toàn local.
 
-**Trạng thái ngày 24/10/2026: thiết kế và kế hoạch, chưa có converter chạy được.** API và schema trong repo là hợp đồng dự thảo; chưa có endpoint nào được triển khai. Repo local đã được khởi tạo Git; chưa tạo remote GitHub.
+**Trạng thái ngày 24/10/2026: đã có reader CLI và SVG preview một phần.** Đã kiểm tra corpus 10 DWG AC1021/AC1024/AC1032. Chưa xác minh tương đương AutoCAD; chưa triển khai DWG writer, SVG → DWG hay HTTP endpoints. OpenAPI và canonical schema vẫn là thiết kế dự thảo. Repo Git local chưa có remote GitHub.
+
+## Chạy reader
+
+Yêu cầu Python 3.10 trở lên, không cần cài package CAD hoặc package Python bên ngoài.
+
+```powershell
+py -m cad_native read "E1 - Standard\ECS Symbols & Layers-init.dwg" --out out\ecs --svg
+py -m cad_native read "E1 - Standard\E1 - Standard\E2.dwg" --resource-root "E1 - Standard" --out out\e2 --svg
+py -m cad_native audit "E1 - Standard" --out out\audit-release
+py -m unittest discover -s tests -v
+```
+
+Kết quả đọc gồm `drawing.json`, `layers.json`, `blocks.json`, `inserts.json`, `report.json`; tùy chọn `--svg` thêm `preview.svg`. `inserts.json` chứa vị trí, rotation, scale, ma trận local → world và vị trí world cho từng occurrence. XREF chỉ được nạp trong resource root local. File nguồn không bị ghi lại.
+
+Chi tiết [reader và giới hạn](docs/10-reader.md), [kết quả từng file thật](docs/11-corpus-results.md). Trạng thái `partial` có nghĩa còn dữ liệu chưa hỗ trợ; exit code 0 không phải chứng nhận đủ thông tin như AutoCAD.
 
 ## Ràng buộc từ yêu cầu
 
 - Tự viết phần xử lý, không sao chép mã hoặc dùng thư viện/SDK CAD có sẵn; không ODA SDK, RealDWG, LibreDWG, ezdxf, trình chuyển đổi ngoài hoặc WASM CAD.
-- Dùng C++ standard library cho core và Python standard library cho orchestration/API. Đây là cách hiểu làm việc về công cụ nền tảng được phép; không đưa framework bên thứ ba vào phương án chính.
+- Reader hiện dùng Python standard library để nghiên cứu format và kiểm tra nhanh trên corpus thật. Chỉ cân nhắc chuyển phần nóng sang C++ sau profiling; không thêm engine CAD khác.
 - Không gọi API cloud để đọc, convert, lấy properties hoặc xuất DWG/SVG. Dịch vụ mới mặc định lưu file local.
 - Đọc bảng layer kể cả layer trống; phân biệt layer groups/filters, CAD GROUP, BLOCK/INSERT và XREF.
 - Trả hình học, tọa độ gốc và biến đổi, thuộc tính, độ dài/diện tích có sai số và trạng thái rõ ràng.
@@ -41,3 +56,17 @@ py tools/validate_contracts.py
 ```
 
 Lệnh chỉ kiểm tra cấu trúc JSON, liên kết hợp đồng, operation IDs và ví dụ. Không xác nhận DWG, khả năng chuyển đổi hay tính tương thích CAD.
+Mã header	Phiên bản AutoCAD
+AC1002	AutoCAD Release 2.5
+AC1003	AutoCAD Release 2.6
+AC1004	AutoCAD Release 9
+AC1006	AutoCAD Release 10
+AC1009	AutoCAD R11 / R12
+AC1012	AutoCAD R13
+AC1014	AutoCAD R14
+AC1015	AutoCAD 2000, 2000i, 2002
+AC1018	AutoCAD 2004, 2005, 2006
+AC1021	AutoCAD 2007, 2008, 2009
+AC1024	AutoCAD 2010, 2011, 2012
+AC1027	AutoCAD 2013, 2014, 2015, 2016, 2017
+AC1032	AutoCAD 2018 trở lên, gồm các phiên bản 2018–2026
