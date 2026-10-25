@@ -1,0 +1,11 @@
+public/Three/
+public/cad-native/
+public/vendor/
+public/cad-fonts/
+node_modules/
+dist/
+test-results/
+playwright-report/
+package-lock.json
+*.tsbuildinfo
+.logs/

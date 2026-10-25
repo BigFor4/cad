@@ -1,0 +1,912 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { useAtom, useSetAtom } from 'jotai';
+import { Icon } from './components/Icon';
+import { LayersPanel } from './components/LayersPanel';
+import { InspectorPanel } from './components/InspectorPanel';
+import { CommandBar } from './components/CommandBar';
+import { Modal } from './components/Modal';
+import { ContextMenu, SnapContextMenu } from './components/ContextMenu';
+import { EditorSettings } from './components/EditorSettings';
+import { CommandPalette } from './components/CommandPalette';
+import { DrawingToolsMenu } from './components/DrawingToolsMenu';
+import { DraftingStatusControls } from './components/DraftingStatusControls';
+import { FileLibrary } from './components/FileLibrary';
+import { localizedError, navigate, postAccount } from './lib/accountClient';
+import { CadNativeError, cadNativeClient } from './lib/cadNativeClient';
+import { createThreeEditor } from './lib/threeEditor';
+import { i18n, locales, useTranslation } from './i18n';
+import {
+  commandHistoryAtom,
+  dirtyAtom,
+  documentAtom,
+  editorSnapshotAtom,
+  errorAtom,
+  panelAtom,
+  progressAtom,
+} from './state/workspace';
+import type { EditorPoint, EditorSnapshot, ThreeEditorHandle } from './types/editor';
+import type { NativeFidelityReport, NativeTargetFormat } from './types/converter';
+
+function download(blob: Blob, filename: string) {
+  const url = URL.createObjectURL(blob);
+  const link = window.document.createElement('a');
+  link.href = url;
+  link.download = filename;
+  link.click();
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+function downloadReport(report: NativeFidelityReport, filename: string) {
+  download(
+    new Blob([JSON.stringify(report, null, 2)], { type: 'application/json' }),
+    `${filename}.report.json`,
+  );
+}
+
+function errorMessage(error: unknown) {
+  if (error instanceof CadNativeError) return localizedError(error.code);
+  return error instanceof Error ? error.message : i18n.t('message.genericError');
+}
+
+function issueMessage(issue: unknown): string {
+  if (typeof issue === 'string') return issue;
+  if (issue && typeof issue === 'object') {
+    const detail = issue as Record<string, unknown>;
+    return (
+      [detail.code, detail.message || detail.reason || detail.type].filter(Boolean).join(' · ') ||
+      JSON.stringify(issue)
+    );
+  }
+  return String(issue);
+}
+
+export default function App() {
+  const { t } = useTranslation();
+  const hostRef = useRef<HTMLDivElement>(null);
+  const fileRef = useRef<HTMLInputElement>(null);
+  const operationRef = useRef<AbortController | null>(null);
+  const openedRoute = useRef<{ id: string; editor: ThreeEditorHandle } | null>(null);
+  const [editor, setEditor] = useState<ThreeEditorHandle | null>(null);
+  const [document, setDocument] = useAtom(documentAtom);
+  const [snapshot, setSnapshot] = useAtom(editorSnapshotAtom);
+  const [progress, setProgress] = useAtom(progressAtom);
+  const [error, setError] = useAtom(errorAtom);
+  const [dirty, setDirty] = useAtom(dirtyAtom);
+  const [panels, setPanels] = useAtom(panelAtom);
+  const setHistory = useSetAtom(commandHistoryAtom);
+  const [message, setMessage] = useState('');
+  const [service, setService] = useState<'checking' | 'online' | 'offline'>('checking');
+  const [drawingColor, setDrawingColor] = useState('#ffffff');
+  const [modal, setModal] = useState<'export' | 'report' | 'palette' | 'help' | 'files' | null>(
+    null,
+  );
+  const [context, setContext] = useState<EditorPoint | null>(null);
+  const [snapContext, setSnapContext] = useState<EditorPoint | null>(null);
+  const [target, setTarget] = useState<NativeTargetFormat>('DXF');
+  const [exportReport, setExportReport] = useState<NativeFidelityReport | null>(null);
+  const [dragging, setDragging] = useState(false);
+  const busy = progress !== null;
+  const closeContext = useCallback(() => {
+    setContext(null);
+    setSnapContext(null);
+  }, []);
+
+  useEffect(() => {
+    if (!document) setPanels({ layers: false, properties: false });
+  }, [document, setPanels]);
+
+  useEffect(() => {
+    const host = hostRef.current;
+    if (!host) return;
+    let cancelled = false;
+    let mounted: ThreeEditorHandle | undefined;
+    void createThreeEditor(host, {
+      onSnapshot: setSnapshot,
+      onMessage: setMessage,
+      onDirty: () => setDirty(true),
+      onContextMenu: (point) => {
+        setSnapContext(null);
+        setContext(point);
+      },
+      onSnapMenu: (point) => {
+        setContext(null);
+        setSnapContext(point);
+      },
+      onAction: (action) => {
+        if (action === 'properties' || action === 'layers')
+          setPanels((value) => ({ ...value, [action]: true }));
+        else setModal(action);
+      },
+    })
+      .then((created) => {
+        mounted = created;
+        if (cancelled) created.dispose();
+        else setEditor(created);
+      })
+      .catch((cause: unknown) => {
+        if (!cancelled) setError(errorMessage(cause));
+      });
+    return () => {
+      cancelled = true;
+      mounted?.dispose();
+    };
+  }, [setSnapshot, setDirty, setError, setPanels]);
+
+  useEffect(() => {
+    const media = window.matchMedia('(max-width: 760px)');
+    const collapse = () => {
+      if (media.matches) setPanels({ layers: false, properties: false });
+    };
+    media.addEventListener('change', collapse);
+    return () => media.removeEventListener('change', collapse);
+  }, [setPanels]);
+
+  useEffect(() => {
+    const clearMessage = () => setMessage('');
+    i18n.on('languageChanged', clearMessage);
+    return () => {
+      i18n.off('languageChanged', clearMessage);
+    };
+  }, []);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    void cadNativeClient
+      .health(controller.signal)
+      .then(() => setService('online'))
+      .catch(() => {
+        if (!controller.signal.aborted) setService('offline');
+      });
+    return () => controller.abort();
+  }, []);
+
+  useEffect(
+    () => () => {
+      operationRef.current?.abort();
+      setDocument(null);
+      setDirty(false);
+      setProgress(null);
+      setError(null);
+      setHistory([]);
+    },
+    [setDocument, setDirty, setProgress, setError, setHistory],
+  );
+
+  useEffect(() => {
+    if (!dirty) return;
+    const beforeUnload = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+    };
+    window.addEventListener('beforeunload', beforeUnload);
+    return () => window.removeEventListener('beforeunload', beforeUnload);
+  }, [dirty]);
+
+  const runCommand = useCallback(
+    (input: string) => {
+      if (!editor || busy) return;
+      setHistory((history) => [input, ...history.filter((item) => item !== input)].slice(0, 40));
+      try {
+        const accepted = editor.command(input);
+        if (!accepted) setMessage(t('message.unknownCommand', { command: input }));
+      } catch (cause) {
+        setError(errorMessage(cause));
+      }
+    },
+    [editor, busy, setHistory, setError, t],
+  );
+  const toggleModifyCommand = (command: 'TRIM' | 'OFFSET' | 'ERASER') => {
+    const isActive =
+      snapshot.mode.toUpperCase() === command ||
+      (command === 'OFFSET' && snapshot.pendingCommand === 'OFFSET');
+    runCommand(isActive ? 'ESC' : command);
+  };
+  const offsetActive = snapshot.mode === 'offset' || snapshot.pendingCommand === 'OFFSET';
+
+  useEffect(() => {
+    const shortcuts = (event: KeyboardEvent) => {
+      const element = event.target as HTMLElement | null;
+      if (modal || element?.closest('input, textarea, select, [contenteditable="true"]')) return;
+      if (editor && !busy) {
+        const settingShortcuts: Record<string, keyof EditorSnapshot['drafting']> = {
+          F3: 'snap',
+          F8: 'ortho',
+          F10: 'polar',
+          F11: 'tracking',
+          F12: 'dynamicInput',
+        };
+        const setting = settingShortcuts[event.key];
+        if (setting) {
+          event.preventDefault();
+          editor.setSettings({ [setting]: !snapshot.drafting[setting] });
+          return;
+        }
+      }
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'o') {
+        event.preventDefault();
+        if (!busy && editor) setModal('files');
+      }
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') {
+        event.preventDefault();
+        setModal('palette');
+      }
+      if (event.key === 'Escape') runCommand('ESC');
+    };
+    window.addEventListener('keydown', shortcuts);
+    return () => window.removeEventListener('keydown', shortcuts);
+  }, [busy, editor, modal, runCommand, snapshot.drafting]);
+
+  async function openFile(file: File | string, version?: string) {
+    if (!editor || busy) return;
+    if (dirty && !window.confirm(t('message.unsavedConfirm'))) return;
+    operationRef.current?.abort();
+    const controller = new AbortController();
+    operationRef.current = controller;
+    setError(null);
+    setProgress({
+      stage: 'uploading',
+      message: typeof file === 'string' ? t('account.opening') : file.name,
+    });
+    try {
+      const options = {
+        signal: controller.signal,
+        onProgress: setProgress,
+      };
+      const result =
+        typeof file === 'string'
+          ? await cadNativeClient.openStoredDrawing(file, options, version)
+          : await cadNativeClient.openDrawing(file, options);
+      if (controller.signal.aborted) return;
+      await editor.loadDrawing(result.buffer, result.filename);
+      if (controller.signal.aborted) return;
+      // Keep scene buffers in Three.js, outside React/Jotai's document state.
+      setDocument({
+        filename: result.filename,
+        source: result.source,
+        job: result.job,
+        report: result.report,
+        metrics: result.metrics,
+      });
+      setDirty(false);
+      setExportReport(null);
+      setHistory([]);
+      const fileId = typeof file === 'string' ? file : result.source.sourceVersionId;
+      openedRoute.current = { id: fileId, editor };
+      window.history.replaceState(
+        null,
+        '',
+        `/viewer/${fileId}${version ? `?version=${encodeURIComponent(version)}` : ''}`,
+      );
+      setMessage(t('message.opened', { name: result.filename }));
+      setService('online');
+    } catch (cause) {
+      if (!controller.signal.aborted) setError(errorMessage(cause));
+    } finally {
+      if (operationRef.current === controller) {
+        setProgress(null);
+        operationRef.current = null;
+      }
+    }
+  }
+
+  useEffect(() => {
+    const identifier = window.location.pathname.match(/^\/viewer\/([a-f0-9]{32})$/)?.[1];
+    if (
+      editor &&
+      identifier &&
+      (openedRoute.current?.id !== identifier || openedRoute.current?.editor !== editor)
+    ) {
+      openedRoute.current = { id: identifier, editor };
+      void openFile(
+        identifier,
+        new URLSearchParams(window.location.search).get('version') || undefined,
+      );
+    }
+    // A route opens once when the editor becomes available; modal selections call openFile directly.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [editor]);
+
+  function cancelOperation() {
+    operationRef.current?.abort();
+    setMessage(t('message.cancelled'));
+  }
+
+  async function exportDrawing() {
+    if (!editor || !document || busy) return;
+    const controller = new AbortController();
+    operationRef.current = controller;
+    setError(null);
+    setExportReport(null);
+    setProgress({ stage: 'uploading', message: 'Snapshot' });
+    try {
+      const content = new Blob([JSON.stringify(editor.snapshot())], { type: 'application/json' });
+      const source = await cadNativeClient.uploadDocument(
+        content,
+        'THREEJSVIEW',
+        controller.signal,
+      );
+      const result = await cadNativeClient.convertSource(source, target, {
+        signal: controller.signal,
+        onProgress: setProgress,
+      });
+      const artifact =
+        target === 'SVG'
+          ? 'output.svg'
+          : target === 'DXF'
+            ? 'output.dxf'
+            : target === 'PDF'
+              ? 'output.pdf'
+              : 'view.cadview';
+      const blob = await cadNativeClient.downloadArtifact(result.job, artifact, controller.signal);
+      if (controller.signal.aborted) return;
+      const stem = document.filename.replace(/\.[^.]+$/, '');
+      download(
+        blob,
+        `${stem}.edited.${target === 'THREEJSVIEW' ? 'cadview' : target.toLowerCase()}`,
+      );
+      setExportReport(result.report);
+      setMessage(t('message.exported', { format: target }));
+    } catch (cause) {
+      if (!controller.signal.aborted) setError(errorMessage(cause));
+    } finally {
+      if (operationRef.current === controller) {
+        setProgress(null);
+        operationRef.current = null;
+      }
+    }
+  }
+
+  const currentReport =
+    modal === 'export' ? exportReport : modal === 'report' ? document?.report : null;
+
+  return (
+    <div
+      className={`cad-workspace ${panels.layers ? 'has-layers' : ''} ${panels.properties ? 'has-properties' : ''}`}
+      onDragOver={(event) => {
+        event.preventDefault();
+        if (event.dataTransfer.types.includes('Files')) setDragging(true);
+      }}
+      onDragLeave={(event) => {
+        if (!event.currentTarget.contains(event.relatedTarget as Node)) setDragging(false);
+      }}
+      onDrop={(event) => {
+        event.preventDefault();
+        setDragging(false);
+        const file = event.dataTransfer.files[0];
+        if (file) void openFile(file);
+      }}
+    >
+      <input
+        ref={fileRef}
+        className="visually-hidden"
+        type="file"
+        accept=".dwg,.dxf,.cadview,.json,.svg,.pdf,.dwf,.dwfx"
+        aria-label={t('workspace.openLabel')}
+        onChange={(event) => {
+          const file = event.target.files?.[0];
+          event.target.value = '';
+          if (file) void openFile(file);
+        }}
+      />
+      <header className="app-header">
+        <a className="brand" href="/" aria-label="CAD Native">
+          <span className="brand-mark">
+            <Icon name="logo" size={26} />
+          </span>
+          <span>
+            CAD<span className="brand-native">NATIVE</span>
+          </span>
+          <span className="version-tag">CLOUD</span>
+        </a>
+        <div className="header-divider" />
+        <div className="header-document">
+          <div className="document-bar">
+            <div className="document-tab">
+              <Icon name="file" size={16} />
+              <span>{document?.filename || t('workspace.noDrawing')}</span>
+              {dirty && <span className="unsaved-dot" title={t('workspace.edited')} />}
+              <span className="document-type">{document?.source.formatForm || 'CAD'}</span>
+            </div>
+            <span className="document-hint">
+              {document ? t('workspace.originalPreserved') : 'DWG / DXF / SVG / PDF / CADVIEW'}
+            </span>
+            {document && (
+              <button className="report-shortcut" onClick={() => setModal('report')}>
+                <Icon name="info" size={14} /> {t('workspace.report')}
+              </button>
+            )}
+          </div>
+          <div className="editor-options">
+            <EditorSettings snapshot={snapshot} editor={editor} disabled={!document || busy} />
+            <button className="text-link" onClick={() => setModal('palette')}>
+              <Icon name="search" size={14} />
+              {t('menu.commandPalette')}
+              <kbd>Ctrl K</kbd>
+            </button>
+            <button className="text-link" onClick={() => setModal('help')}>
+              <Icon name="info" size={14} />
+              {t('workspace.tools')}
+            </button>
+          </div>
+        </div>
+        <div className="header-actions">
+          <details className="workspace-account-menu">
+            <summary aria-label={t('account.account')}>
+              <Icon name="properties" size={16} />
+              <span>{t('account.account')}</span>
+            </summary>
+            <div className="workspace-account-dropdown">
+              <button
+                className="text-link"
+                onClick={() => {
+                  if (!dirty || window.confirm(t('message.unsavedConfirm'))) navigate('/files');
+                }}
+              >
+                {t('account.library')}
+              </button>
+              <button
+                className="text-link"
+                onClick={() => {
+                  if (!dirty || window.confirm(t('message.unsavedConfirm'))) navigate('/account');
+                }}
+              >
+                {t('account.account')}
+              </button>
+              <button
+                className="text-link"
+                onClick={() => {
+                  if (dirty && !window.confirm(t('message.unsavedConfirm'))) return;
+                  void postAccount('/auth/logout')
+                    .then(() => window.dispatchEvent(new Event('cad-session-expired')))
+                    .catch((cause: unknown) => setError(errorMessage(cause)));
+                }}
+              >
+                {t('account.logout')}
+              </button>
+            </div>
+          </details>
+          <select
+            className="locale-selector"
+            aria-label={t('common.language')}
+            value={i18n.resolvedLanguage || i18n.language}
+            onChange={(event) => void i18n.changeLanguage(event.target.value)}
+          >
+            {locales.map((locale) => (
+              <option key={locale.code} value={locale.code}>
+                {locale.nativeLabel}
+              </option>
+            ))}
+          </select>
+          <button
+            className={`service-status ${service}`}
+            title={t('service.check')}
+            onClick={() => {
+              setService('checking');
+              void cadNativeClient
+                .health()
+                .then(() => setService('online'))
+                .catch(() => setService('offline'));
+            }}
+          >
+            <span className="status-dot" />
+            <span>
+              {service === 'online'
+                ? t('service.online')
+                : service === 'checking'
+                  ? t('service.checking')
+                  : t('service.offline')}
+            </span>
+          </button>
+          <button
+            className="button secondary open-button"
+            disabled={!editor || busy}
+            onClick={() => setModal('files')}
+          >
+            <Icon name="open" /> {t('workspace.open')} <kbd>Ctrl O</kbd>
+          </button>
+          <button
+            className="button primary"
+            disabled={!document || busy}
+            onClick={() => setModal('export')}
+          >
+            <Icon name="download" /> <span>{t('workspace.export')}</span>
+          </button>
+        </div>
+      </header>
+
+      <nav className="drawing-toolbar" aria-label={t('workspace.tools')}>
+        <div className="toolbar-group history-group">
+          <button
+            className="tool-button"
+            title={t('workspace.undo')}
+            aria-label={t('workspace.undo')}
+            disabled={busy || !snapshot.canUndo}
+            onClick={() => editor?.undo()}
+          >
+            <Icon name="undo" />
+          </button>
+          <button
+            className="tool-button"
+            title={t('workspace.redo')}
+            aria-label={t('workspace.redo')}
+            disabled={busy || !snapshot.canRedo}
+            onClick={() => editor?.redo()}
+          >
+            <Icon name="redo" />
+          </button>
+        </div>
+        <div className="toolbar-group">
+          <DrawingToolsMenu editor={editor} disabled={!document || busy} onCommand={runCommand} />
+        </div>
+        <div className="toolbar-group modify-group">
+          <label className="drawing-color-control" title="Drawing color">
+            <span>Color</span>
+            <input
+              type="color"
+              aria-label="Drawing color"
+              value={drawingColor}
+              disabled={!document || busy}
+              onChange={(event) => {
+                setDrawingColor(event.target.value);
+                editor?.setStyle({ lineColor: event.target.value });
+              }}
+            />
+          </label>
+          <button
+            className={`modify-tool-button ${snapshot.mode === 'trim' ? 'active' : ''}`}
+            type="button"
+            aria-pressed={snapshot.mode === 'trim'}
+            disabled={!document || busy}
+            onClick={() => toggleModifyCommand('TRIM')}
+          >
+            TRIM
+          </button>
+          <button
+            className={`modify-tool-button ${offsetActive ? 'active' : ''}`}
+            type="button"
+            aria-pressed={offsetActive}
+            disabled={!document || busy}
+            onClick={() => toggleModifyCommand('OFFSET')}
+          >
+            OFFSET
+          </button>
+          <button
+            className={`modify-tool-button ${snapshot.mode === 'eraser' ? 'active' : ''}`}
+            type="button"
+            aria-pressed={snapshot.mode === 'eraser'}
+            disabled={!document || busy}
+            onClick={() => toggleModifyCommand('ERASER')}
+          >
+            ERASER
+          </button>
+          <button
+            className={`modify-tool-button ${snapshot.mode === 'select' ? 'active' : ''}`}
+            type="button"
+            aria-pressed={snapshot.mode === 'select'}
+            disabled={!document || busy}
+            onClick={() => runCommand('ESC')}
+          >
+            SELECT
+          </button>
+        </div>
+        <div className="toolbar-group">
+          <button
+            className="tool-button fit-button"
+            title={t('workspace.fit')}
+            aria-label={t('workspace.fit')}
+            disabled={!document || busy}
+            onClick={() => editor?.fit()}
+          >
+            <Icon name="fit" />
+            <span>{t('workspace.fitShort')}</span>
+          </button>
+        </div>
+        <div className="toolbar-spacer" />
+        <div className="toolbar-group panel-switcher">
+          <button
+            className={`tool-button ${panels.layers ? 'active' : ''}`}
+            title={t('workspace.layersPanel')}
+            aria-label={t('workspace.layersPanel')}
+            aria-pressed={panels.layers}
+            disabled={!document || busy}
+            onClick={() => setPanels((value) => ({ ...value, layers: !value.layers }))}
+          >
+            <Icon name="layers" />
+          </button>
+          <button
+            className={`tool-button ${panels.properties ? 'active' : ''}`}
+            title={t('workspace.propertiesPanel')}
+            aria-label={t('workspace.propertiesPanel')}
+            aria-pressed={panels.properties}
+            disabled={!document || busy}
+            onClick={() => setPanels((value) => ({ ...value, properties: !value.properties }))}
+          >
+            <Icon name="properties" />
+          </button>
+        </div>
+      </nav>
+
+      {error && (
+        <div className="error-banner" role="alert">
+          <Icon name="warning" size={17} />
+          <span>{error}</span>
+          <button
+            className="icon-button"
+            aria-label={t('common.close')}
+            onClick={() => setError(null)}
+          >
+            <Icon name="close" size={16} />
+          </button>
+        </div>
+      )}
+
+      <main className="editor-layout">
+        <LayersPanel
+          snapshot={snapshot}
+          editor={editor}
+          disabled={busy}
+          onClose={() => setPanels((value) => ({ ...value, layers: false }))}
+        />
+        <section className="drawing-stage" aria-label={t('workspace.viewport')}>
+          <div className="three-host" ref={hostRef} />
+          {document && (
+            <>
+              <div className="viewport-label">
+                <span className="view-axis">{t('workspace.top')}</span>
+                <span>{t('workspace.wireframe')}</span>
+              </div>
+              <div className="navigation-hint">{t('workspace.navigation')}</div>
+            </>
+          )}
+          {!document && !busy && (
+            <div className="welcome-overlay">
+              <div className="welcome-card">
+                <div className="welcome-logo">
+                  <Icon name="logo" size={39} />
+                </div>
+                <div className="eyebrow">{t('welcome.eyebrow')}</div>
+                <h1>
+                  {t('welcome.titleStart')}
+                  <br />
+                  <span>{t('welcome.titleEnd')}</span>
+                </h1>
+                <p>{t('welcome.description')}</p>
+                <button
+                  className="button primary welcome-open"
+                  disabled={!editor}
+                  onClick={() => setModal('files')}
+                >
+                  <Icon name="open" />
+                  {editor ? t('workspace.open') : t('welcome.opening')}
+                  <Icon name="chevron" size={16} />
+                </button>
+                <span className="drop-hint">{t('welcome.dropHint')}</span>
+                <div className="format-chips">
+                  <span>.DWG</span>
+                  <span>.DXF</span>
+                  <span>.CADVIEW</span>
+                </div>
+                {service === 'offline' && (
+                  <div className="offline-help">
+                    <Icon name="info" size={15} />
+                    <span>
+                      {t('welcome.startConverter', { url: '127.0.0.1:8099' })}
+                      <br />
+                      <code>py -m cad_native.server</code>
+                    </span>
+                  </div>
+                )}
+              </div>
+              <div className="local-note">
+                <span className="tiny-dot" /> {t('welcome.localProcessing')}
+              </div>
+            </div>
+          )}
+          {busy && (
+            <div className="loading-overlay" role="status" aria-live="polite">
+              <div className="loading-card">
+                <span className="spinner" />
+                <strong>{t(`progress.${progress.stage}`)}</strong>
+                <span>{document?.filename || ''}</span>
+                <button className="text-link" onClick={cancelOperation}>
+                  {t('export.cancel')}
+                </button>
+              </div>
+            </div>
+          )}
+          {dragging && (
+            <div className="drop-overlay">
+              <Icon name="upload" size={38} />
+              <strong>{t('welcome.dropToOpen')}</strong>
+              <span>DWG · DXF · CADVIEW</span>
+            </div>
+          )}
+        </section>
+        <InspectorPanel
+          key={`${snapshot.selection.map((object) => object.id).join(',')}:${JSON.stringify(snapshot.nativeGeometry.geometry)}`}
+          snapshot={snapshot}
+          document={document}
+          editor={editor}
+          disabled={busy}
+          onReport={() => setModal('report')}
+          onClose={() => setPanels((value) => ({ ...value, properties: false }))}
+        />
+      </main>
+
+      <CommandBar
+        disabled={!editor || !document || busy}
+        editor={editor}
+        onCommand={runCommand}
+        message={message}
+      />
+      <footer className="status-bar">
+        <span className="model-tab">{t('workspace.model')}</span>
+        <span className="object-status">
+          {t('workspace.objectStatus', {
+            count: snapshot.objectCount,
+            layers: snapshot.layers.length,
+          })}
+        </span>
+        <span className="status-spacer" />
+        <span className="edit-status">
+          {dirty
+            ? t('workspace.modified')
+            : document
+              ? t('workspace.loaded')
+              : t('workspace.ready')}
+        </span>
+        <DraftingStatusControls snapshot={snapshot} editor={editor} disabled={!editor || busy} />
+        <span className="units">{document?.metrics.units.unit || t('workspace.drawingUnits')}</span>
+      </footer>
+      {document && !busy && (
+        <ContextMenu
+          position={context}
+          snapshot={snapshot}
+          editor={editor}
+          onClose={closeContext}
+          onProperties={() => setPanels((value) => ({ ...value, properties: true }))}
+          onPalette={() => setModal('palette')}
+        />
+      )}
+      {document && !busy && (
+        <SnapContextMenu position={snapContext} editor={editor} onClose={closeContext} />
+      )}
+
+      {modal && (
+        <Modal
+          wide={modal === 'files'}
+          title={
+            modal === 'export'
+              ? t('workspace.export')
+              : modal === 'report'
+                ? t('report.title')
+                : modal === 'files'
+                  ? t('workspace.open')
+                  : modal === 'help'
+                    ? t('workspace.tools')
+                    : t('menu.commandPalette')
+          }
+          onClose={() => {
+            if (!busy) setModal(null);
+          }}
+        >
+          {(modal === 'palette' || modal === 'help') && (
+            <CommandPalette
+              editor={editor}
+              disabled={!document || busy}
+              guide={modal === 'help'}
+              onChoose={(command) => {
+                setModal(null);
+                if (document) runCommand(command);
+              }}
+            />
+          )}
+          {modal === 'files' && (
+            <FileLibrary
+              picker
+              onOpen={(file, version) => {
+                setModal(null);
+                void openFile(file.id, version);
+              }}
+              onUpload={() => {
+                setModal(null);
+                fileRef.current?.click();
+              }}
+            />
+          )}
+          {modal === 'export' && (
+            <>
+              <p className="modal-description">{t('export.description')}</p>
+              <label className="form-field">
+                {t('export.format')}
+                <select
+                  aria-label={t('export.format')}
+                  value={target}
+                  disabled={busy}
+                  onChange={(event) => {
+                    setTarget(event.target.value as NativeTargetFormat);
+                    setExportReport(null);
+                  }}
+                >
+                  <option value="DXF">{t('export.dxf')}</option>
+                  <option value="SVG">{t('export.svg')}</option>
+                  <option value="THREEJSVIEW">{t('export.cadview')}</option>
+                  <option value="PDF">PDF</option>
+                  <option value="DWG" disabled>
+                    DWG · {t('library.unsupported')}
+                  </option>
+                </select>
+              </label>
+              <div className="export-note">
+                <Icon name="info" size={18} />
+                <p>{t('export.note')}</p>
+              </div>
+              <button
+                className="button primary export-submit"
+                disabled={busy}
+                onClick={() => void exportDrawing()}
+              >
+                {busy ? <span className="spinner small" /> : <Icon name="download" />}
+                {busy ? t('export.converting') : t('export.download')}
+              </button>
+              {busy && (
+                <button className="text-link cancel-export" onClick={cancelOperation}>
+                  {t('export.cancel')}
+                </button>
+              )}
+            </>
+          )}
+          {error && (
+            <div className="modal-error" role="alert">
+              {error}
+            </div>
+          )}
+          {currentReport && (
+            <div className="report-content">
+              <div className="report-summary">
+                <span className="report-indicator" />
+                <strong>{t('report.partial')}</strong>
+                <span>
+                  {currentReport.formatForm} → {currentReport.formatTo}
+                </span>
+              </div>
+              <p className="muted">
+                {t('report.unverified', { complete: String(currentReport.complete) })}
+              </p>
+              <div className="report-metrics">
+                <div>
+                  <strong>{currentReport.metrics.layers.length}</strong>
+                  <span>{t('common.layers')}</span>
+                </div>
+                <div>
+                  <strong>{currentReport.issues.length}</strong>
+                  <span>{t('report.issues')}</span>
+                </div>
+                <div>
+                  <strong>{currentReport.metrics.units.unit || '—'}</strong>
+                  <span>{t('common.units')}</span>
+                </div>
+              </div>
+              {currentReport.issues.length > 0 && (
+                <ul className="issue-list">
+                  {currentReport.issues.slice(0, 12).map((issue, index) => (
+                    <li key={index}>{issueMessage(issue)}</li>
+                  ))}
+                  {currentReport.issues.length > 12 && (
+                    <li>{t('report.moreIssues', { count: currentReport.issues.length - 12 })}</li>
+                  )}
+                </ul>
+              )}
+              <button
+                className="button secondary"
+                onClick={() => downloadReport(currentReport, document?.filename || 'drawing')}
+              >
+                <Icon name="file" size={16} />
+                {t('report.download')}
+              </button>
+            </div>
+          )}
+        </Modal>
+      )}
+    </div>
+  );
+}

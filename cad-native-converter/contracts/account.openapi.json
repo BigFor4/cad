@@ -1,0 +1,1334 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "CAD Native account, versions and exports",
+    "version": "0.3.0",
+    "description": "Account mode only. Session cookie and X-CAD-Request: 1 for mutations. Sources immutable; rebuilding overwrites the same derived object keys. All conversions have partial native fidelity."
+  },
+  "servers": [
+    {
+      "url": "/"
+    }
+  ],
+  "security": [
+    {
+      "SessionCookie": []
+    }
+  ],
+  "components": {
+    "securitySchemes": {
+      "SessionCookie": {
+        "type": "apiKey",
+        "in": "cookie",
+        "name": "cad_session",
+        "description": "__Host-cad_session when secure cookies are enabled; sign in first."
+      }
+    }
+  },
+  "paths": {
+    "/auth/me": {
+      "get": {
+        "operationId": "getAuthMe",
+        "summary": "Current account",
+        "responses": {
+          "200": {
+            "description": "JSON result"
+          },
+          "401": {
+            "description": "Sign in required"
+          },
+          "404": {
+            "description": "File/version not found or not owned by this account"
+          }
+        }
+      }
+    },
+    "/auth/login": {
+      "post": {
+        "operationId": "postAuthLogin",
+        "summary": "Sign in",
+        "responses": {
+          "200": {
+            "description": "JSON result"
+          },
+          "401": {
+            "description": "Sign in required"
+          },
+          "404": {
+            "description": "File/version not found or not owned by this account"
+          }
+        },
+        "parameters": [
+          {
+            "name": "X-CAD-Request",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "const": "1"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              },
+              "example": {
+                "email": "your-email@example.com",
+                "password": "your-password"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/auth/logout": {
+      "post": {
+        "operationId": "postAuthLogout",
+        "summary": "Sign out",
+        "responses": {
+          "200": {
+            "description": "JSON result"
+          },
+          "401": {
+            "description": "Sign in required"
+          },
+          "404": {
+            "description": "File/version not found or not owned by this account"
+          }
+        },
+        "parameters": [
+          {
+            "name": "X-CAD-Request",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "const": "1"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              },
+              "example": {}
+            }
+          }
+        }
+      }
+    },
+    "/v1/drawings": {
+      "get": {
+        "operationId": "getV1Drawings",
+        "summary": "List logical files using their active version",
+        "responses": {
+          "200": {
+            "description": "JSON result"
+          },
+          "401": {
+            "description": "Sign in required"
+          },
+          "404": {
+            "description": "File/version not found or not owned by this account"
+          }
+        }
+      }
+    },
+    "/v1/drawings/uploads": {
+      "post": {
+        "operationId": "postV1DrawingsUploads",
+        "summary": "Prepare signed upload (infer formatForm from extension)",
+        "responses": {
+          "201": {
+            "description": "JSON result"
+          },
+          "401": {
+            "description": "Sign in required"
+          },
+          "404": {
+            "description": "File/version not found or not owned by this account"
+          }
+        },
+        "parameters": [
+          {
+            "name": "X-CAD-Request",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "const": "1"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              },
+              "example": {
+                "filename": "drawing.svg",
+                "bytes": 1182,
+                "formatForm": "SVG"
+              }
+            }
+          }
+        },
+        "description": "PUT bytes to uploadUrl, then complete-upload using drawing.id (immutable version ID). Include fileId to upload a new version of an existing file. Files are not retyped based on filename alone: declared format is validated against content."
+      }
+    },
+    "/v1/drawings/{fileId}": {
+      "get": {
+        "operationId": "getV1Drawings{Fileid}",
+        "summary": "Resolve active version; optional ?version=<ID or number>",
+        "responses": {
+          "200": {
+            "description": "JSON result"
+          },
+          "401": {
+            "description": "Sign in required"
+          },
+          "404": {
+            "description": "File/version not found or not owned by this account"
+          }
+        },
+        "parameters": [
+          {
+            "name": "fileId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "version",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      },
+      "delete": {
+        "operationId": "deleteV1Drawings{Fileid}",
+        "summary": "Delete file and all versions",
+        "responses": {
+          "200": {
+            "description": "JSON result"
+          },
+          "401": {
+            "description": "Sign in required"
+          },
+          "404": {
+            "description": "File/version not found or not owned by this account"
+          }
+        },
+        "parameters": [
+          {
+            "name": "fileId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "X-CAD-Request",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "const": "1"
+            }
+          }
+        ]
+      }
+    },
+    "/v1/drawings/{versionId}/complete-upload": {
+      "post": {
+        "operationId": "postV1Drawings{Versionid}Complete-Upload",
+        "summary": "Validate immutable uploaded version",
+        "responses": {
+          "200": {
+            "description": "JSON result"
+          },
+          "401": {
+            "description": "Sign in required"
+          },
+          "404": {
+            "description": "File/version not found or not owned by this account"
+          }
+        },
+        "parameters": [
+          {
+            "name": "versionId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "X-CAD-Request",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "const": "1"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              },
+              "example": {}
+            }
+          }
+        }
+      }
+    },
+    "/v1/drawings/{fileId}/versions": {
+      "get": {
+        "operationId": "getV1Drawings{Fileid}Versions",
+        "summary": "List uploaded versions and activeVersionId",
+        "responses": {
+          "200": {
+            "description": "JSON result"
+          },
+          "401": {
+            "description": "Sign in required"
+          },
+          "404": {
+            "description": "File/version not found or not owned by this account"
+          }
+        },
+        "parameters": [
+          {
+            "name": "fileId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/v1/drawings/{fileId}/versions/{versionId}": {
+      "delete": {
+        "operationId": "deleteV1Drawings{Fileid}Versions{Versionid}",
+        "summary": "Delete version (active falls back to latest remaining ready version; last version deletes file)",
+        "responses": {
+          "200": {
+            "description": "JSON result"
+          },
+          "401": {
+            "description": "Sign in required"
+          },
+          "404": {
+            "description": "File/version not found or not owned by this account"
+          }
+        },
+        "parameters": [
+          {
+            "name": "fileId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "versionId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "X-CAD-Request",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "const": "1"
+            }
+          }
+        ]
+      }
+    },
+    "/v1/drawings/{fileId}/versions/{versionId}/active": {
+      "post": {
+        "operationId": "postV1Drawings{Fileid}Versions{Versionid}Active",
+        "summary": "Make a ready version active",
+        "responses": {
+          "200": {
+            "description": "JSON result"
+          },
+          "401": {
+            "description": "Sign in required"
+          },
+          "404": {
+            "description": "File/version not found or not owned by this account"
+          }
+        },
+        "parameters": [
+          {
+            "name": "fileId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "versionId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "X-CAD-Request",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "const": "1"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              },
+              "example": {}
+            }
+          }
+        }
+      }
+    },
+    "/v1/drawings/{fileId}/versions/{versionId}/rebuild": {
+      "post": {
+        "operationId": "postV1Drawings{Fileid}Versions{Versionid}Rebuild",
+        "summary": "Rebuild selected version into the same artifact keys",
+        "responses": {
+          "202": {
+            "description": "Accepted job (poll GET /v1/jobs/{jobId})"
+          },
+          "401": {
+            "description": "Sign in required"
+          },
+          "404": {
+            "description": "File/version not found or not owned by this account"
+          }
+        },
+        "parameters": [
+          {
+            "name": "fileId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "versionId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "X-CAD-Request",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "const": "1"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              },
+              "example": {}
+            }
+          }
+        }
+      }
+    },
+    "/v1/drawings/{fileId}/rebuild": {
+      "post": {
+        "operationId": "postV1Drawings{Fileid}Rebuild",
+        "summary": "Rebuild active version only into the same artifact keys",
+        "responses": {
+          "202": {
+            "description": "Accepted job (poll GET /v1/jobs/{jobId})"
+          },
+          "401": {
+            "description": "Sign in required"
+          },
+          "404": {
+            "description": "File/version not found or not owned by this account"
+          }
+        },
+        "parameters": [
+          {
+            "name": "fileId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "X-CAD-Request",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "const": "1"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              },
+              "example": {}
+            }
+          }
+        }
+      }
+    },
+    "/v1/drawings/{fileId}/downloads": {
+      "post": {
+        "operationId": "postV1Drawings{Fileid}Downloads",
+        "summary": "Download original format or convert one selected export format",
+        "responses": {
+          "202": {
+            "description": "Accepted job (poll GET /v1/jobs/{jobId})"
+          },
+          "401": {
+            "description": "Sign in required"
+          },
+          "404": {
+            "description": "File/version not found or not owned by this account"
+          },
+          "200": {
+            "description": "Original source: signed MinIO url + filename"
+          }
+        },
+        "parameters": [
+          {
+            "name": "fileId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "X-CAD-Request",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "const": "1"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              },
+              "example": {
+                "format": "PDF"
+              }
+            }
+          }
+        },
+        "description": "Optional version ID/number selects a specific version. If requested format matches source, returns original bytes. Otherwise returns {job, artifact, filename}; poll the job then request its signed artifact URL. Formats without a writer return 422. No renamed or empty fallback file."
+      }
+    },
+    "/v1/capabilities": {
+      "get": {
+        "operationId": "getRuntimeCapabilities",
+        "summary": "Actual reader coverage",
+        "x-implementation-status": "implemented",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Invalid service bearer",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/documents": {
+      "post": {
+        "operationId": "uploadDocument",
+        "summary": "Upload immutable DWG, ASCII DXF or CADVIEW snapshot",
+        "description": "Send file content directly as raw bytes (Buffer/file/known-length stream), not JSON/base64 or multipart. Fixed Content-Length, at most 128 MiB. Returns immutable sourceVersionId/SHA256; use that ID in conversion preflight/submit. URL JSON is not accepted here; /v1/documents/from-url is planning-only in the proposal.",
+        "x-implementation-status": "implemented-subset",
+        "parameters": [
+          {
+            "name": "formatForm",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "DWG",
+                "DXF",
+                "DWF",
+                "DWFx",
+                "SVG",
+                "PDF",
+                "THREEJSVIEW"
+              ]
+            }
+          },
+          {
+            "name": "X-CAD-Request",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "const": "1"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/octet-stream": {
+              "schema": {
+                "type": "string",
+                "format": "binary"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Immutable source version",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid format key",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true
+                }
+              }
+            }
+          },
+          "411": {
+            "description": "Content-Length required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Too large",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "Raw bytes required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Reader unsupported or source mismatch",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Queue full",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/documents/{sourceVersionId}": {
+      "get": {
+        "operationId": "getDocument",
+        "summary": "Read immutable source metadata",
+        "x-implementation-status": "implemented",
+        "parameters": [
+          {
+            "name": "sourceVersionId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{32}$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Source metadata",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/conversions": {
+      "post": {
+        "summary": "Convert one formatForm to one formatTo",
+        "operationId": "runtimeConvert",
+        "x-implementation-status": "implemented-subset",
+        "description": "DWG/ASCII DXF/THREEJSVIEW/SVG/PDF static vector subset to SVG/ASCII DXF/THREEJSVIEW/PDF. Original DWG downloads are available in account mode; generating DWG/DWF/DWFx is not implemented. Strict-native returns 422. Profiles and resource budgets remain explicit.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "sourceVersionId",
+                  "formatForm",
+                  "formatTo"
+                ],
+                "properties": {
+                  "sourceVersionId": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "formatForm": {
+                    "type": "string",
+                    "enum": [
+                      "DWG",
+                      "DXF",
+                      "DWF",
+                      "DWFx",
+                      "SVG",
+                      "PDF",
+                      "THREEJSVIEW"
+                    ],
+                    "description": "Declared source format, validated against uploaded bytes or viewport snapshot."
+                  },
+                  "formatTo": {
+                    "type": "string",
+                    "enum": [
+                      "DWG",
+                      "DXF",
+                      "DWF",
+                      "DWFx",
+                      "SVG",
+                      "PDF",
+                      "THREEJSVIEW"
+                    ],
+                    "description": "Exactly one requested output format."
+                  },
+                  "mode": {
+                    "type": "string",
+                    "enum": [
+                      "geometry",
+                      "presentation",
+                      "strict-native"
+                    ]
+                  },
+                  "targetOptions": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                      "paper": {
+                        "type": "boolean",
+                        "default": true
+                      },
+                      "version": {
+                        "type": "string",
+                        "enum": [
+                          "AC1024"
+                        ]
+                      },
+                      "profile": {
+                        "type": "string",
+                        "enum": [
+                          "static-2d-subset",
+                          "ascii-ac1024-geometry-subset",
+                          "diagnostic-analytic-0.1",
+                          "vector-pdf-2d-subset"
+                        ]
+                      },
+                      "curveTolerance": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "required": [
+                          "value",
+                          "unit"
+                        ],
+                        "properties": {
+                          "value": {
+                            "type": "number",
+                            "exclusiveMinimum": 0
+                          },
+                          "unit": {
+                            "type": "string"
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              },
+              "example": {
+                "sourceVersionId": "replace-with-upload-id",
+                "formatForm": "DWG",
+                "formatTo": "THREEJSVIEW",
+                "targetOptions": {
+                  "profile": "diagnostic-analytic-0.1"
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Queued conversion job",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "INVALID_FORMAT_PAIR or INVALID_TARGET_OPTIONS",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "SOURCE_FORMAT_MISMATCH, VIEW_SNAPSHOT_INVALID, UNSUPPORTED_CONVERSION or calibration/coverage issue",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Source not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Queue full",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "X-CAD-Request",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "const": "1"
+            }
+          }
+        ]
+      }
+    },
+    "/v1/conversions/preflight": {
+      "post": {
+        "summary": "Preflight one requested target",
+        "operationId": "runtimePreflight",
+        "x-implementation-status": "implemented-subset",
+        "description": "DWG/ASCII DXF/THREEJSVIEW/SVG/PDF static vector subset to SVG/ASCII DXF/THREEJSVIEW/PDF. Original DWG downloads are available in account mode; generating DWG/DWF/DWFx is not implemented. Strict-native returns 422. Profiles and resource budgets remain explicit.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "sourceVersionId",
+                  "formatForm",
+                  "formatTo"
+                ],
+                "properties": {
+                  "sourceVersionId": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "formatForm": {
+                    "type": "string",
+                    "enum": [
+                      "DWG",
+                      "DXF",
+                      "DWF",
+                      "DWFx",
+                      "SVG",
+                      "PDF",
+                      "THREEJSVIEW"
+                    ],
+                    "description": "Declared source format, validated against uploaded bytes or viewport snapshot."
+                  },
+                  "formatTo": {
+                    "type": "string",
+                    "enum": [
+                      "DWG",
+                      "DXF",
+                      "DWF",
+                      "DWFx",
+                      "SVG",
+                      "PDF",
+                      "THREEJSVIEW"
+                    ],
+                    "description": "Exactly one requested output format."
+                  },
+                  "mode": {
+                    "type": "string",
+                    "enum": [
+                      "geometry",
+                      "presentation",
+                      "strict-native"
+                    ]
+                  },
+                  "targetOptions": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                      "paper": {
+                        "type": "boolean",
+                        "default": true
+                      },
+                      "version": {
+                        "type": "string",
+                        "enum": [
+                          "AC1024"
+                        ]
+                      },
+                      "profile": {
+                        "type": "string",
+                        "enum": [
+                          "static-2d-subset",
+                          "ascii-ac1024-geometry-subset",
+                          "diagnostic-analytic-0.1",
+                          "vector-pdf-2d-subset"
+                        ]
+                      },
+                      "curveTolerance": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "required": [
+                          "value",
+                          "unit"
+                        ],
+                        "properties": {
+                          "value": {
+                            "type": "number",
+                            "exclusiveMinimum": 0
+                          },
+                          "unit": {
+                            "type": "string"
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              },
+              "example": {
+                "sourceVersionId": "replace-with-upload-id",
+                "formatForm": "DWG",
+                "formatTo": "THREEJSVIEW",
+                "targetOptions": {
+                  "profile": "diagnostic-analytic-0.1"
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Route/options ready (partial)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "INVALID_FORMAT_PAIR or INVALID_TARGET_OPTIONS",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "SOURCE_FORMAT_MISMATCH, VIEW_SNAPSHOT_INVALID, UNSUPPORTED_CONVERSION or calibration/coverage issue",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Source not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Queue full",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "X-CAD-Request",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "const": "1"
+            }
+          }
+        ]
+      }
+    },
+    "/v1/jobs/{jobId}": {
+      "get": {
+        "operationId": "getRuntimeJob",
+        "summary": "Poll a read job",
+        "x-implementation-status": "implemented",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Invalid service bearer",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "jobId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{32}$"
+            }
+          }
+        ]
+      }
+    },
+    "/v1/jobs/{jobId}/artifacts/{name}": {
+      "get": {
+        "operationId": "getRuntimeArtifact",
+        "summary": "Download a completed artifact",
+        "x-implementation-status": "implemented",
+        "responses": {
+          "200": {
+            "description": "Artifact stream; SVG is partial",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true
+                }
+              },
+              "image/svg+xml": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Invalid service bearer",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "MODEL_NOT_READY",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "jobId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{32}$"
+            }
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "drawing.json",
+                "layers.json",
+                "blocks.json",
+                "inserts.json",
+                "report.json",
+                "preview.svg",
+                "output.svg",
+                "output.dxf",
+                "view.cadview",
+                "metrics.json"
+              ]
+            }
+          }
+        ]
+      }
+    }
+  }
+}

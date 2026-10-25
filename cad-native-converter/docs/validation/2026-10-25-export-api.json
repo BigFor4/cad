@@ -1,0 +1,96 @@
+{
+  "date": "2026-10-25",
+  "results": [
+    {
+      "source": "E1 - Standard/ECS Symbols & Layers-init.dwg",
+      "formatForm": "DWG",
+      "formatTo": "SVG",
+      "status": "succeeded",
+      "jobId": "9b8eab1ed60943bc825acb4f8925addc",
+      "profile": "static-2d-subset",
+      "issueCount": 0,
+      "sourceUnchanged": true
+    },
+    {
+      "source": "E1 - Standard/ECS Symbols & Layers-init.dwg",
+      "formatForm": "DWG",
+      "formatTo": "PDF",
+      "status": "succeeded",
+      "jobId": "642d8733e70b4d5bac0fdb64c75571b5",
+      "profile": "vector-pdf-2d-subset",
+      "issueCount": 1,
+      "sourceUnchanged": true
+    },
+    {
+      "source": "E1 - Standard/ECS Symbols & Layers-init.dwg",
+      "formatForm": "DWG",
+      "formatTo": "DXF",
+      "status": "succeeded",
+      "jobId": "18d416f4dc104a799077b43faa04d11c",
+      "profile": "ascii-ac1024-geometry-subset",
+      "issueCount": 1284,
+      "sourceUnchanged": true
+    },
+    {
+      "source": "E1 - Standard/vector_sample.svg",
+      "formatForm": "SVG",
+      "formatTo": "SVG",
+      "status": "succeeded",
+      "jobId": "4453e1d593124e82ac1a15f6ef788fde",
+      "profile": "static-2d-subset",
+      "issueCount": 0,
+      "sourceUnchanged": true
+    },
+    {
+      "source": "E1 - Standard/vector_sample.svg",
+      "formatForm": "SVG",
+      "formatTo": "PDF",
+      "status": "succeeded",
+      "jobId": "a3baba913684418d8c8a68fc4ff933ce",
+      "profile": "vector-pdf-2d-subset",
+      "issueCount": 0,
+      "sourceUnchanged": true
+    },
+    {
+      "source": "E1 - Standard/vector_sample.svg",
+      "formatForm": "SVG",
+      "formatTo": "DXF",
+      "status": "succeeded",
+      "jobId": "6c63e33bd59849ca9527d1dfe763e087",
+      "profile": "ascii-ac1024-geometry-subset",
+      "issueCount": 3,
+      "sourceUnchanged": true
+    },
+    {
+      "source": "E1 - Standard/vector_sample_r12.dxf",
+      "formatForm": "DXF",
+      "formatTo": "SVG",
+      "status": "succeeded",
+      "jobId": "53a2d27bf8e44eaca5ea5816ff8e108c",
+      "profile": "static-2d-subset",
+      "issueCount": 0,
+      "sourceUnchanged": true
+    },
+    {
+      "source": "E1 - Standard/vector_sample_r12.dxf",
+      "formatForm": "DXF",
+      "formatTo": "PDF",
+      "status": "succeeded",
+      "jobId": "ceb99b34053949eb9cbc39be04527384",
+      "profile": "vector-pdf-2d-subset",
+      "issueCount": 0,
+      "sourceUnchanged": true
+    },
+    {
+      "source": "E1 - Standard/vector_sample_r12.dxf",
+      "formatForm": "DXF",
+      "formatTo": "DXF",
+      "status": "succeeded",
+      "jobId": "e50c26c3a97149558de53c0e75037462",
+      "profile": "ascii-ac1024-geometry-subset",
+      "issueCount": 3,
+      "sourceUnchanged": true
+    }
+  ],
+  "pdfIndependentInspection": "PyMuPDF 2.0 raster + pypdf 6.21.2 text extraction outside production; ECS PDF retains missing-glyph warning, advanced CAD/plot fidelity is not certified."
+}

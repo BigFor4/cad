@@ -1,0 +1,91 @@
+// Original adapter; the host supplies its own Three.js runtime. No CAD SDK imports.
+const magic='CADVIEW1';
+export function decodeView(buffer) {
+  if (!(buffer instanceof ArrayBuffer)||buffer.byteLength<12||buffer.byteLength>128*1024*1024)throw Error('Invalid CADVIEW size');
+  if(new TextDecoder().decode(new Uint8Array(buffer,0,8))!==magic)throw Error('Invalid CADVIEW header');
+  const n=new DataView(buffer).getUint32(8,true),offset=12+Math.ceil(n/4)*4;
+  if(n>96*1024*1024||offset>buffer.byteLength)throw Error('Invalid CADVIEW manifest bounds');
+  const manifest=JSON.parse(new TextDecoder().decode(new Uint8Array(buffer,12,n)));
+  if(manifest.schemaVersion!=='threejsview-v1')throw Error('Unsupported view schema');
+  function values(d){const sizes={Float32Array:4,Float64Array:8,Uint32Array:4,Uint16Array:2};const size=sizes[d.type];if(!size||!Number.isSafeInteger(d.offset)||!Number.isSafeInteger(d.length)||d.offset<0||d.length<0||d.length>6000000||(offset+d.offset)%size||offset+d.offset+d.length*size>buffer.byteLength)throw Error('Invalid view buffer range');const Type={Float32Array,Float64Array,Uint32Array,Uint16Array}[d.type];const value=new Type(buffer,offset+d.offset,d.length);if(!value.every(Number.isFinite))throw Error('Non-finite view coordinates');return value;}
+  return {manifest,values};
+}
+function transpose(m){return Array.from({length:16},(_,i)=>m[(i%4)*4+Math.floor(i/4)]);}
+function rgb(style,paper=false){const value=style.resolvedRgb??style.rgb;if(Number.isFinite(value))return value&0xffffff;const aci=style.resolvedAci??style.aci??7;if(paper&&aci===7)return 0;
+  const basic=[0xffffff,0xff0000,0xffff00,0x00ff00,0x00ffff,0x0000ff,0xff00ff,0xffffff,0x808080,0xc0c0c0];if(aci>=0&&aci<10)return basic[aci];
+  // Same approximate preview palette as the original SVG adapter; CTB/STB is not decoded.
+  if(aci>=10&&aci<250){const hue=Math.floor((aci-10)/10)/24*6,shade=(aci-10)%10,v=[1,1,.65,.65,.5,.5,.3,.3,.15,.15][shade],s=shade%2?.5:1,c=v*s,x=c*(1-Math.abs(hue%2-1)),m=v-c;const channels=[[c,x,0],[x,c,0],[0,c,x],[0,x,c],[x,0,c],[c,0,x]][Math.floor(hue)];return channels.reduce((n,k)=>(n<<8)|Math.round((k+m)*255),0);}
+  return 0xc0c0c0;
+}
+export function createView(decoded,THREE,{paper=false,fontFamily=family=>JSON.stringify(family)}={}) {
+  const {manifest,values}=decoded,root=new THREE.Group();root.name='CAD Native view';
+  const origin=manifest.coordinates.origin;root.position.fromArray(origin);
+  root.userData.cadCoordinates=manifest.coordinates;root.userData.cadLayers=manifest.scene.layers;root.userData.cadSnapData=manifest.snapData;
+  root.userData.cadSource=manifest.scene.source;root.userData.cadUnits=manifest.scene.units;root.userData.cadLinetypes=manifest.scene.linetypes||[];root.userData.cadDisplay=manifest.scene.display||{};
+  const entities=new Map(manifest.scene.entities.map(e=>[e.id,e]));
+  for(const item of manifest.objects){const data=values(item.positions);if(data.length%3)throw Error('Invalid position stride');const geometry=new THREE.BufferGeometry();geometry.setAttribute('position',new THREE.BufferAttribute(data,3));let object;
+    if(item.kind==='IndexedMesh'){const indices=values(item.indices);if(indices.length%3||!indices.every(i=>Number.isInteger(i)&&i>=0&&i<data.length/3))throw Error('Invalid mesh indices');geometry.setIndex(new THREE.BufferAttribute(indices,1));object=new THREE.Mesh(geometry,new THREE.MeshBasicMaterial({color:rgb(item.style,paper),side:THREE.DoubleSide,toneMapped:false}));}
+    else if(item.kind==='LineSegments')object=new THREE.LineSegments(geometry,new THREE.LineBasicMaterial({color:rgb(item.style,paper),toneMapped:false}));
+    else if(item.kind==='Line')object=new THREE.Line(geometry,new THREE.LineBasicMaterial({color:rgb(item.style,paper),toneMapped:false}));
+    else if(item.kind==='Fill'||item.kind==='Triangles'){if(item.kind==='Fill'){const indices=[];for(let i=1;i<data.length/3-1;i++)indices.push(0,i,i+1);geometry.setIndex(indices);}else if(data.length%9)throw Error('Invalid triangle stride');object=new THREE.Mesh(geometry,new THREE.MeshBasicMaterial({color:rgb(item.style,paper),side:THREE.DoubleSide,toneMapped:false}));}
+    else throw Error('Unsupported view primitive');
+    object.name=item.id;object.visible=item.visible;object.userData.cadLayerId=item.layerId;object.userData.cadEntityId=item.entityId;
+    object.userData.cadOriginalDisplayColor=object.material.color.getHex();object.userData.cadOriginalStyle=item.style;
+    if((item.kind==='Line'||item.kind==='LineSegments')&&entities.has(item.entityId)&&entities.get(item.entityId).packetGeometry!=='display-only'){object.userData.cadAnalytic=entities.get(item.entityId);object.userData.cadOriginalPositions=Array.from(data);}
+    root.add(object);
+  }
+  if(typeof document!=='undefined')for(const item of manifest.texts||[]){const l=item.layout,b=l.inkBounds;if(!b||b[2]<=b[0]||b[3]<=b[1])continue;const pixelScale=Math.min(64/Math.max(item.geometry.height,1e-6),2048/Math.max(b[2]-b[0],b[3]-b[1]));const padding=4;
+    const canvas=document.createElement('canvas');canvas.width=Math.ceil((b[2]-b[0])*pixelScale)+padding*2;canvas.height=Math.ceil((b[3]-b[1])*pixelScale)+padding*2;
+    const ctx=canvas.getContext('2d');ctx.fillStyle='#'+rgb(item.style,paper).toString(16).padStart(6,'0');
+    for(const line of l.lines)for(const c of line){ctx.save();ctx.translate((c.x-b[0])*pixelScale+padding,(b[3]-c.y)*pixelScale+padding);ctx.scale(c.widthFactor,1);ctx.font=`${c.italic?'italic ':''}${c.bold?'bold ':''}${c.fontSize*pixelScale}px ${fontFamily(c.family,c.fontHash)}`;ctx.fillText(c.char,0,0);ctx.restore();}
+    const width=canvas.width/pixelScale,height=canvas.height/pixelScale,geometry=new THREE.PlaneGeometry(width,height);geometry.translate(b[0]-padding/pixelScale+width/2,b[3]+padding/pixelScale-height/2,0);
+    const texture=new THREE.CanvasTexture(canvas);const object=new THREE.Mesh(geometry,new THREE.MeshBasicMaterial({map:texture,transparent:true,side:THREE.DoubleSide,depthWrite:false,toneMapped:false}));
+    const m=new THREE.Matrix4().fromArray(transpose(item.matrix));m.premultiply(new THREE.Matrix4().makeTranslation(-origin[0],-origin[1],-origin[2]));object.applyMatrix4(m);
+    object.visible=item.visible;object.name=item.entityId+':text';object.userData.cadLayerId=item.layerId;
+    object.userData.cadOriginalDisplayColor=object.material.color.getHex();object.userData.cadOriginalStyle=item.style;
+    object.userData.cadDecoration=!!item.decoration;object.userData.cadEntityId=item.entityId;
+    // The text frame is already in object.matrix: never apply its native
+    // alignment point a second time during snapshot/export.
+    object.userData.cadTextRaster={left:b[0]-padding/pixelScale,top:b[3]+padding/pixelScale,pixelScale};
+    object.userData.cadText={...entities.get(item.entityId),geometry:{...item.geometry,insertion:[0,0,0],alignmentPoint:[0,0,0],normal:[0,0,1],xAxis:[1,0,0],rotation:0}};root.add(object);
+  }
+  root.updateMatrixWorld(true);root.traverse(object=>{if(object.geometry)object.userData.cadInitialWorld=object.matrixWorld.clone();});return root;
+}
+
+export function captureSnapshot(root,THREE,{includeHidden=true}={}) {
+  root.updateMatrixWorld(true);const objects=[],entities=[],layers=new Map((root.userData.cadLayers||[]).map(l=>[l.id,{...l}]));
+  const worldFromView=root.userData.cadCoordinates?.viewToWcs||[1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1];
+  root.traverse(object=>{
+    if(object.userData?.cadDecoration||!object.geometry||(!includeHidden&&!object.visible)||object.userData?.cadRole==='helper'||object.isTransformControls)return;
+    const layer=String(object.userData.cadLayerId||'viewport-default');if(!layers.has(layer))layers.set(layer,{id:layer,name:layer});
+    let visible=object.visible;for(let p=object.parent;p;p=p.parent)visible=visible&&p.visible;
+    const id=object.uuid,currentColor=object.material?.color?.getHex?.()??0xffffff,style=currentColor===object.userData.cadOriginalDisplayColor?object.userData.cadOriginalStyle:{rgb:currentColor};
+    const wcs=new THREE.Matrix4().fromArray(transpose(worldFromView));
+    if(object.userData.cadText){
+      const textFrame=object.matrixWorld.clone(),raster=object.userData.cadTextRaster;
+      if(raster){object.geometry.computeBoundingBox();const bounds=object.geometry.boundingBox;
+        textFrame.multiply(new THREE.Matrix4().makeTranslation(bounds.min.x-raster.left,bounds.max.y-raster.top,0));}
+      entities.push({...object.userData.cadText,layerId:layer,matrix:transpose(wcs.clone().multiply(textFrame).toArray()),visible,style,origin:'viewport-geometry-recovery'});return;}
+    const position=object.geometry.getAttribute('position');if(!position)return;
+    const original=object.userData.cadOriginalPositions,analytic=object.userData.cadAnalytic;
+    if(analytic&&original?.length===position.array.length&&original.every((v,i)=>v===position.array[i])&&object.userData.cadInitialWorld){
+      const delta=object.matrixWorld.clone().multiply(object.userData.cadInitialWorld.clone().invert());
+      const matrix=wcs.clone().multiply(delta).multiply(new THREE.Matrix4().fromArray(transpose(analytic.matrix)));
+      entities.push({...analytic,layerId:layer,matrix:transpose(matrix.toArray()),visible,style,origin:'viewport-geometry-recovery'});return;
+    }
+    if(object.geometry.groups?.length)throw Error('Decompose material groups before snapshot; implicit layer mapping is not allowed');
+    if(object.isInstancedMesh)throw Error('InstancedMesh snapshot requires explicit instance decomposition');
+    const positions=[];for(let i=0;i<position.count;i++)positions.push(position.getX(i),position.getY(i),position.getZ(i));
+    const indices=object.geometry.index?Array.from(object.geometry.index.array):null;
+    const total=indices?.length??position.count,start=object.geometry.drawRange.start,count=Math.min(object.geometry.drawRange.count,total-start);
+    objects.push({id,role:'drawing',kind:object.isMesh?'Mesh':object.isLineSegments?'LineSegments':object.isLineLoop?'LineLoop':object.isLine?'Line':object.isPoints?'Points':'unsupported',layerId:layer,visible,matrix:object.matrixWorld.toArray(),matrixStorage:'column-major',positions,indices,drawRange:{start,count},style});
+  });
+  return {schemaVersion:'threejsview-snapshot-v1',linetypes:root.userData.cadLinetypes||[],display:root.userData.cadDisplay||{},units:root.userData.cadUnits||{unit:'drawing-unit',status:'unknown'},coordinates:{viewToWcs:worldFromView},layers:[...layers.values()],objects,entities};
+}
+
+export function createStaticSnapIndex(data) {
+  const points=[];for(const e of data.entities)if(e.visible)for(const p of e.points)points.push({...p,sourceId:e.sourceId,layerId:e.layerId});
+  function build(items){if(!items.length)return null;const min=[Infinity,Infinity,Infinity],max=[-Infinity,-Infinity,-Infinity];for(const p of items)for(let k=0;k<3;k++){min[k]=Math.min(min[k],p.point[k]);max[k]=Math.max(max[k],p.point[k]);}if(items.length<=24)return{min,max,items};const axis=[0,1,2].sort((a,b)=>(max[b]-min[b])-(max[a]-min[a]))[0];items.sort((a,b)=>a.point[axis]-b.point[axis]);const mid=Math.floor(items.length/2);return{min,max,left:build(items.slice(0,mid)),right:build(items.slice(mid))};}
+  const tree=build(points);
+  return {query(min,max,{modes=null,layerIds=null}={}){const result=[];function visit(n){if(!n||n.min.some((v,k)=>v>max[k]||n.max[k]<min[k]))return;if(n.items){for(const p of n.items)if(p.point.every((v,k)=>v>=min[k]&&v<=max[k])&&(!modes||modes.includes(p.type))&&(!layerIds||layerIds.includes(p.layerId)))result.push(p);}else{visit(n.left);visit(n.right);}}visit(tree);return result;}};
+}

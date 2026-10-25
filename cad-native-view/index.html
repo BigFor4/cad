@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="vi">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="theme-color" content="#14191f" />
+    <meta
+      name="description"
+      content="Không gian CAD local dùng CAD Native Converter và Three.js."
+    />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link rel="stylesheet" href="/Three/css/main.css" />
+    <script type="importmap">
+      {
+        "imports": {
+          "three": "/Three/build/three.module.js",
+          "three/addons/": "/Three/examples/jsm/",
+          "@tiptap/core": "/vendor/tiptap-core.js",
+          "@tiptap/pm/state": "/vendor/tiptap-state.js",
+          "@tiptap/pm/view": "/vendor/tiptap-view.js",
+          "@tiptap/starter-kit": "/vendor/tiptap-starter-kit.js",
+          "@tiptap/extension-text-style": "/vendor/tiptap-text-style.js",
+          "@tiptap/extension-color": "/vendor/tiptap-color.js",
+          "@tiptap/extension-underline": "/vendor/tiptap-underline.js",
+          "/Three/js/libs/signals.min.js": "/vendor/signals.js"
+        }
+      }
+    </script>
+    <title>CAD Native · Không gian bản vẽ</title>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/cad-native/runtime-loader.js"></script>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

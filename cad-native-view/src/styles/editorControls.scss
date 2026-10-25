@@ -1,0 +1,284 @@
+.cad-context-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 1600;
+}
+.cad-context-menu,
+.cad-context-submenu {
+  width: 226px;
+  padding: 5px;
+  border: 1px solid #4c5863;
+  border-radius: 5px;
+  background: #252e37;
+  box-shadow: 0 12px 35px #0007;
+  color: #e1e7eb;
+}
+.cad-context-menu {
+  position: fixed;
+  max-height: calc(100dvh - 16px);
+  overflow-y: auto;
+}
+.cad-context-menu button,
+.cad-context-submenu button {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  min-height: 30px;
+  padding: 6px 8px;
+  text-align: left;
+  font-size: 11px;
+  border-radius: 3px;
+}
+.cad-context-menu button:hover:not(:disabled),
+.cad-context-menu button:focus-visible {
+  background: #3a4a54;
+}
+.cad-context-menu button > span {
+  flex: 1;
+}
+.cad-context-menu kbd {
+  margin-left: auto;
+  color: #a5b1ba;
+  font-size: 8px;
+}
+.cad-context-menu [role='separator'] {
+  margin: 4px 2px;
+  border-top: 1px solid #43505c;
+}
+.cad-menu-parent {
+  position: relative;
+}
+.cad-context-submenu {
+  position: fixed;
+  width: 196px;
+  max-width: calc(100vw - 16px);
+  max-height: calc(100dvh - 16px);
+  overflow-y: auto;
+  z-index: 1;
+}
+.editor-settings summary {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  cursor: pointer;
+  font-size: 10px;
+  list-style: none;
+  padding: 5px 8px;
+  white-space: nowrap;
+}
+.editor-settings summary::-webkit-details-marker {
+  display: none;
+}
+.editor-settings[open] summary {
+  color: #b6ed9a;
+  background: #344533;
+}
+.editor-settings-popover {
+  position: fixed;
+  z-index: 1100;
+  right: 12px;
+  bottom: 40px;
+  width: 415px;
+  max-width: calc(100vw - 24px);
+  max-height: 76dvh;
+  overflow: auto;
+  padding: 17px;
+  border: 1px solid #495560;
+  border-radius: 7px;
+  background: #222b34;
+  box-shadow: 0 10px 35px #0007;
+  color: #d4dee5;
+  font-size: 11px;
+}
+.editor-settings-popover > strong {
+  display: block;
+  font-size: 13px;
+  padding-bottom: 12px;
+}
+.editor-settings-popover fieldset {
+  padding: 0;
+  border: 0;
+  margin: 0;
+}
+.editor-settings-popover button {
+  font-size: 11px;
+}
+.drafting-toggle-grid,
+.snap-mode-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px 13px;
+}
+.drafting-toggle-grid label,
+.snap-mode-grid label {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  min-height: 22px;
+}
+.drafting-toggle-grid label span {
+  flex: 1;
+}
+.drafting-toggle-grid kbd {
+  font-size: 8px;
+  border-color: #64717d;
+}
+.settings-field {
+  display: flex;
+  gap: 9px;
+  align-items: center;
+  justify-content: space-between;
+  padding-top: 13px;
+}
+.settings-field select {
+  max-width: 210px;
+}
+.settings-field input[type='range'] {
+  min-width: 80px;
+  width: 100px;
+  margin-left: auto;
+}
+.settings-field output {
+  width: 38px;
+  text-align: right;
+  white-space: nowrap;
+  color: #b6ed9a;
+}
+.settings-section-title {
+  margin: 16px 0 10px;
+  padding-top: 13px;
+  border-top: 1px solid #43505b;
+  font-size: 10px;
+  text-transform: uppercase;
+  color: #b6ed9a;
+  letter-spacing: 0.08em;
+}
+.snap-mode-grid {
+  margin-bottom: 10px;
+}
+.settings-navigation,
+.settings-font-toggles {
+  display: flex;
+  gap: 6px;
+  padding-top: 12px;
+}
+.settings-navigation button,
+.settings-font-toggles button {
+  border: 1px solid #52616e;
+  padding: 5px 12px;
+  border-radius: 3px;
+}
+.settings-navigation button[aria-pressed='true'],
+.settings-font-toggles button[aria-pressed='true'] {
+  background: #3b5535;
+  border-color: #a5db8c;
+  color: #d9ffc8;
+}
+.drawing-style-fields {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 11px;
+}
+.drawing-style-fields label {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.drawing-style-fields .wide {
+  grid-column: 1 / -1;
+}
+.editor-settings-popover input:not([type='checkbox'], [type='range']),
+.editor-settings-popover select,
+.native-geometry-form input:not([type='checkbox']),
+.native-geometry-form select,
+.property-editable input,
+.property-editable textarea {
+  min-width: 0;
+  width: 100%;
+  border: 1px solid #4a5864;
+  border-radius: 3px;
+  background: #18212a;
+  color: #e0e8ef;
+  padding: 5px 7px;
+  font-size: 11px;
+}
+.editor-settings-popover input[type='color'],
+.property-editable input[type='color'] {
+  padding: 2px;
+  height: 29px;
+}
+.native-geometry-form {
+  margin: 15px 0;
+  padding: 12px 9px;
+  border: 1px solid #42513e;
+  background: #27332655;
+  border-radius: 5px;
+}
+.native-geometry-form label {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  margin-top: 11px;
+  font-size: 10px;
+}
+.native-geometry-form label.geometry-checkbox {
+  flex-direction: row;
+  align-items: center;
+}
+.native-geometry-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  padding-top: 11px;
+}
+.native-geometry-actions button {
+  border: 1px solid #63735b;
+  border-radius: 3px;
+  padding: 5px 7px;
+  font-size: 9px;
+  background: #34452e;
+}
+.native-geometry-error {
+  color: #ffae98;
+  margin: 8px 0 0;
+  font-size: 10px;
+}
+.property-editable {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  margin: 9px 0;
+  font-size: 10px;
+}
+.property-editable > span {
+  color: #94a8b8;
+}
+.property-editable textarea {
+  min-height: 50px;
+  resize: vertical;
+}
+.layer-name-button {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: left;
+}
+.panel-close-button {
+  margin-left: auto;
+  padding: 3px;
+  color: #97a7b3;
+}
+@media (max-width: 600px) {
+  .editor-settings summary > span {
+    display: none;
+  }
+  .cad-context-menu {
+    width: 204px;
+  }
+  .cad-context-submenu {
+    width: min(196px, calc(100vw - 16px));
+  }
+}

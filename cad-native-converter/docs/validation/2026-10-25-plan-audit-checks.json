@@ -1,0 +1,88 @@
+{
+  "date": "2026-10-25",
+  "timezone": "Asia/Bangkok",
+  "kind": "plan-audit-runtime-checks",
+  "executedAtUtc": "2026-10-25T01:28:45.120673+00:00",
+  "backend": {
+    "command": "python -m unittest discover -s tests; CAD_INTEGRATION=1; isolated test DB/bucket",
+    "python": "3.14.4",
+    "run": 38,
+    "failures": 0,
+    "errors": 0,
+    "skipped": 0,
+    "success": true
+  },
+  "sourceSha256": {
+    "cad_native/server.py": "05b2afd1a7deda8b4ed7f2de425dff817f99682ea0d49e6fbb7a2eb849979ce0",
+    "cad_native/cloud.py": "9059c1831e9355192303faa41e62fa78499ee7f5bf7282b05b2dbafb5081cecd",
+    "cad_native/api_errors.py": "5652fc1232918d20557f26cbf9ee482ca7f19b292b9e9b02fecd6aa11f7545f8",
+    "cad_native/scene.py": "d43bf526a67eaf8bc08ba71139e9d33fc6da45b704f6f44fd09526cc54fb03a1",
+    "cad_native/view.py": "7ec8ed14bef1ff9537fef69d896ee8fb7ecdc3bbc1015cbd609c28a1c87d0817",
+    "cad_native/text_layout.py": "5b29ff20db22b46f24de3e6e7bd967c6fe36d8acb6d25afa8819784470cde4c6",
+    "Dockerfile": "862dbda8329aa8d6f44d1ab2a623a05062360765cfe1fdce2a585fea0daa7bfa",
+    "compose.yaml": "fff776a5dae74d1de752b992bb56a7a61813d126e146f756ddd8569e29c92b36",
+    "tests/test_cloud_integration.py": "5239d330b41e6e94f2f6d0a4705f79e78e50b01703a8b0301c8fc4282dae913f",
+    "../cad-native-view/src/AccountApp.tsx": "58d99900f9cd14998eb4166f5416b7403112f71de61d11a2c29702db36b1f2a6",
+    "../cad-native-view/src/components/PasswordField.tsx": "830a13734e8866d191538c735c69678f446713ab5dbaf210e36fdb3ff7f902ac",
+    "../cad-native-view/src/lib/cadNativeClient.ts": "d068f631993a940f3a6c3f3d0b5c9ccd23c817cc1a3c63098842c6da495fb125",
+    "../cad-native-view/public/cad-native/threejsview.mjs": "52d051e5e4c6679baea5f3d56814f03e68e44b671fa9f6c11dd4822f77e0366a",
+    "../cad-native-view/playwright.config.ts": "8e9a176463565e8c5a83025da9072681d39cec30a7b56589005063b5c55cf852"
+  },
+  "limitations": [
+    "No AutoCAD per-layer visual registration was executed in this audit.",
+    "Real user local data was not migrated or deleted.",
+    "Passing application/storage tests does not establish drawing fidelity."
+  ],
+  "frontend": {
+    "lint": "passed",
+    "productionBuild": "passed",
+    "unitAndI18n": {
+      "run": 12,
+      "failures": 0
+    },
+    "localhostBrowserSuite": {
+      "baseURL": "http://localhost:5173",
+      "run": 5,
+      "passed": 4,
+      "failed": 1,
+      "failure": "migration.spec external-request assertion hardcodes hostname 127.0.0.1; flags localhost application requests as remote; functional export assertions passed before this check"
+    },
+    "defaultHostTargetedRerun": {
+      "baseURL": "http://127.0.0.1:5173",
+      "test": "migration.spec preserves layers and exports with a fidelity report",
+      "run": 1,
+      "passed": 1
+    },
+    "traces": "disabled during audit login flows",
+    "defaultHostFullSuite": {
+      "command": "PLAYWRIGHT_BASE_URL=http://127.0.0.1:5173 npx playwright test --trace off",
+      "run": 5,
+      "passed": 5,
+      "failed": 0,
+      "durationSeconds": 23.0,
+      "includesExplicitLocalhostAuthRegression": true
+    }
+  },
+  "dockerServices": [
+    {
+      "Service": "converter",
+      "State": "running",
+      "Health": "healthy"
+    },
+    {
+      "Service": "mailpit",
+      "State": "running",
+      "Health": "healthy"
+    },
+    {
+      "Service": "minio",
+      "State": "running",
+      "Health": "healthy"
+    },
+    {
+      "Service": "mongo",
+      "State": "running",
+      "Health": "healthy"
+    }
+  ]
+}

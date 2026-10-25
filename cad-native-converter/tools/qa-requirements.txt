@@ -1,0 +1,3 @@
+# Independent PDF inspection/rendering only. Never installed in production Docker.
+pypdf==6.21.2
+PyMuPDF==2.0

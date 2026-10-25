@@ -1,0 +1,10 @@
+# Whitelist runtime sources: secrets, drawings, data and build outputs never enter context.
+**
+!Dockerfile
+!requirements.txt
+!cad_native/
+!cad_native/**
+!contracts/
+!contracts/**
+**/__pycache__/
+**/*.pyc

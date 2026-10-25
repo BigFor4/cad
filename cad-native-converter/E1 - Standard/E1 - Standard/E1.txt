@@ -1,0 +1,71 @@
+Transmittal Report:
+Created by AutoCAD eTransmit Monday, 25 May 2026, 12:23 PM.
+
+Drawing:
+This is a transmittal based on multiple drawings.
+
+Files:
+
+
+Root Drawings:	E1.dwg
+	E5.dwg
+	E2.dwg
+	E3.dwg
+	E4.dwg
+
+AutoCAD Drawing (External) References:
+	23-1210\TITLE.dwg
+	23-1210\PLAN - SITE.dwg
+	23-1210\PLAN.dwg
+
+AutoCAD Color-dependent Plot Style Table File References:
+	PlotCfgs\0SDP-200.ctb
+
+AutoCAD Plotter Configuration File References:
+	PlotCfgs\AutoCAD PDF (High Quality Print).pc3
+
+The following files were excluded from the transmittal:
+	acad.fmp
+	Fonts\simplex.shx
+	Fonts\romans.shx
+	Fonts\isocp.shx
+	Fonts\arial.ttf
+	Fonts\BRUSHSCI.TTF
+	Fonts\ARIALNB.TTF
+	MECH\M2.dwg
+	PlotCfgs\CadJet2.pc3
+	HYDRO\H4.dwg
+	Fonts\ltypeshp.shx
+	RW.(shx,ttf)
+	GAS.(shx,ttf)
+	WM.(shx,ttf)
+	RW.(shx,ttf)
+	GAS.(shx,ttf)
+	din.(shx,ttf)
+
+The following files could not be located:
+	PlotCfgs\CadJet2.pc3
+	RW.(shx,ttf)
+	GAS.(shx,ttf)
+	WM.(shx,ttf)
+	RW.(shx,ttf)
+	GAS.(shx,ttf)
+	din.(shx,ttf)
+
+
+Notes for distribution:
+
+.DWG external reference files:
+External reference (xref) paths may be present.  Make sure these paths work or that the root drawing is using the correct references.
+eTransmit does not include files required by xrefs unless they are also required by the root drawing.  In particular, plot style tables and overlay xrefs that are not used by the root drawing are omitted
+
+.PC3 printer configuration files:
+Please copy these files to the AutoCAD Printer Configuration Search Path directory.
+
+.CTB/.STB plot style tables:
+Please copy these files to the AutoCAD Plot Style Table Search Path directory.
+
+The AutoCAD variable FONTALT was set to:
+C:\Users\Chrisr\AppData\Roaming\Autodesk\AutoCAD 2024\R24.3\enu\support\simplex.shx
+Please make sure that the FONTALT variable is set to this file or an equivalent before opening any drawings.  All text styles with missing fonts are automatically set to this font.
+

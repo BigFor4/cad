@@ -1,0 +1,183 @@
+{
+  "sourceSha256": "0e66cbf4795b2c76e4448c47baf4896242fa88ededd351bef2b7e1f532cbf70c",
+  "hatch": {
+    "handle": "17CFA",
+    "geometry": {
+      "kind": "HATCH",
+      "coordinateSpace": "OCS",
+      "gradient": false,
+      "gradientReserved": 0,
+      "gradientAngle": 0.0,
+      "gradientShift": 0.0,
+      "singleGradientColor": 1,
+      "gradientTint": 1.0,
+      "gradientColors": [
+        {
+          "position": 0.0,
+          "aci": 0,
+          "rgb": -1040187137,
+          "flags": 0
+        },
+        {
+          "position": 1.0,
+          "aci": 0,
+          "rgb": -1023410177,
+          "flags": 0
+        }
+      ],
+      "gradientName": "LINEAR",
+      "elevation": 0.0,
+      "normal": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "name": "ANSI32",
+      "solid": false,
+      "associative": false,
+      "paths": [
+        {
+          "flags": 1,
+          "kind": "edges",
+          "segments": [
+            {
+              "kind": "LINE",
+              "start": [
+                82014.16653048177,
+                69334.00437384265
+              ],
+              "end": [
+                84463.47113267053,
+                69334.00437384265
+              ]
+            },
+            {
+              "kind": "LINE",
+              "start": [
+                84463.47113267053,
+                69334.00437384265
+              ],
+              "end": [
+                84463.47113267053,
+                69034.00437384265
+              ]
+            },
+            {
+              "kind": "LINE",
+              "start": [
+                84463.47113267053,
+                69034.00437384265
+              ],
+              "end": [
+                82014.16653048177,
+                69034.00437384265
+              ]
+            },
+            {
+              "kind": "LINE",
+              "start": [
+                82014.16653048177,
+                69034.00437384265
+              ],
+              "end": [
+                82014.16653048177,
+                69334.00437384265
+              ]
+            }
+          ],
+          "boundaryHandles": []
+        }
+      ],
+      "hatchStyle": 1,
+      "patternType": 1,
+      "patternAngle": 0.7853981633974483,
+      "patternScale": 30.0,
+      "doubleHatch": false,
+      "patternLines": [
+        {
+          "angle": 1.5707963267948966,
+          "base": [
+            -230935.68734753714,
+            -34953.51661027747
+          ],
+          "offset": [
+            -285.75000000000006,
+            2.842170943040401e-14
+          ],
+          "dashes": []
+        },
+        {
+          "angle": 1.5707963267948966,
+          "base": [
+            -230840.43730639486,
+            -34858.266569135194
+          ],
+          "offset": [
+            -285.75000000000006,
+            2.842170943040401e-14
+          ],
+          "dashes": []
+        }
+      ],
+      "seedPoints": [
+        [
+          80542.49555881036,
+          67676.85496440322
+        ]
+      ]
+    }
+  },
+  "linetype": {
+    "handle": "D8A7",
+    "dashes": [
+      {
+        "length": 12.7,
+        "shapeCode": 0,
+        "offset": [
+          0.0,
+          0.0
+        ],
+        "scale": 1.0,
+        "rotation": 0.0,
+        "flags": 0,
+        "styleHandle": null
+      },
+      {
+        "length": -5.08,
+        "shapeCode": 0,
+        "offset": [
+          -2.54,
+          -1.27
+        ],
+        "scale": 2.54,
+        "rotation": 0.0,
+        "flags": 2,
+        "styleHandle": "2C",
+        "text": "T"
+      },
+      {
+        "length": -2.0,
+        "shapeCode": 0,
+        "offset": [
+          0.0,
+          0.0
+        ],
+        "scale": 1.0,
+        "rotation": 0.0,
+        "flags": 0,
+        "styleHandle": null
+      }
+    ]
+  },
+  "proxy": {
+    "handle": "1793D",
+    "rawHex": "a0010000140000000c00000033000000000000000c00000010000000170000000c00000016000000000000c00c00000012000000ff7f00000c00000013000000010000000c0000001400000001000000540000000700000003000000e8daba4b48e3f34074912c10011af3400000000000000000e8daba4b08c4f340c9e68165361ff3400000000000000000e8daba4b48e3f3401e3cd7ba6b24f34000000000000000000c00000014000000010000000c00000013000000891300003c0000000600000002000000e8daba4b48e3f340c9e68165361ff3400000000000000000d095ce24570df440c9e68165361ff34000000000000000000c00000013000000112700003c0000000600000002000000d095ce24570df440c9e68165361ff3400000000000000000d095ce24972cf440c9e68165361ff34000000000000000000c00000016000000000000c00c00000012000000ff7f00000c00000017000000000000000c000000130000009a3a00000c00000016000000000000c00c00000012000000ff7f00000c00000017000000ffffffff0c0000003300000000000000"
+  },
+  "display": {
+    "status": "display-prefix-only",
+    "linetypeScale": 100.0,
+    "polylineGeneration": false,
+    "paperSpaceLinetypeScale": true,
+    "modelSpace": true
+  }
+}

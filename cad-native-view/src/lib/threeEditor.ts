@@ -1,0 +1,1705 @@
+import type * as Three from 'three';
+
+import type {
+  EditorDraftingSettings,
+  DrawingCommandGuide,
+  EditorProperty,
+  EditorLayer,
+  EditorLayerNode,
+  EditorSelection,
+  ThreeEditorHandle,
+  ThreeEditorOptions,
+} from '../types/editor';
+import { createEmptyEditorSnapshot } from '../types/editor';
+
+type ThreeRuntime = typeof Three;
+type DrawingObject = Three.Object3D & {
+  geometry?: Three.BufferGeometry;
+  material?: Three.Material | Three.Material[];
+};
+type SignalHandler = (...args: unknown[]) => void;
+interface Signal {
+  add: (handler: SignalHandler) => void;
+  remove: (handler: SignalHandler) => void;
+  removeAll: () => void;
+  dispatch: (...args: unknown[]) => void;
+}
+interface LegacyEditor {
+  scene: Three.Scene;
+  sceneHelpers: Three.Scene;
+  camera: Three.PerspectiveCamera;
+  selected: DrawingObject | null;
+  signals: Record<string, Signal>;
+  history: { undos: unknown[]; redos: unknown[]; clear: () => void };
+  geometries: Record<string, unknown>;
+  orthoMode: boolean;
+  objectSnapMode: boolean;
+  objectSnapModes: Record<string, boolean>;
+  objectSnapTolerance: number;
+  config: { setKey: (...args: unknown[]) => void };
+  addObject: (object: Three.Object3D) => void;
+  removeObject: (object: Three.Object3D) => void;
+  deselect: () => void;
+  execute: (command: unknown) => void;
+  undo: () => void;
+  redo: () => void;
+  focusTop: (object: Three.Object3D) => void;
+  setDrawingMode: (mode: string) => void;
+  setDrawingEditMode: (enabled: boolean) => void;
+  startCadTransform?: (mode: string, options?: Record<string, unknown>) => void;
+  handleCadTransformInput?: (input: string) => boolean;
+  getCadTransformPrompt?: () => unknown;
+  cancelCadTransform?: () => void;
+  disposeViewportInteractions?: () => void;
+  setPreparedSnapData?: (root: Three.Object3D, data: unknown) => boolean;
+  polarMode: boolean;
+  polarAngle: number;
+  objectSnapTrackingEnabled: boolean;
+  dynamicInputEnabled: boolean;
+  lengthInputEnabled: boolean;
+  eraserSize: number;
+  offsetDistance: number;
+  drawingEditMode: boolean;
+  selectObjects: (objects: Three.Object3D[]) => void;
+  focus: (object: Three.Object3D) => void;
+  setView: (view: string) => void;
+  setDrawingStyle: (style: Record<string, unknown>) => void;
+  setDynamicInputEnabled: (enabled: boolean) => void;
+  setCameraNavigationMode?: (mode: 'pan' | 'orbit') => void;
+  setOneShotSnap?: (mode: string) => void;
+  startCopyBase?: () => void;
+  cancelSelectionGesture?: () => void;
+  cancelGizmoPreview?: () => boolean;
+  cancelClipboardPreview?: () => void;
+  cancelNativeGeometryEdit?: () => boolean;
+  getNativeGeometryCapabilities?: () => { operations: string[]; reason: string | null };
+  previewNativeGeometryChange?: (change: Record<string, unknown>) => boolean;
+  applyNativeGeometryChange?: (change: Record<string, unknown>) => boolean;
+  resolveImportedText?: (object: DrawingObject) => Promise<Record<string, unknown> | null>;
+  restoreDrawingVisibilityContext?: (context: unknown) => void;
+}
+interface NativeEntity {
+  id: string;
+  handle?: string;
+  nativeType?: string;
+  layerId: string;
+  instancePath?: string[];
+  matrix: number[];
+  geometry?: Record<string, unknown>;
+  [key: string]: unknown;
+}
+interface NativeLayer {
+  id: string;
+  name?: string;
+  visible?: boolean;
+  flags?: number | { off?: boolean; frozen?: boolean; [key: string]: unknown };
+  color?: { aci?: number; [key: string]: unknown };
+  [key: string]: unknown;
+}
+interface NativeDecoded {
+  manifest: {
+    fonts?: { sha256: string; family: string; bold: boolean; italic: boolean; data: string }[];
+    texts?: { layout: { lines: { family: string }[][] } }[];
+    scene: { entities: NativeEntity[]; layers: NativeLayer[]; units: unknown };
+    coordinates: { viewToWcs: number[] };
+    snapData?: {
+      entities: {
+        sourceId: string;
+        points: { point: number[]; type: string; id?: string }[];
+        segments: { start: number[]; end: number[] }[];
+        curves?: {
+          center: number[];
+          axisX: number[];
+          axisY: number[];
+          start: number;
+          sweep: number;
+        }[];
+      }[];
+    };
+  };
+}
+interface NativeBridge {
+  decodeView: (buffer: ArrayBuffer) => NativeDecoded;
+  createView: (
+    decoded: NativeDecoded,
+    runtime: ThreeRuntime,
+    options?: { fontFamily: (family: string, hash?: string) => string },
+  ) => Three.Group;
+  captureSnapshot: (
+    root: Three.Object3D,
+    runtime: ThreeRuntime,
+  ) => Record<string, unknown> & { entities: NativeEntity[] };
+}
+interface CommandDefinition {
+  command: string;
+  tool?: string;
+}
+
+const identity = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
+const transpose = (matrix: number[]) =>
+  Array.from({ length: 16 }, (_, index) => matrix[(index % 4) * 4 + Math.floor(index / 4)]);
+function loadRuntime(): Promise<unknown[]> {
+  const host = window as Window & { __cadNativeRuntime?: Promise<unknown[]> };
+  if (host.__cadNativeRuntime) return host.__cadNativeRuntime;
+  return new Promise((resolve, reject) => {
+    const ready = () => {
+      if (!host.__cadNativeRuntime) return;
+      window.clearTimeout(timeout);
+      window.removeEventListener('cad-native-runtime-ready', ready);
+      resolve(host.__cadNativeRuntime);
+    };
+    const timeout = window.setTimeout(() => {
+      window.removeEventListener('cad-native-runtime-ready', ready);
+      reject(
+        new Error(
+          'The CAD runtime did not load. Check the local /cad-native/runtime-loader.js assets.',
+        ),
+      );
+    }, 15000);
+    window.addEventListener('cad-native-runtime-ready', ready);
+    ready();
+  });
+}
+
+function disposeObjects(root: Three.Object3D) {
+  const resources = new Set<{ dispose: () => void }>();
+  root.traverse((node: DrawingObject) => {
+    if (node.geometry) resources.add(node.geometry);
+    if (node.userData.cadGlyphOutline) resources.add(node.userData.cadGlyphOutline);
+    for (const material of Array.isArray(node.material) ? node.material : [node.material]) {
+      if (!material) continue;
+      resources.add(material);
+      for (const value of Object.values(material)) {
+        if (value && typeof value === 'object' && 'isTexture' in value) {
+          resources.add(value as Three.Texture);
+        }
+      }
+    }
+  });
+  resources.forEach((resource) => resource.dispose());
+}
+
+// The copied editor owns document shortcuts and global pointer listeners. Track
+// construction-time listeners so React unmount/HMR can release them as well.
+function constructViewport(create: () => { dom: HTMLElement }) {
+  const listeners: (() => void)[] = [];
+  const originals = [window, document].map((target) => {
+    const original = target.addEventListener;
+    target.addEventListener = function (
+      type: string,
+      callback: EventListenerOrEventListenerObject | null,
+      options?: boolean | AddEventListenerOptions,
+    ) {
+      if (!callback) return;
+      original.call(target, type, callback, options);
+      if (callback) listeners.push(() => target.removeEventListener(type, callback, options));
+    } as typeof target.addEventListener;
+    return () => {
+      target.addEventListener = original;
+    };
+  });
+  try {
+    return { viewport: create(), cleanup: () => listeners.forEach((remove) => remove()) };
+  } catch (error) {
+    listeners.forEach((remove) => remove());
+    throw error;
+  } finally {
+    originals.forEach((restore) => restore());
+  }
+}
+
+export async function createThreeEditor(
+  container: HTMLElement,
+  options: ThreeEditorOptions = {},
+): Promise<ThreeEditorHandle> {
+  const [
+    runtime,
+    editorModule,
+    viewportModule,
+    bridgeModule,
+    registryModule,
+    removeModule,
+    multiModule,
+    commandsModule,
+  ] = await loadRuntime();
+  const THREE = runtime as ThreeRuntime;
+  const { Editor } = editorModule as { Editor: new () => LegacyEditor };
+  const { Viewport } = viewportModule as {
+    Viewport: new (editor: LegacyEditor) => { dom: HTMLElement };
+  };
+  const bridge = bridgeModule as NativeBridge;
+  const registry = registryModule as {
+    resolveCommand: (input: string) => CommandDefinition | null;
+    DRAWING_COMMAND_GUIDE: DrawingCommandGuide[];
+  };
+  const { RemoveObjectCommand } = removeModule as {
+    RemoveObjectCommand: new (editor: LegacyEditor, object: Three.Object3D) => unknown;
+  };
+  const { MultiCmdsCommand } = multiModule as {
+    MultiCmdsCommand: new (editor: LegacyEditor, commands: unknown[]) => unknown;
+  };
+  const commands = commandsModule as Record<string, new (...args: unknown[]) => unknown>;
+  if (!('format' in Number.prototype)) {
+    Object.defineProperty(Number.prototype, 'format', {
+      configurable: true,
+      value(this: number) {
+        return this.toLocaleString('en-US');
+      },
+    });
+  }
+  const editor = new Editor();
+  const drafting = createEmptyEditorSnapshot().drafting;
+  editor.config.setKey('project/renderer/shadows', false);
+  editor.objectSnapMode = true;
+  editor.objectSnapTolerance = 13;
+  editor.objectSnapModes = { ...drafting.snapModes };
+  editor.lengthInputEnabled = drafting.lengthInput;
+  editor.eraserSize = drafting.eraserSize;
+  editor.polarAngle = drafting.polarAngle;
+  editor.objectSnapTrackingEnabled = drafting.tracking;
+  editor.orthoMode = false;
+  const { viewport, cleanup } = constructViewport(() => new Viewport(editor));
+  Object.assign(viewport.dom.style, {
+    position: 'absolute',
+    inset: '0',
+    width: '100%',
+    height: '100%',
+  });
+  container.append(viewport.dom);
+  let renderer: Three.WebGLRenderer;
+  try {
+    renderer = new THREE.WebGLRenderer({ antialias: true, alpha: false });
+  } catch (error) {
+    cleanup();
+    viewport.dom.remove();
+    throw error;
+  }
+  let disposed = false;
+  const packetFontFaces = new Set<FontFace>();
+  const render = renderer.render.bind(renderer);
+  renderer.render = (...args: Parameters<Three.WebGLRenderer['render']>) => {
+    // The legacy viewport batches render requests in animation frames. React
+    // StrictMode can dispose a renderer before one of those frames executes.
+    if (!disposed) render(...args);
+  };
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+  editor.scene.background = new THREE.Color('#111820');
+  editor.signals.rendererCreated.dispatch(renderer);
+  let loading = false;
+  let mode = 'select';
+  let selection: DrawingObject[] = [];
+  let importedRoot: Three.Group | null = null;
+  let layerDefinitions: NativeLayer[] = [];
+  const layerVisibility = new Map<string, boolean>();
+  let clipboardReady = false;
+  let textInputActive = false;
+  let lastCommand = '';
+  let pendingCommand = '';
+  let pendingMirror = '';
+  type VisibilityEntries = [DrawingObject, boolean][];
+  let isolationStack: VisibilityEntries[] = [];
+  let hiddenObjects: VisibilityEntries = [];
+  let scheduledFrame: number | null = null;
+  const subscriptions: (() => void)[] = [];
+  const cadToEditor = new THREE.Matrix4().set(-1, 0, 0, 0, 0, 0, 1, 0, 0, 1, 0, 0, 0, 0, 0, 1);
+
+  function layerId(object: Three.Object3D): string {
+    for (
+      let node: Three.Object3D | null = object;
+      node && node !== editor.scene;
+      node = node.parent
+    ) {
+      if (node.userData.cadLayerId) return String(node.userData.cadLayerId);
+    }
+    return 'viewport-default';
+  }
+  function drawingObjects() {
+    const objects: DrawingObject[] = [];
+    editor.scene.traverse((node: DrawingObject) => {
+      if (node.geometry && node.userData.cadRole !== 'helper') objects.push(node);
+    });
+    return objects;
+  }
+  function isVisible(object: Three.Object3D) {
+    for (let node: Three.Object3D | null = object; node; node = node.parent) {
+      if (!node.visible) return false;
+    }
+    return true;
+  }
+  function selectedObjects() {
+    const objects = selection.length ? selection : editor.selected ? [editor.selected] : [];
+    return objects.filter(
+      (object) =>
+        !objects.some(
+          (parent) =>
+            parent !== object &&
+            (() => {
+              for (let node = object.parent; node; node = node.parent)
+                if (node === parent) return true;
+              return false;
+            })(),
+        ),
+    );
+  }
+  function visibleContext() {
+    return {
+      isolation: isolationStack.map((state) => state.slice()),
+      hidden: hiddenObjects.slice(),
+      layers: [...layerVisibility.entries()],
+    };
+  }
+  function updateLayerMetadata() {
+    for (const layer of layerDefinitions) {
+      const visible = layerVisibility.get(layer.id) ?? true;
+      layer.visible = visible;
+      if (typeof layer.flags === 'number') layer.flags = visible ? layer.flags & ~1 : layer.flags;
+      else
+        layer.flags = {
+          ...layer.flags,
+          off: !visible,
+          frozen: visible ? false : layer.flags?.frozen,
+        };
+      if (layer.color?.aci)
+        layer.color = {
+          ...layer.color,
+          aci: visible ? Math.abs(layer.color.aci) : -Math.abs(layer.color.aci),
+        };
+    }
+  }
+  editor.restoreDrawingVisibilityContext = (value) => {
+    const context = value as ReturnType<typeof visibleContext> | null;
+    if (context) {
+      isolationStack = context.isolation.map((state) => state.slice());
+      hiddenObjects = context.hidden.slice();
+      layerVisibility.clear();
+      for (const [id, visible] of context.layers) layerVisibility.set(id, visible);
+      updateLayerMetadata();
+    }
+    scheduleSnapshot();
+  };
+  function recordVisibility(name: string, mutate: () => void) {
+    const before = drawingObjects().map<[DrawingObject, boolean]>((object) => [
+      object,
+      object.visible,
+    ]);
+    const beforeContext = visibleContext();
+    mutate();
+    const afterContext = visibleContext();
+    const entries = before.map(([object, visible]) => ({
+      object,
+      before: visible,
+      after: object.visible,
+    }));
+    before.forEach(([object, visible]) => {
+      object.visible = visible;
+    });
+    editor.restoreDrawingVisibilityContext?.(beforeContext);
+    editor.execute(
+      new commands.SetDrawingVisibilityCommand(editor, entries, beforeContext, afterContext, name),
+    );
+  }
+  function selectionProperties(): EditorProperty[] {
+    const targets = selectedObjects();
+    const object = targets[0];
+    if (!object) return [];
+    const getPropertyValue = (target: DrawingObject, key: string) => {
+      const position = target.getWorldPosition(new THREE.Vector3());
+      const material = Array.isArray(target.material) ? target.material[0] : target.material;
+      const color =
+        material && 'color' in material
+          ? `#${(material.color as Three.Color).getHexString()}`
+          : '#ffffff';
+      if (key === 'layer') return layerId(target);
+      if (key === 'color') return target.userData.textColor || color;
+      if (key === 'positionX') return -position.x;
+      if (key === 'positionY') return position.z;
+      if (key === 'elevation') return position.y;
+      if (key === 'rotation') return (target.rotation.y * 180) / Math.PI;
+      if (key === 'opacity') return Math.round((material?.opacity ?? 1) * 100);
+      return '';
+    };
+    const aggregateProperty = (key: string) => {
+      const values = targets.map((target) => getPropertyValue(target, key));
+      return values.every((value) => value === values[0]) ? values[0] : '*VARIES*';
+    };
+    const properties: EditorProperty[] = [
+      {
+        key: 'name',
+        label: 'Name',
+        value: object.name,
+        editable: targets.length === 1,
+        kind: 'text',
+      },
+      {
+        key: 'entityType',
+        label: 'Entity type',
+        value:
+          targets.length === 1
+            ? String(object.userData.entityType || object.userData.drawType || object.type)
+            : 'Multiple objects',
+        editable: false,
+        kind: 'text',
+      },
+      {
+        key: 'handle',
+        label: 'Handle',
+        value: String(object.userData.handle || ''),
+        editable: false,
+        kind: 'text',
+      },
+      {
+        key: 'layer',
+        label: 'Layer',
+        value: aggregateProperty('layer'),
+        editable: true,
+        kind: 'text',
+      },
+      {
+        key: 'color',
+        label: 'Color',
+        value: aggregateProperty('color'),
+        editable: true,
+        kind: 'color',
+      },
+      {
+        key: 'positionX',
+        label: 'Position X',
+        value: aggregateProperty('positionX'),
+        editable: true,
+        kind: 'number',
+      },
+      {
+        key: 'positionY',
+        label: 'Position Y',
+        value: aggregateProperty('positionY'),
+        editable: true,
+        kind: 'number',
+      },
+      {
+        key: 'elevation',
+        label: 'Elevation',
+        value: aggregateProperty('elevation'),
+        editable: true,
+        kind: 'number',
+      },
+      {
+        key: 'rotation',
+        label: 'Rotation',
+        value: aggregateProperty('rotation'),
+        editable: true,
+        kind: 'number',
+      },
+      {
+        key: 'opacity',
+        label: 'Opacity',
+        value: aggregateProperty('opacity'),
+        editable: true,
+        kind: 'number',
+      },
+    ];
+    if (targets.length === 1 && (object.userData.cadText || object.userData.text !== undefined)) {
+      const text = object.userData.cadText?.geometry;
+      properties.push(
+        {
+          key: 'text',
+          label: 'Contents',
+          value: String(object.userData.text ?? text?.text ?? ''),
+          editable: true,
+          kind: 'text',
+        },
+        {
+          key: 'textSize',
+          label: 'Text height',
+          value: Number(object.userData.textSize ?? text?.height ?? 2),
+          editable: true,
+          kind: 'number',
+        },
+        {
+          key: 'fontFamily',
+          label: 'Font family',
+          value: String(object.userData.fontFamily || 'Arial'),
+          editable: true,
+          kind: 'text',
+        },
+        {
+          key: 'textAlign',
+          label: 'Text alignment',
+          value: String(object.userData.textAlign || 'left'),
+          editable: true,
+          kind: 'text',
+        },
+        {
+          key: 'fontWeight',
+          label: 'Bold',
+          value: String(object.userData.fontWeight || 'normal'),
+          editable: true,
+          kind: 'text',
+        },
+        {
+          key: 'fontStyle',
+          label: 'Italic',
+          value: String(object.userData.fontStyle || 'normal'),
+          editable: true,
+          kind: 'text',
+        },
+        {
+          key: 'fontUnderline',
+          label: 'Underline',
+          value: Boolean(object.userData.fontUnderline),
+          editable: true,
+          kind: 'boolean',
+        },
+      );
+    }
+    return properties;
+  }
+  function nativeDescriptor(entity: NativeEntity | undefined, object: DrawingObject) {
+    const raw = entity?.geometry;
+    const point = (value: unknown) => {
+      const values = Array.isArray(value) ? (value as number[]) : [0, 0, 0];
+      return { x: values[0], y: values[1], z: values[2] || 0 };
+    };
+    let geometry: Record<string, unknown> | null = null;
+    if (raw?.kind === 'LINE')
+      geometry = { kind: 'line', start: point(raw.start), end: point(raw.end) };
+    if (raw?.kind === 'CIRCLE')
+      geometry = {
+        kind: 'circle',
+        center: point(raw.center),
+        radius: raw.radius,
+        normal: raw.normal || [0, 0, 1],
+      };
+    if (raw?.kind === 'ARC') {
+      const center = point(raw.center),
+        startAngle = Number(raw.startAngle) || 0,
+        radius = Number(raw.radius);
+      geometry = {
+        kind: 'arc',
+        center,
+        start: {
+          x: center.x + radius * Math.cos(startAngle),
+          y: center.y + radius * Math.sin(startAngle),
+          z: center.z,
+        },
+        sweep:
+          (((Number(raw.endAngle) - startAngle) % (2 * Math.PI)) + 2 * Math.PI) % (2 * Math.PI),
+        normal: raw.normal || [0, 0, 1],
+      };
+    }
+    if (
+      raw &&
+      ['LWPOLYLINE', 'POLYLINE_2D'].includes(String(raw.kind)) &&
+      Array.isArray(raw.vertices)
+    ) {
+      geometry = {
+        kind: 'polyline',
+        vertices: raw.vertices.map(point),
+        bulges: raw.bulges || raw.vertices.map(() => 0),
+        closed: Boolean(raw.closed),
+        width: Number(raw.width || raw.constantWidth || 0),
+        normal: raw.normal || [0, 0, 1],
+        startWidths: raw.startWidths,
+        endWidths: raw.endWidths,
+        variableWidth: Boolean(raw.variableWidth),
+      };
+    }
+    object.updateWorldMatrix(true, false);
+    const entityMatrix = new THREE.Matrix4().fromArray(transpose(entity?.matrix || identity));
+    const frame = cadToEditor.clone().multiply(entityMatrix).multiply(cadToEditor.clone().invert());
+    return {
+      source: { handle: entity?.id || object.uuid, instancePath: entity?.instancePath || [] },
+      type: entity?.nativeType || raw?.kind || object.type,
+      layer: object.userData.layer,
+      geometry,
+      originalGeometry: geometry && structuredClone(geometry),
+      units: 1,
+      topProjection: false,
+      sceneToLocal: object.matrixWorld.clone().invert().multiply(frame).toArray(),
+      reason: geometry ? null : 'This entity has no editable native geometry parameters.',
+    };
+  }
+  function emitSnapshot() {
+    if (disposed) return;
+    const objects = drawingObjects();
+    const layers = new Map<string, EditorLayer>();
+    const treeMaps = new Map<string, Map<string, EditorLayerNode>>();
+    const seenEntities = new Set<string>();
+    for (const layer of layerDefinitions) {
+      layers.set(layer.id, {
+        id: layer.id,
+        name: layer.name || layer.id,
+        count: 0,
+        visible: layerVisibility.get(layer.id) ?? true,
+        color: '#a6b7c5',
+      });
+    }
+    for (const object of objects) {
+      const id = layerId(object);
+      const layer = layers.get(id) || {
+        id,
+        name: id === 'viewport-default' ? 'Markup' : id,
+        count: 0,
+        visible: false,
+        color: '#a6b7c5',
+      };
+      if (!layerVisibility.has(id)) layer.visible ||= isVisible(object);
+      const material = Array.isArray(object.material) ? object.material[0] : object.material;
+      if (material && 'color' in material)
+        layer.color = `#${(material.color as Three.Color).getHexString()}`;
+      layers.set(id, layer);
+      const entityId = String(object.userData.drawingEntityId || object.uuid);
+      if (!seenEntities.has(entityId)) {
+        layer.count++;
+        seenEntities.add(entityId);
+        layer.children ||= [];
+        let children = layer.children;
+        let prefix = id;
+        const path: string[] = object.userData.cadInstancePath || [];
+        for (const member of path) {
+          const key = `${prefix}/${member}`;
+          let nodes = treeMaps.get(prefix);
+          if (!nodes) {
+            nodes = new Map();
+            treeMaps.set(prefix, nodes);
+          }
+          let node = nodes.get(key);
+          if (!node) {
+            node = { id: key, name: `INSERT ${member}`, children: [] };
+            nodes.set(key, node);
+            children.push(node);
+          }
+          children = node.children!;
+          prefix = key;
+        }
+        children.push({
+          id: object.uuid,
+          name: `${object.userData.entityType || object.type} · ${object.userData.handle || entityId}`,
+        });
+      }
+    }
+    const selectedIds = new Set<string>();
+    const selected = selection
+      .filter((object) => {
+        const id = String(object.userData.drawingEntityId || object.uuid);
+        if (!object.parent || selectedIds.has(id)) return false;
+        selectedIds.add(id);
+        return true;
+      })
+      .map<EditorSelection>((object) => ({
+        id: object.uuid,
+        name: object.name || 'Drawing object',
+        type: String(object.userData.entityType || object.userData.drawType || object.type),
+        layer: layers.get(layerId(object))?.name || 'Markup',
+        handle: String(object.userData.handle || object.userData.cadEntityId || ''),
+        visible: isVisible(object),
+      }));
+    options.onSnapshot?.({
+      layers: [...layers.values()],
+      selection: selected,
+      objectCount: objects.length,
+      canUndo: editor.history.undos.length > 0,
+      canRedo: editor.history.redos.length > 0,
+      mode,
+      pendingCommand,
+      drafting: { ...drafting, snapModes: { ...drafting.snapModes } },
+      clipboardReady,
+      canRestoreVisibility: isolationStack.length > 0 || hiddenObjects.length > 0,
+      lastCommand,
+      editing: editor.drawingEditMode,
+      textInputActive,
+      commandPrompt: (editor.getCadTransformPrompt?.() as Record<string, unknown> | null) ?? null,
+      nativeGeometry: {
+        geometry: selectedObjects()[0]?.userData.drawingDescriptor?.geometry || null,
+        ...(editor.getNativeGeometryCapabilities?.() || { operations: [], reason: null }),
+      },
+      properties: selectionProperties(),
+    });
+  }
+  function scheduleSnapshot() {
+    if (scheduledFrame !== null || disposed) return;
+    scheduledFrame = requestAnimationFrame(() => {
+      scheduledFrame = null;
+      emitSnapshot();
+    });
+  }
+  function subscribe(name: string, handler: SignalHandler) {
+    editor.signals[name]?.add(handler);
+    subscriptions.push(() => editor.signals[name]?.remove(handler));
+  }
+  subscribe('objectSelected', (value) => {
+    selection = value ? [value as DrawingObject] : [];
+    scheduleSnapshot();
+  });
+  subscribe('selectionSetChanged', (value) => {
+    selection = Array.isArray(value) ? (value as DrawingObject[]) : [];
+    scheduleSnapshot();
+    if (selection.length && pendingCommand === 'HIDE') {
+      pendingCommand = '';
+      handle.action('HIDEOBJECTS');
+    }
+    if (selection.length && pendingMirror) {
+      const action = pendingMirror;
+      pendingMirror = '';
+      handle.action(action);
+    }
+  });
+  subscribe('drawingModeChanged', (value) => {
+    mode = String(value || 'select');
+    scheduleSnapshot();
+  });
+  subscribe('modifyPromptChanged', (value) => options.onMessage?.(String(value || 'Ready')));
+  subscribe('cadCommandChanged', scheduleSnapshot);
+  subscribe('drawingEditModeChanged', scheduleSnapshot);
+  subscribe('clipboardAvailabilityChanged', (value) => {
+    clipboardReady = Boolean(value);
+    scheduleSnapshot();
+  });
+  subscribe('textInputStateChanged', (value) => {
+    textInputActive = Boolean(value);
+    scheduleSnapshot();
+  });
+  subscribe('trimResultChanged', (value) =>
+    options.onMessage?.(value ? 'TRIM: segment trimmed' : 'TRIM: no crossing boundary found'),
+  );
+  subscribe('historyChanged', () => {
+    if (!loading) options.onDirty?.();
+    scheduleSnapshot();
+  });
+  for (const signal of ['sceneGraphChanged', 'objectChanged', 'objectRemoved', 'objectAdded']) {
+    subscribe(signal, scheduleSnapshot);
+  }
+  const resize = new ResizeObserver(() => {
+    if (!disposed) editor.signals.windowResize.dispatch();
+  });
+  resize.observe(container);
+  const contextMenu = (event: MouseEvent) => {
+    if ((event.target as HTMLElement).closest?.('.oda-native-grip, .oda-native-grip-menu')) return;
+    event.preventDefault();
+    if (event.shiftKey) options.onSnapMenu?.({ x: event.clientX, y: event.clientY });
+    else if (mode === 'select' && !textInputActive)
+      options.onContextMenu?.({ x: event.clientX, y: event.clientY });
+  };
+  viewport.dom.addEventListener('contextmenu', contextMenu);
+  editor.signals.windowResize.dispatch();
+
+  const handle: ThreeEditorHandle = {
+    selectLayerNode(id) {
+      const objects = drawingObjects();
+      const direct = objects.find((object) => object.uuid === id);
+      if (direct)
+        editor.selectObjects(
+          objects.filter(
+            (object) => object.userData.drawingEntityId === direct.userData.drawingEntityId,
+          ),
+        );
+      else
+        editor.selectObjects(
+          objects.filter((object) => {
+            const prefix = `${layerId(object)}/${(object.userData.cadInstancePath || []).join('/')}`;
+            return prefix === id || prefix.startsWith(id + '/');
+          }),
+        );
+    },
+    async loadDrawing(buffer, filename) {
+      if (disposed) throw new Error('The editor has been closed.');
+      for (const face of packetFontFaces) globalThis.document.fonts.delete(face);
+      packetFontFaces.clear();
+      const decoded = bridge.decodeView(buffer);
+      const fontModule = (await loadRuntime())[9] as {
+        resolveDrawingFontFamily: (family: string) => string;
+        loadDrawingFonts: (family: string) => Promise<unknown>;
+        getDrawingFontCss: (family: string) => string;
+      };
+      const packetFonts = new Map<string, string>();
+      let fontBytes = 0;
+      if ((decoded.manifest.fonts?.length || 0) > 64) throw new Error('Font resource count limit');
+      for (const resource of decoded.manifest.fonts || []) {
+        if (!/^[a-f0-9]{64}$/.test(resource.sha256) || resource.data.length > 12 * 1024 * 1024)
+          throw new Error('Invalid font resource');
+        const bytes = Uint8Array.from(atob(resource.data), (char) => char.charCodeAt(0));
+        fontBytes += bytes.length;
+        if (fontBytes > 16 * 1024 * 1024) throw new Error('Font resource size limit');
+        const digest = Array.from(
+          new Uint8Array(await crypto.subtle.digest('SHA-256', bytes)),
+          (v) => v.toString(16).padStart(2, '0'),
+        ).join('');
+        if (digest !== resource.sha256) throw new Error('Font resource checksum mismatch');
+        const name = `CAD Packet ${digest}`;
+        const face = await new FontFace(name, bytes, {
+          weight: resource.bold ? '700' : '400',
+          style: resource.italic ? 'italic' : 'normal',
+        }).load();
+        if (disposed) throw new Error('The editor has been closed.');
+        globalThis.document.fonts.add(face);
+        packetFontFaces.add(face);
+        packetFonts.set(digest, `"${name}"`);
+      }
+      const families = new Set(
+        (decoded.manifest.texts || []).flatMap((text) =>
+          text.layout.lines.flatMap((line) =>
+            line.map((run) => fontModule.resolveDrawingFontFamily(run.family)),
+          ),
+        ),
+      );
+      await Promise.all([...families].map((family) => fontModule.loadDrawingFonts(family)));
+      if (disposed) throw new Error('The editor has been closed.');
+      const root = bridge.createView(decoded, THREE, {
+        fontFamily: (family, hash) =>
+          packetFonts.get(hash || '') ||
+          fontModule.getDrawingFontCss(fontModule.resolveDrawingFontFamily(family)),
+      });
+      const entities = new Map(
+        decoded.manifest.scene.entities.map((entity) => [entity.id, entity]),
+      );
+      const layerNames = new Map(
+        decoded.manifest.scene.layers.map((layer) => [layer.id, layer.name || layer.id]),
+      );
+      root.name = filename;
+      root.traverse((object: DrawingObject) => {
+        if (!object.geometry) return;
+        const entityId = String(object.userData.cadEntityId || object.userData.cadText?.id || '');
+        const entity = entities.get(entityId);
+        object.userData.cadEntityId = entityId;
+        object.userData.drawingEntityId = entityId || object.uuid;
+        object.userData.layer = layerNames.get(String(object.userData.cadLayerId)) || '0';
+        object.userData.entityType = entity?.nativeType || entity?.geometry?.kind || object.type;
+        object.userData.cadInstancePath = entity?.instancePath || [];
+        object.userData.handle = entity?.handle || entityId;
+        object.userData.drawingDescriptor = {
+          source: { handle: entityId || object.uuid, instancePath: [] },
+          type: object.userData.entityType,
+          layer: object.userData.layer,
+          geometry: null,
+          reason: 'Use Move, Rotate or Scale to transform native entities.',
+        };
+        // Preserve analytic source metadata on fills too: one entity may have
+        // multiple render primitives; the snapshot collector deduplicates them.
+        if (entity && !object.userData.cadText) {
+          object.userData.cadAnalytic = entity;
+          object.userData.cadOriginalPositions = Array.from(
+            object.geometry.getAttribute('position').array,
+          );
+        }
+      });
+      root.applyMatrix4(cadToEditor);
+      root.updateMatrixWorld(true);
+      root.traverse((object: DrawingObject) => {
+        if (!object.geometry) return;
+        object.userData.drawingDescriptor = nativeDescriptor(
+          entities.get(String(object.userData.cadEntityId)),
+          object,
+        );
+        const layer = decoded.manifest.scene.layers.find(
+          (item) => item.id === object.userData.cadLayerId,
+        );
+        object.userData.layerLocked =
+          typeof layer?.flags === 'object'
+            ? Boolean(layer.flags.locked)
+            : Boolean(Number(layer?.flags) & 4);
+      });
+      loading = true;
+      try {
+        handle.command('SELECT');
+        for (const child of [...editor.scene.children]) {
+          editor.removeObject(child);
+          disposeObjects(child);
+        }
+        editor.geometries = {};
+        importedRoot = root;
+        isolationStack = [];
+        hiddenObjects = [];
+        pendingCommand = '';
+        pendingMirror = '';
+        layerVisibility.clear();
+        layerDefinitions = decoded.manifest.scene.layers.map((layer) => {
+          const flags = layer.flags;
+          const hidden =
+            typeof flags === 'number' ? Boolean(flags & 1) : Boolean(flags?.off || flags?.frozen);
+          const visible = layer.visible ?? (!hidden && (layer.color?.aci ?? 7) >= 0);
+          layerVisibility.set(layer.id, visible);
+          return { ...layer };
+        });
+        editor.scene.userData.cadLayers = layerDefinitions;
+        editor.scene.userData.cadUnits = decoded.manifest.scene.units;
+        const world = new THREE.Matrix4().fromArray(
+          transpose(decoded.manifest.coordinates.viewToWcs || identity),
+        );
+        editor.scene.userData.cadCoordinates = {
+          viewToWcs: transpose(world.multiply(cadToEditor.clone().invert()).toArray()),
+        };
+        editor.scene.background = new THREE.Color('#111820');
+        editor.addObject(root);
+        if (decoded.manifest.snapData) {
+          const pointToEditor = (point: number[]) =>
+            new THREE.Vector3().fromArray(point).applyMatrix4(cadToEditor).toArray();
+          editor.setPreparedSnapData?.(root, {
+            format: 'native-snap-v1',
+            entities: decoded.manifest.snapData.entities.map((entity) => ({
+              sourceId: `${entity.sourceId}@`,
+              points: entity.points.map((point) => ({
+                ...point,
+                point: pointToEditor(point.point),
+              })),
+              segments: entity.segments.map((segment) => ({
+                start: pointToEditor(segment.start),
+                end: pointToEditor(segment.end),
+              })),
+              circles: (entity.curves || []).map((curve) => ({
+                center: pointToEditor(curve.center),
+                axisX: pointToEditor(curve.axisX),
+                axisZ: pointToEditor(curve.axisY),
+                start: curve.start,
+                sweep: curve.sweep,
+              })),
+            })),
+          });
+        }
+        editor.focusTop(root);
+        editor.history.clear();
+        editor.deselect();
+        selection = [];
+        mode = 'select';
+        emitSnapshot();
+      } finally {
+        loading = false;
+      }
+    },
+    snapshot() {
+      if (!importedRoot) throw new Error('Open a drawing before exporting.');
+      editor.scene.traverse((object: DrawingObject) => {
+        if (!object.geometry) return;
+        object.userData.cadLayerId ||= layerId(object);
+        const initial = object.userData.cadInitialWorld as
+          Three.Matrix4 | { elements?: number[] } | undefined;
+        if (initial && !('clone' in initial) && initial.elements) {
+          object.userData.cadInitialWorld = new THREE.Matrix4().fromArray(initial.elements);
+        }
+      });
+      const result = bridge.captureSnapshot(editor.scene, THREE);
+      const signatures = new Set<string>();
+      const ids = new Map<string, number>();
+      result.entities = result.entities.filter((entity) => {
+        const signature = JSON.stringify([
+          entity.id,
+          entity.layerId,
+          entity.matrix,
+          entity.geometry,
+          entity.style,
+          entity.visible,
+        ]);
+        if (signatures.has(signature)) return false;
+        signatures.add(signature);
+        const count = ids.get(entity.id) || 0;
+        ids.set(entity.id, count + 1);
+        if (count) entity.id = `${entity.id}:copy:${count}`;
+        return true;
+      });
+      return result;
+    },
+    command(input) {
+      if (disposed) return false;
+      const raw = input.trim();
+      const upper = raw.toUpperCase();
+      const snapOverride: Record<string, string> = {
+        END: 'endpoint',
+        MID: 'midpoint',
+        CEN: 'center',
+        QUA: 'quadrant',
+        INT: 'intersection',
+        PER: 'perpendicular',
+        TAN: 'tangent',
+        NEA: 'nearest',
+        NON: 'none',
+        GCE: 'geometricCenter',
+        NOD: 'node',
+        INS: 'insertion',
+        APP: 'apparentIntersection',
+        EXT: 'extension',
+        PAR: 'parallel',
+      };
+      if (snapOverride[upper]) {
+        editor.setOneShotSnap?.(snapOverride[upper]);
+        return true;
+      }
+      if (editor.getCadTransformPrompt?.() && editor.handleCadTransformInput?.(raw)) return true;
+      if (!raw) {
+        if (mode !== 'select' || textInputActive) editor.signals.drawingSaveRequested.dispatch();
+        else if (lastCommand) return handle.command(lastCommand);
+        return true;
+      }
+      if (pendingCommand === 'OFFSET' && Number(raw) > 0) {
+        pendingCommand = '';
+        editor.offsetDistance = Number(raw);
+        editor.setDrawingMode('offset');
+        return true;
+      }
+      const offset = /^(?:OFFSET|OF)\s+([+]?\d*\.?\d+)$/.exec(upper);
+      if (offset) {
+        editor.offsetDistance = Number(offset[1]);
+        editor.setDrawingMode('offset');
+        lastCommand = raw;
+        return true;
+      }
+      const direct = /^(MOVE|M|COPY|CO)\s+([+-]?\d*\.?\d+)\s*,\s*([+-]?\d*\.?\d+)$/.exec(upper);
+      if (direct) {
+        editor.startCadTransform?.(['COPY', 'CO'].includes(direct[1]) ? 'copy' : 'move');
+        editor.handleCadTransformInput?.('#0,0');
+        editor.handleCadTransformInput?.(`@${direct[2]},${direct[3]}`);
+        editor.cancelCadTransform?.();
+        lastCommand = raw;
+        return true;
+      }
+      const array = /^(?:ARRAY|ARR)\s+(\d+)\s*,\s*([+-]?\d*\.?\d+)\s*,\s*([+-]?\d*\.?\d+)$/.exec(
+        upper,
+      );
+      if (array) {
+        const count = Number(array[1]);
+        if (count < 1 || count > 50) throw new RangeError('ARRAY count must be between 1 and 50.');
+        const copies: Three.Object3D[] = [];
+        for (let index = 1; index <= count; index++)
+          for (const source of selectedObjects()) {
+            const clone = source.clone(true) as DrawingObject;
+            clone.traverse((object: DrawingObject) => {
+              if (object.geometry) object.geometry = object.geometry.clone();
+              if (object.material)
+                object.material = Array.isArray(object.material)
+                  ? object.material.map((item) => item.clone())
+                  : object.material.clone();
+              object.userData.drawingEntityId = `entity:${clone.uuid}`;
+              if (object.userData.drawingDescriptor)
+                object.userData.drawingDescriptor.source = {
+                  ...object.userData.drawingDescriptor.source,
+                  handle: null,
+                };
+            });
+            source.updateWorldMatrix(true, true);
+            source.matrixWorld.decompose(clone.position, clone.quaternion, clone.scale);
+            clone.position.add(
+              new THREE.Vector3(-Number(array[2]) * index, 0, Number(array[3]) * index),
+            );
+            copies.push(clone);
+          }
+        if (copies.length) editor.execute(new commands.AddMultipleObjectsCommand(editor, copies));
+        lastCommand = raw;
+        return true;
+      }
+      const circleSize = /^(?:RADIUS|RAD|DIAMETER|DIA)\s+([+]?\d*\.?\d+)$/.exec(upper);
+      if (mode === 'circle' && circleSize) {
+        editor.signals.drawingCircleSizeRequested.dispatch(
+          Number(circleSize[1]) / (/^(DIA)/.test(upper) ? 2 : 1),
+        );
+        return true;
+      }
+      if (
+        mode === 'arc' &&
+        Number.isFinite(Number(raw)) &&
+        ['sca', 'scl', 'sea', 'ser', 'csa', 'csl'].includes(drafting.arcMethod)
+      ) {
+        editor.signals.drawingArcValueRequested.dispatch(Number(raw));
+        return true;
+      }
+      if (mode === 'circle' && /^\d+(\.\d+)?$/.test(raw) && Number(raw) > 0) {
+        editor.signals.drawingCircleSizeRequested.dispatch(Number(raw));
+        return true;
+      }
+      const definition = registry.resolveCommand(raw);
+      const command = definition?.command || raw.toUpperCase();
+      if (definition && !['REPEAT', 'UNDO', 'REDO'].includes(command)) lastCommand = raw;
+      scheduleSnapshot();
+      if (definition?.tool) {
+        editor.setDrawingEditMode(false);
+        editor.setDrawingMode(definition.tool);
+        if (definition.tool === 'arc')
+          editor.signals.drawingArcMethodChanged.dispatch(drafting.arcMethod);
+        options.onMessage?.(
+          `${definition.command}: pick points in the drawing · Enter to finish · Esc to cancel`,
+        );
+        return true;
+      }
+      if (['SELECT', 'ESC', 'CANCEL'].includes(command)) {
+        pendingCommand = '';
+        pendingMirror = '';
+        if (editor.cancelNativeGeometryEdit?.() || editor.cancelGizmoPreview?.()) return true;
+        editor.cancelCadTransform?.();
+        editor.cancelSelectionGesture?.();
+        editor.cancelClipboardPreview?.();
+        editor.signals.drawingCancelRequested.dispatch();
+        editor.setDrawingMode('select');
+        editor.setDrawingEditMode(false);
+        editor.signals.selectionSetRequested.dispatch([]);
+        return true;
+      }
+      if (['ZOOM', 'ZOOM EXTENTS', 'FIT', 'Z', 'ZE'].includes(command)) {
+        handle.fit();
+        return true;
+      }
+      if (command === 'UNDO') {
+        handle.undo();
+        return true;
+      }
+      if (command === 'REDO') {
+        handle.redo();
+        return true;
+      }
+      if (['MOVE', 'ROTATE', 'SCALE', 'COPY'].includes(command)) {
+        editor.setDrawingMode('select');
+        editor.startCadTransform?.(command.toLowerCase());
+        return true;
+      }
+      if (command === 'ERASE') {
+        const selected = selection.length ? selection : editor.selected ? [editor.selected] : [];
+        if (selected.length)
+          editor.execute(
+            new MultiCmdsCommand(
+              editor,
+              selected.map((object) => new RemoveObjectCommand(editor, object)),
+            ),
+          );
+        editor.signals.selectionSetRequested.dispatch([]);
+        return true;
+      }
+      if (command === 'EDIT') {
+        editor.setDrawingEditMode(true);
+        return true;
+      }
+      if (command === 'TRIM') {
+        editor.setDrawingMode('trim');
+        return true;
+      }
+      if (command === 'OSNAP') {
+        handle.setSnap(!editor.objectSnapMode);
+        return true;
+      }
+      if (command === 'ORTHO') {
+        handle.setOrtho(!editor.orthoMode);
+        return true;
+      }
+      if (['POLAR', 'F10'].includes(command)) {
+        handle.setSettings({ polar: !drafting.polar });
+        return true;
+      }
+      if (['DYN', 'F12'].includes(command)) {
+        handle.setSettings({ dynamicInput: !drafting.dynamicInput });
+        return true;
+      }
+      if (['OTRACK', 'F11'].includes(command)) {
+        handle.setSettings({ tracking: !drafting.tracking });
+        return true;
+      }
+      if (['LEN', 'LENGTHINPUT'].includes(command) && !selectedObjects().length) {
+        handle.setSettings({ lengthInput: !drafting.lengthInput });
+        return true;
+      }
+      if (command === 'REPEAT') return lastCommand ? handle.command(lastCommand) : true;
+      if (command === 'COPYBASE') {
+        editor.startCopyBase?.();
+        return true;
+      }
+      if (command === 'OFFSET') {
+        pendingCommand = 'OFFSET';
+        options.onMessage?.('OFFSET: specify a distance greater than zero');
+        return true;
+      }
+      if (command === 'ARRAY') {
+        options.onMessage?.('ARRAY count,dx,dy · count 1–50');
+        return true;
+      }
+      if (['ZOOM IN', 'ZOOM OUT', 'ZI', 'ZO'].includes(command)) {
+        editor.setView('remember');
+        editor.camera.zoom *= ['ZOOM IN', 'ZI'].includes(command) ? 1.2 : 0.8;
+        editor.camera.updateProjectionMatrix();
+        editor.signals.cameraChanged.dispatch(editor.camera);
+        return true;
+      }
+      if (['ZOOM OBJECT', 'ZOOBJECT'].includes(command)) {
+        if (selectedObjects()[0]) editor.focus(selectedObjects()[0]);
+        return true;
+      }
+      if (['ZOOM LAYER', 'ZL'].includes(command)) {
+        if (selectedObjects()[0]) handle.zoomLayer(layerId(selectedObjects()[0]));
+        return true;
+      }
+      if (['LAYERS', 'LA'].includes(command)) {
+        options.onAction?.('layers');
+        return true;
+      }
+      if (['PROPERTIES', 'CHPROP', 'PEDIT', 'STRETCH'].includes(command)) {
+        options.onAction?.('properties');
+        return true;
+      }
+      if (['HELP', '?'].includes(command)) {
+        options.onAction?.('help');
+        return true;
+      }
+      if (['TEXTEDIT', 'DDEDIT'].includes(command)) {
+        editor.signals.textEditRequested.dispatch(editor.selected);
+        return true;
+      }
+      if (['LENGTH', 'PERIMETER', 'LEN'].includes(command)) {
+        let length = 0,
+          segments = 0;
+        for (const root of selectedObjects())
+          root.traverse((object: DrawingObject) => {
+            if (!('isLine' in object) || !object.isLine || !object.geometry) return;
+            const points = object.geometry.getAttribute('position');
+            const stride = 'isLineSegments' in object && object.isLineSegments ? 2 : 1;
+            for (let i = 0; i + 1 < points.count; i += stride) {
+              length += object
+                .localToWorld(new THREE.Vector3().fromBufferAttribute(points, i))
+                .distanceTo(
+                  object.localToWorld(new THREE.Vector3().fromBufferAttribute(points, i + 1)),
+                );
+              segments++;
+            }
+          });
+        options.onMessage?.(`Length: ${length.toLocaleString()} units · ${segments} segments`);
+        return true;
+      }
+      if (command === 'AREA') {
+        const object = selectedObjects()[0];
+        if (object?.geometry) {
+          const attr = object.geometry.getAttribute('position'),
+            points: Three.Vector3[] = [];
+          for (let i = 0; i < attr.count; i++)
+            points.push(object.localToWorld(new THREE.Vector3().fromBufferAttribute(attr, i)));
+          const twiceArea = points.reduce(
+            (sum, point, i) =>
+              sum +
+              point.x * points[(i + 1) % points.length].z -
+              points[(i + 1) % points.length].x * point.z,
+            0,
+          );
+          options.onMessage?.(`Area: ${Math.abs(twiceArea / 2).toLocaleString()} square units`);
+        } else editor.setDrawingMode('area');
+        return true;
+      }
+      if (
+        [
+          'CUT',
+          'COPYCLIP',
+          'PASTE',
+          'MIRROR',
+          'ISOLATEOBJECTS',
+          'ISOLATE',
+          'HIDEOBJECTS',
+          'HIDE',
+          'UNISOLATEOBJECTS',
+          'UNISOLATE',
+          'UNHIDE',
+          'UNHIDEALL',
+          'LAYISO',
+          'LAYUNISO',
+          'LAYON',
+          'LAYOFF',
+        ].includes(command)
+      )
+        return handle.action(command === 'COPYCLIP' ? 'COPY' : command);
+      if (raw && (/^[@#]?[+-]?[\d.]+\s*[,<]/.test(raw) || /^\d+(\.\d+)?$/.test(raw))) {
+        editor.signals.drawingCoordinateRequested.dispatch(raw);
+        return true;
+      }
+      options.onMessage?.(
+        `Unknown or unavailable command: ${raw}. Try LINE, PLINE, CIRCLE, MOVE, FIT, UNDO.`,
+      );
+      return false;
+    },
+    fit() {
+      editor.focusTop(editor.scene);
+    },
+    undo() {
+      editor.undo();
+      scheduleSnapshot();
+    },
+    redo() {
+      editor.redo();
+      scheduleSnapshot();
+    },
+    setLayerVisible(id, visible) {
+      layerVisibility.set(id, visible);
+      const layer = layerDefinitions.find((item) => item.id === id);
+      if (layer) {
+        layer.visible = visible;
+        if (typeof layer.flags === 'number') layer.flags = visible ? layer.flags & ~1 : layer.flags;
+        else
+          layer.flags = {
+            ...layer.flags,
+            off: !visible,
+            frozen: visible ? false : layer.flags?.frozen,
+          };
+        if (layer.color?.aci)
+          layer.color = {
+            ...layer.color,
+            aci: visible ? Math.abs(layer.color.aci) : -Math.abs(layer.color.aci),
+          };
+      }
+      for (const object of drawingObjects()) if (layerId(object) === id) object.visible = visible;
+      editor.signals.sceneGraphChanged.dispatch();
+      if (!loading) options.onDirty?.();
+      scheduleSnapshot();
+    },
+    setGrid(enabled) {
+      drafting.grid = enabled;
+      editor.signals.showGridChanged.dispatch(enabled);
+      scheduleSnapshot();
+    },
+    setOrtho(enabled) {
+      handle.setSettings({ ortho: enabled });
+    },
+    setSnap(enabled) {
+      handle.setSettings({ snap: enabled });
+    },
+    action(action, pointer) {
+      const upper = action.toUpperCase();
+      if (upper === 'CUT') {
+        editor.signals.clipboardCutRequested.dispatch();
+        return true;
+      }
+      if (upper === 'COPY') {
+        editor.signals.clipboardCopyRequested.dispatch();
+        return true;
+      }
+      if (upper === 'PASTE') {
+        editor.signals.clipboardPasteRequested.dispatch(pointer);
+        return true;
+      }
+      if (upper === 'ARC_CONTINUE') {
+        editor.setDrawingMode('arc');
+        editor.signals.drawingArcContinueRequested.dispatch();
+        return true;
+      }
+      if (upper === 'SAVE_EDIT') {
+        editor.signals.drawingEditSaveRequested.dispatch();
+        return true;
+      }
+      if (upper === 'CANCEL_EDIT') {
+        editor.signals.drawingEditCancelRequested.dispatch();
+        return true;
+      }
+      if (upper === 'SAVE') {
+        editor.signals.drawingSaveRequested.dispatch();
+        return true;
+      }
+      if (upper === 'CANCEL') {
+        editor.signals.drawingCancelRequested.dispatch();
+        return true;
+      }
+      if (upper === 'PROPERTIES') {
+        options.onAction?.('properties');
+        return true;
+      }
+      if (upper === 'PALETTE') {
+        options.onAction?.('palette');
+        return true;
+      }
+      if (upper === 'MIRROR' || action.startsWith('mirror-')) {
+        if (!selectedObjects().length) {
+          pendingMirror = action;
+          options.onMessage?.('MIRROR: select objects first');
+          return true;
+        }
+        editor.setDrawingMode('select');
+        editor.setDrawingEditMode(true);
+        editor.signals.editCommandRequested.dispatch(upper === 'MIRROR' ? 'mirror' : action);
+        return true;
+      }
+      const targets = selectedObjects();
+      const targetGeometry = drawingObjects().filter((object) =>
+        targets.some((target) => {
+          for (let node: Three.Object3D | null = object; node; node = node.parent)
+            if (node === target) return true;
+          return false;
+        }),
+      );
+      if (['ISOLATEOBJECTS', 'ISOLATE', 'LAYISO'].includes(upper)) {
+        if (!targets.length) {
+          options.onMessage?.('Select objects first');
+          return true;
+        }
+        recordVisibility('Isolate drawing objects', () => {
+          isolationStack.push(drawingObjects().map((object) => [object, object.visible]));
+          if (isolationStack.length > 20) isolationStack.shift();
+          const ids = new Set(targets.map(layerId));
+          for (const object of drawingObjects())
+            object.visible =
+              upper === 'LAYISO' ? ids.has(layerId(object)) : targetGeometry.includes(object);
+          if (upper === 'LAYISO')
+            for (const id of layerVisibility.keys()) layerVisibility.set(id, ids.has(id));
+        });
+        return true;
+      }
+      if (['UNISOLATEOBJECTS', 'UNISOLATE', 'LAYUNISO'].includes(upper)) {
+        recordVisibility('Restore drawing visibility', () => {
+          const state = upper === 'LAYUNISO' ? isolationStack.pop() : isolationStack[0];
+          if (upper !== 'LAYUNISO') isolationStack = [];
+          for (const [object, visible] of state || []) object.visible = visible;
+          if (upper !== 'LAYUNISO') {
+            for (const [object, visible] of hiddenObjects) object.visible = visible;
+            hiddenObjects = [];
+          }
+          for (const id of layerVisibility.keys()) {
+            const objects = drawingObjects().filter((object) => layerId(object) === id);
+            if (objects.length)
+              layerVisibility.set(
+                id,
+                objects.some((object) => object.visible),
+              );
+          }
+        });
+        return true;
+      }
+      if (['HIDEOBJECTS', 'HIDE', 'LAYOFF'].includes(upper)) {
+        if (!targets.length) {
+          pendingCommand = 'HIDE';
+          options.onMessage?.('HIDE: select objects to hide');
+          return true;
+        }
+        recordVisibility('Hide drawing objects', () => {
+          const ids = new Set(targets.map(layerId));
+          const objects =
+            upper === 'LAYOFF'
+              ? drawingObjects().filter((object) => ids.has(layerId(object)))
+              : targetGeometry;
+          for (const object of objects) {
+            if (!hiddenObjects.some(([hidden]) => hidden === object))
+              hiddenObjects.push([object, object.visible]);
+            object.visible = false;
+          }
+          if (upper === 'LAYOFF') for (const id of ids) layerVisibility.set(id, false);
+        });
+        editor.signals.selectionSetRequested.dispatch([]);
+        return true;
+      }
+      if (['UNHIDE', 'UNHIDEALL', 'LAYON'].includes(upper)) {
+        recordVisibility('Show drawing objects', () => {
+          if (upper === 'LAYON') {
+            for (const object of drawingObjects()) object.visible = true;
+            for (const id of layerVisibility.keys()) layerVisibility.set(id, true);
+          } else for (const [object, visible] of hiddenObjects) object.visible = visible;
+          hiddenObjects = [];
+        });
+        return true;
+      }
+      return handle.command(action);
+    },
+    setSettings(patch) {
+      Object.assign(drafting, patch);
+      if (patch.snapModes)
+        drafting.snapModes = {
+          ...editor.objectSnapModes,
+          ...patch.snapModes,
+        } as EditorDraftingSettings['snapModes'];
+      if (patch.ortho === true) drafting.polar = false;
+      if (patch.polar === true) drafting.ortho = false;
+      drafting.snapTolerance = Math.max(6, Math.min(30, drafting.snapTolerance));
+      drafting.crosshair = Math.max(10, Math.min(100, drafting.crosshair));
+      drafting.eraserSize = Math.max(4, Math.min(200, drafting.eraserSize));
+      editor.orthoMode = drafting.ortho;
+      editor.polarMode = drafting.polar;
+      editor.polarAngle = drafting.polarAngle;
+      editor.objectSnapMode = drafting.snap;
+      editor.objectSnapModes = { ...drafting.snapModes };
+      editor.objectSnapTolerance = drafting.snapTolerance;
+      editor.objectSnapTrackingEnabled = drafting.tracking;
+      editor.lengthInputEnabled = drafting.lengthInput;
+      editor.eraserSize = drafting.eraserSize;
+      editor.setDynamicInputEnabled(drafting.dynamicInput);
+      editor.setCameraNavigationMode?.(drafting.navigation);
+      editor.signals.showGridChanged.dispatch(drafting.grid);
+      editor.signals.crosshairLengthChanged.dispatch(drafting.crosshair);
+      if (patch.arcMethod) editor.signals.drawingArcMethodChanged.dispatch(drafting.arcMethod);
+      scheduleSnapshot();
+    },
+    oneShotSnap(mode) {
+      editor.setOneShotSnap?.(mode);
+    },
+    setNavigation(mode) {
+      handle.setSettings({ navigation: mode });
+    },
+    setStyle(style) {
+      const normalized = {
+        ...style,
+        color: style.color ?? style.lineColor ?? style.textColor,
+        opacity: style.opacity ?? style.textOpacity,
+      };
+      if (textInputActive) {
+        const apply = (
+          editor as LegacyEditor & {
+            applyActiveTextStyle?: (style: Record<string, unknown>) => void;
+          }
+        ).applyActiveTextStyle;
+        apply?.(normalized);
+      } else if (editor.drawingEditMode && selectedObjects().length) {
+        for (const object of selectedObjects())
+          editor.signals.drawingAppearanceChanged.dispatch(object, normalized);
+      }
+      editor.setDrawingStyle(style);
+      scheduleSnapshot();
+    },
+    setSelectionProperty(key, value) {
+      const targets = selectedObjects();
+      if (!targets.length) throw new Error('Select an object first.');
+      for (const object of targets)
+        for (let node: Three.Object3D | null = object; node; node = node.parent)
+          if (node.userData.locked || node.userData.layerLocked)
+            throw new Error('The entity or its layer is locked.');
+      const changes: unknown[] = [];
+      if (key === 'name' && targets.length !== 1)
+        throw new Error('Rename a single selected object at a time.');
+      for (const object of targets) {
+        if (key === 'name') {
+          const name = String(value).trim();
+          if (!name) throw new RangeError('Object name cannot be empty.');
+          changes.push(new commands.SetValueCommand(editor, object, 'name', name));
+        } else if (key === 'color')
+          changes.push(new commands.SetOdaObjectColorCommand(editor, object, String(value)));
+        else if (['positionX', 'positionY', 'elevation'].includes(key)) {
+          const position = object.getWorldPosition(new THREE.Vector3());
+          if (!Number.isFinite(Number(value))) throw new RangeError('Enter a finite coordinate.');
+          if (key === 'positionX') position.x = -Number(value);
+          if (key === 'positionY') position.z = Number(value);
+          if (key === 'elevation') position.y = Number(value);
+          if (object.parent) object.parent.worldToLocal(position);
+          changes.push(new commands.SetOdaObjectPositionCommand(editor, object, position));
+        } else if (key === 'rotation') {
+          if (!Number.isFinite(Number(value))) throw new RangeError('Enter a finite rotation.');
+          changes.push(
+            new commands.SetOdaObjectRotationCommand(
+              editor,
+              object,
+              (Number(value) * Math.PI) / 180,
+            ),
+          );
+        } else if (key === 'layer') {
+          const id = String(value);
+          if (!layerDefinitions.some((layer) => layer.id === id)) {
+            layerDefinitions.push({ id, name: id, visible: true });
+            layerVisibility.set(id, true);
+          }
+          changes.push(
+            new commands.SetValueCommand(editor, object, 'userData', {
+              ...object.userData,
+              cadLayerId: id,
+              layer: layerDefinitions.find((layer) => layer.id === id)?.name || id,
+            }),
+          );
+        } else if (key === 'opacity') {
+          if (!Number.isFinite(Number(value))) throw new RangeError('Enter a finite opacity.');
+          const opacity = Math.max(0, Math.min(100, Number(value))) / 100;
+          object.traverse((child: DrawingObject) => {
+            for (const material of Array.isArray(child.material)
+              ? child.material
+              : [child.material])
+              if (material) {
+                changes.push(
+                  new commands.SetMaterialValueCommand(editor, child, 'opacity', opacity),
+                );
+                changes.push(
+                  new commands.SetMaterialValueCommand(editor, child, 'transparent', opacity < 1),
+                );
+              }
+          });
+        } else if (
+          [
+            'text',
+            'textSize',
+            'fontFamily',
+            'textAlign',
+            'fontWeight',
+            'fontStyle',
+            'fontUnderline',
+          ].includes(key)
+        ) {
+          if (key === 'textSize' && !(Number(value) > 0))
+            throw new RangeError('Text height must be greater than zero.');
+          changes.push(
+            new commands.SetValueCommand(editor, object, 'userData', {
+              ...object.userData,
+              [key]: value,
+            }),
+          );
+          editor.signals.drawingAppearanceChanged.dispatch(object, {
+            ...object.userData,
+            [key]: value,
+            color: object.userData.textColor || '#ffffff',
+            forceTextLayout: true,
+          });
+        } else throw new RangeError(`The property ${key} cannot be edited.`);
+      }
+      if (changes.length) editor.execute(new MultiCmdsCommand(editor, changes));
+      scheduleSnapshot();
+    },
+    setSelectionVisible(visible) {
+      const targets = selectedObjects();
+      if (!targets.length) return;
+      recordVisibility(visible ? 'Show selected objects' : 'Hide selected objects', () => {
+        const descendants = drawingObjects().filter((object) =>
+          targets.some((target) => {
+            for (let node: Three.Object3D | null = object; node; node = node.parent) {
+              if (node === target) return true;
+            }
+            return false;
+          }),
+        );
+        for (const object of descendants) object.visible = visible;
+      });
+      scheduleSnapshot();
+    },
+    zoomSelection() {
+      const target = selectedObjects()[0];
+      if (target) editor.focus(target);
+    },
+    applyNativeGeometry(change, preview = false) {
+      if (preview) editor.previewNativeGeometryChange?.(change);
+      else editor.applyNativeGeometryChange?.(change);
+      scheduleSnapshot();
+    },
+    cancelNativeGeometry() {
+      editor.cancelNativeGeometryEdit?.();
+      scheduleSnapshot();
+    },
+    selectLayer(id) {
+      editor.selectObjects(
+        drawingObjects().filter((object) => layerId(object) === id && isVisible(object)),
+      );
+    },
+    zoomLayer(id) {
+      const objects = drawingObjects().filter(
+        (object) => layerId(object) === id && isVisible(object),
+      );
+      const group = new THREE.Group();
+      // Focus only needs aggregate world bounds; clones share immutable geometry.
+      for (const object of objects) {
+        const clone = object.clone(false);
+        object.updateWorldMatrix(true, false);
+        object.matrixWorld.decompose(clone.position, clone.quaternion, clone.scale);
+        group.add(clone);
+      }
+      editor.focusTop(group);
+    },
+    getCommandGuide() {
+      return registry.DRAWING_COMMAND_GUIDE.map((item) => ({ ...item }));
+    },
+    dispose() {
+      for (const face of packetFontFaces) globalThis.document.fonts.delete(face);
+      packetFontFaces.clear();
+      if (disposed) return;
+      disposed = true;
+      resize.disconnect();
+      if (scheduledFrame !== null) cancelAnimationFrame(scheduledFrame);
+      editor.disposeViewportInteractions?.();
+      subscriptions.forEach((unsubscribe) => unsubscribe());
+      cleanup();
+      renderer.setAnimationLoop(null);
+      renderer.dispose();
+      renderer.forceContextLoss();
+      disposeObjects(editor.scene);
+      disposeObjects(editor.sceneHelpers);
+      Object.values(editor.signals).forEach((signal) => signal.removeAll());
+      viewport.dom.remove();
+      viewport.dom.removeEventListener('contextmenu', contextMenu);
+      importedRoot = null;
+    },
+  };
+  emitSnapshot();
+  return handle;
+}

@@ -1,0 +1,699 @@
+"""MongoDB control records, private MinIO objects, and leased CAD worker.
+
+Imported only in account/storage mode; original offline reader needs no SDKs.
+"""
+from datetime import datetime, timedelta, timezone
+from email.message import EmailMessage
+import hashlib
+import hmac
+from http.cookies import SimpleCookie
+import io
+import json
+import logging
+import os
+from pathlib import Path
+import re
+import secrets
+import smtplib
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+from urllib.parse import parse_qs, quote, urlsplit
+import uuid
+
+from minio import Minio
+from minio.error import S3Error
+from minio.commonconfig import ENABLED, Filter
+from minio.lifecycleconfig import LifecycleConfig, Rule, Expiration
+from pymongo import MongoClient, ReturnDocument
+from pymongo.errors import DuplicateKeyError
+
+from .conversion import preflight, sniff, request_signature
+from .binary import DwgError
+from .api_errors import ApiError
+from .view import strict_json
+
+
+def utc():
+    return datetime.now(timezone.utc)
+
+
+def stamp():
+    return utc().isoformat()
+
+
+def digest(value):
+    return hashlib.sha256(value.encode()).hexdigest()
+
+
+def password_hash(password):
+    if not isinstance(password, str) or not 10 <= len(password) <= 256:
+        fail(400, 'INVALID_PASSWORD', 'Mật khẩu cần từ 10 đến 256 ký tự.')
+    salt = secrets.token_hex(16)
+    value = hashlib.pbkdf2_hmac('sha256', password.encode(), bytes.fromhex(salt), 600000)
+    return f'pbkdf2-sha256$600000${salt}${value.hex()}'
+
+
+def password_matches(password, encoded):
+    if not isinstance(password, str) or len(password) > 256:
+        return False
+    try:
+        _, rounds, salt, expected = encoded.split('$')
+        actual = hashlib.pbkdf2_hmac('sha256', password.encode(), bytes.fromhex(salt), int(rounds)).hex()
+        return hmac.compare_digest(actual, expected)
+    except (ValueError, TypeError):
+        return False
+
+
+def fail(status, code, message):
+    raise ApiError(status, code, message)
+
+
+def public_user(user):
+    return {key: user[key] for key in ('id', 'name', 'email', 'verified')}
+
+
+def clean(record):
+    return {key: value for key, value in record.items() if key != '_id'}
+
+
+from .file_versions import FileVersions
+
+
+class CloudStore(FileVersions):
+    def __init__(self, max_upload=128*1024*1024, max_jobs=4, timeout=900, db=None, objects=None, signer=None, start=True):
+        self.max_upload, self.max_jobs, self.timeout = max_upload, max_jobs, timeout
+        self.origin = os.environ.get('CAD_PUBLIC_ORIGIN', 'http://localhost:5173').rstrip('/')
+        self.allowed_origins = {self.origin, *filter(None, os.environ.get('CAD_ALLOWED_ORIGINS', '').split(','))}
+        self.secure_cookie = os.environ.get('CAD_COOKIE_SECURE', 'true').lower() == 'true'
+        self.cookie_name = '__Host-cad_session' if self.secure_cookie else 'cad_session'
+        self.client = None
+        if db is None:
+            uri = os.environ.get('CAD_MONGO_URI')
+            if not uri:
+                raise ValueError('Set CAD_MONGO_URI and MinIO settings, or use --local-storage for offline mode.')
+            self.client = MongoClient(uri, tz_aware=True, serverSelectionTimeoutMS=5000)
+            self.client.admin.command('ping')
+            db = self.client[os.environ.get('CAD_MONGO_DATABASE', 'cad_native')]
+        self.db = db
+        self.bucket = os.environ.get('CAD_MINIO_BUCKET', 'cad-drawings')
+        if objects is None:
+            endpoint = os.environ['CAD_MINIO_ENDPOINT']
+            options = dict(access_key=os.environ['CAD_MINIO_ACCESS_KEY'],
+                           secret_key=os.environ['CAD_MINIO_SECRET_KEY'],
+                           secure=os.environ.get('CAD_MINIO_SECURE', 'true').lower() == 'true',
+                           region=os.environ.get('CAD_MINIO_REGION', 'us-east-1'))
+            objects = Minio(endpoint, **options)
+            signer = Minio(os.environ.get('CAD_MINIO_PUBLIC_ENDPOINT', endpoint), **options)
+        self.objects, self.signer = objects, signer or objects
+        if not objects.bucket_exists(self.bucket):
+            objects.make_bucket(self.bucket)
+        try:
+            objects.get_bucket_lifecycle(self.bucket)
+        except S3Error as error:
+            if error.code != 'NoSuchLifecycleConfiguration':
+                raise
+            objects.set_bucket_lifecycle(self.bucket, LifecycleConfig([
+                Rule(ENABLED, rule_filter=Filter(prefix='staging/'), rule_id='expire-staging', expiration=Expiration(days=1))
+            ]))
+        db.users.create_index('email', unique=True)
+        db.users.create_index('id', unique=True)
+        db.sessions.create_index('expiresAt', expireAfterSeconds=0)
+        db.tokens.create_index('expiresAt', expireAfterSeconds=0)
+        db.limits.create_index('expiresAt', expireAfterSeconds=0)
+        db.drawings.create_index('id', unique=True)
+        db.drawings.create_index([('ownerId', 1), ('createdAt', -1), ('id', -1)])
+        db.jobs.create_index('id', unique=True)
+        db.jobs.create_index([('status', 1), ('leaseUntil', 1)])
+        db.jobs.create_index([('sourceVersionId', 1), ('ownerId', 1)])
+        db.jobs.create_index([('sourceVersionId',1),('formatTo',1),('requestHash',1)],unique=True,
+            partialFilterExpression={'requestHash':{'$exists':True}})
+        self.init_files()
+        self.stopping = threading.Event()
+        self.dummy_hash = password_hash(secrets.token_urlsafe(24))
+        self.thread = threading.Thread(target=self.work, daemon=True)
+        if start:
+            self.thread.start()
+
+    def close(self):
+        self.stopping.set()
+        if self.thread.is_alive():
+            self.thread.join(timeout=15)
+        if self.client:
+            self.client.close()
+
+    def ready(self):
+        self.db.command('ping')
+        return self.objects.bucket_exists(self.bucket) and self.thread.is_alive()
+
+    def put_json(self, key, value):
+        payload = json.dumps(value, ensure_ascii=False, allow_nan=False).encode()
+        self.objects.put_object(self.bucket, key, io.BytesIO(payload), len(payload), content_type='application/json')
+
+    def read_json(self, key):
+        response = self.objects.get_object(self.bucket, key)
+        try:
+            return json.loads(response.read())
+        finally:
+            response.close()
+            response.release_conn()
+
+    def url(self, key):
+        return self.signer.presigned_get_object(self.bucket, key, expires=timedelta(minutes=15))
+
+    def session_cookie(self, token, days=7):
+        secure = '; Secure' if self.secure_cookie else ''
+        return f'{self.cookie_name}={token}; Path=/; HttpOnly; SameSite=Lax; Max-Age={days*86400}{secure}'
+
+    def user(self, handler):
+        cookie = SimpleCookie()
+        try:
+            cookie.load(handler.headers.get('Cookie', ''))
+        except Exception:
+            fail(401, 'UNAUTHORIZED', 'Vui lòng đăng nhập.')
+        value = cookie.get(self.cookie_name)
+        session = self.db.sessions.find_one({'_id': digest(value.value), 'expiresAt': {'$gt': utc()}}) if value else None
+        user = self.db.users.find_one({'id': session['userId']}) if session else None
+        if not user:
+            fail(401, 'UNAUTHORIZED', 'Vui lòng đăng nhập.')
+        handler.account_session = session
+        return user
+
+    def limit(self, key, count=10, seconds=900):
+        window = int(time.time()) // seconds
+        record = self.db.limits.find_one_and_update(
+            {'_id': digest(f'{key}:{window}')},
+            {'$inc': {'count': 1}, '$setOnInsert': {'expiresAt': utc()+timedelta(seconds=seconds*2)}},
+            upsert=True, return_document=ReturnDocument.AFTER)
+        if record['count'] > count:
+            fail(429, 'RATE_LIMITED', 'Bạn thử quá nhiều lần. Vui lòng thử lại sau.')
+
+    def body(self, handler):
+        if handler.headers.get_content_type() != 'application/json':
+            fail(415, 'UNSUPPORTED_MEDIA_TYPE', 'Send application/json.')
+        try:
+            result = strict_json(handler.rfile.read(handler.content_length(65536)))
+        except (ValueError, UnicodeError, DwgError):
+            fail(400, 'INVALID_JSON', 'JSON không hợp lệ.')
+        if not isinstance(result, dict):
+            fail(400, 'INVALID_JSON', 'Expected JSON object.')
+        return result
+
+    def mail_token(self, user, kind):
+        host = os.environ.get('CAD_SMTP_HOST')
+        if not host:
+            fail(503, 'EMAIL_UNAVAILABLE', 'Chưa cấu hình SMTP để gửi email.')
+        token = secrets.token_urlsafe(32)
+        self.db.tokens.insert_one({'_id': digest(token), 'userId': user['id'], 'kind': kind,
+                                   'expiresAt': utc()+timedelta(minutes=30)})
+        page = 'verify-email' if kind == 'verify' else 'reset-password'
+        message = EmailMessage()
+        message['From'] = os.environ.get('CAD_SMTP_FROM', 'cad@localhost')
+        message['To'] = user['email']
+        message['Subject'] = 'CAD Native - Xác minh email' if kind == 'verify' else 'CAD Native - Đặt lại mật khẩu'
+        message.set_content(f'Mở liên kết trong 30 phút:\n{self.origin}/{page}?token={quote(token)}\n')
+        try:
+            with smtplib.SMTP(host, int(os.environ.get('CAD_SMTP_PORT', '587')), timeout=10) as smtp:
+                if os.environ.get('CAD_SMTP_TLS', 'true').lower() == 'true':
+                    smtp.starttls()
+                if os.environ.get('CAD_SMTP_USERNAME'):
+                    smtp.login(os.environ['CAD_SMTP_USERNAME'], os.environ['CAD_SMTP_PASSWORD'])
+                smtp.send_message(message)
+        except Exception:
+            self.db.tokens.delete_one({'_id': digest(token)})
+            logging.error('SMTP delivery failed')
+            fail(503, 'EMAIL_UNAVAILABLE', 'Chưa gửi được email. Vui lòng thử lại.')
+
+    def auth(self, handler, action):
+        method = handler.command
+        if action == 'me' and method == 'GET':
+            handler.json_response(200, public_user(self.user(handler)))
+            return
+        if method != 'POST':
+            fail(405, 'METHOD_NOT_ALLOWED', 'POST required.')
+        body = self.body(handler)
+        self.limit('auth-ip:'+handler.client_address[0], 60)
+        if action in ('register', 'login', 'forgot-password'):
+            email = body.get('email', '')
+            if not isinstance(email, str) or not re.fullmatch(r'[^\s@]{1,64}@[^\s@]{1,190}\.[^\s@]{2,}', email.strip()):
+                fail(400, 'INVALID_EMAIL', 'Email không hợp lệ.')
+            email = email.strip().lower()
+            self.limit('auth-email:'+email, 15)
+            user = self.db.users.find_one({'email': email})
+            if action == 'register':
+                name = body.get('name', '')
+                if not isinstance(name, str) or not 1 <= len(name.strip()) <= 100:
+                    fail(400, 'INVALID_NAME', 'Nhập họ tên tối đa 100 ký tự.')
+                user = {'id': uuid.uuid4().hex, 'name': name.strip(), 'email': email,
+                        'passwordHash': password_hash(body.get('password')), 'verified': False, 'createdAt': stamp()}
+                try:
+                    self.db.users.insert_one(user)
+                except DuplicateKeyError:
+                    fail(409, 'EMAIL_EXISTS', 'Email đã được đăng ký.')
+                # Registration works before SMTP is configured; resend is explicit.
+                sent = False
+                if os.environ.get('CAD_SMTP_HOST'):
+                    try:
+                        self.mail_token(user, 'verify')
+                        sent = True
+                    except Exception:
+                        logging.warning('Verification email pending for new account')
+                handler.json_response(201, {'user': public_user(user), 'verificationSent': sent})
+                return
+            if action == 'forgot-password':
+                if not os.environ.get('CAD_SMTP_HOST'):
+                    fail(503, 'EMAIL_UNAVAILABLE', 'Chưa cấu hình SMTP để gửi email.')
+                if user:
+                    self.mail_token(user, 'reset')
+                handler.json_response(200, {'message': 'Nếu email đã đăng ký, bạn sẽ nhận được liên kết đặt lại mật khẩu.'})
+                return
+            valid = password_matches(body.get('password'), user['passwordHash'] if user else self.dummy_hash)
+            if not user or not valid:
+                fail(401, 'INVALID_CREDENTIALS', 'Email hoặc mật khẩu không đúng.')
+            token = secrets.token_urlsafe(32)
+            days = 30 if body.get('remember') is True else 1
+            self.db.sessions.insert_one({'_id': digest(token), 'userId': user['id'], 'expiresAt': utc()+timedelta(days=days)})
+            handler.response_cookie = self.session_cookie(token, days)
+            handler.json_response(200, public_user(user))
+            return
+        if action in ('verify-email', 'reset-password'):
+            token = body.get('token')
+            if not isinstance(token, str) or len(token) > 200:
+                fail(400, 'INVALID_TOKEN', 'Liên kết không hợp lệ hoặc đã hết hạn.')
+            hashed = password_hash(body.get('password')) if action == 'reset-password' else None
+            record = self.db.tokens.find_one_and_delete({'_id': digest(token), 'kind': 'reset' if hashed else 'verify', 'expiresAt': {'$gt': utc()}})
+            if not record:
+                fail(400, 'INVALID_TOKEN', 'Liên kết không hợp lệ hoặc đã hết hạn.')
+            self.db.users.update_one({'id': record['userId']}, {'$set': {'passwordHash': hashed} if hashed else {'verified': True}})
+            if hashed:
+                self.db.sessions.delete_many({'userId': record['userId']})
+                self.db.tokens.delete_many({'userId': record['userId'], 'kind': 'reset'})
+            handler.json_response(200, {'message': 'Đã cập nhật. Bạn có thể đăng nhập.'})
+            return
+        user = self.user(handler)
+        if action == 'logout':
+            self.db.sessions.delete_one({'_id': handler.account_session['_id']})
+            handler.response_cookie = self.session_cookie('', 0)
+        elif action == 'change-password':
+            if not password_matches(body.get('currentPassword'), user['passwordHash']):
+                fail(400, 'INVALID_PASSWORD', 'Mật khẩu hiện tại không đúng.')
+            self.db.users.update_one({'id': user['id']}, {'$set': {'passwordHash': password_hash(body.get('password'))}})
+            self.db.sessions.delete_many({'userId': user['id']})
+            handler.response_cookie = self.session_cookie('', 0)
+        elif action == 'resend-verification':
+            if not user['verified']:
+                self.limit('verify:'+user['id'], 3)
+                self.mail_token(user, 'verify')
+        else:
+            fail(404, 'NOT_FOUND', 'Unknown auth route.')
+        handler.json_response(200, {'message': 'Đã thực hiện.'})
+
+    def drawing(self, owner, identifier):
+        record = self.db.drawings.find_one({'id': identifier, 'ownerId': owner, 'status': {'$ne': 'deleted'}})
+        if not record:
+            fail(404, 'NOT_FOUND', 'Không tìm thấy bản vẽ.')
+        return clean(record)
+
+    def new_drawing(self, owner, filename, size, source_format, kind='drawing', file_id=None):
+        from .conversion import FORMATS
+        if not isinstance(filename, str) or not 1 <= len(filename) <= 255 or any(ord(c) < 32 for c in filename):
+            fail(400, 'INVALID_FILENAME', 'Tên file không hợp lệ.')
+        inferred={'dwg':'DWG','dxf':'DXF','svg':'SVG','pdf':'PDF','dwf':'DWF','dwfx':'DWFx','cadview':'THREEJSVIEW','json':'THREEJSVIEW'}.get(filename.rsplit('.',1)[-1].lower())
+        source_format=source_format if source_format is not None else inferred
+        if source_format not in FORMATS:fail(400,'INVALID_FORMAT','Định dạng không hỗ trợ.')
+        if inferred and inferred!=source_format:fail(422,'SOURCE_FORMAT_MISMATCH','Filename extension and formatForm do not match.')
+        if type(size) is not int or not 0 < size <= self.max_upload:
+            fail(413, 'INPUT_LIMIT_EXCEEDED', 'File phải nhỏ hơn hoặc bằng 128 MiB.')
+        identifier = uuid.uuid4().hex
+        prefix = f'drawings/{owner}/{identifier}'
+        ext = {'THREEJSVIEW':'cadview'}.get(source_format,source_format.lower())
+        record = {'id': identifier, 'sourceVersionId': identifier, 'ownerId': owner, 'filename': filename,
+                  'bytes': size, 'formatForm': source_format, 'kind': kind, 'status': 'uploading',
+                  'createdAt': stamp(), 'prefix': prefix, 'sourceKey': f'{prefix}/source/original.{ext}',
+                  'stagingKey': f'staging/{owner}/{identifier}', 'immutable': True}
+        if kind=='drawing':self.attach_version(record,file_id)
+        else:self.db.drawings.insert_one(dict(record))
+        return record
+
+    def document(self, record):
+        return {k: record[k] for k in ('sourceVersionId', 'formatForm', 'bytes', 'sha256', 'createdAt', 'immutable')}
+
+    def finalize(self, owner, identifier):
+        record = self.drawing(owner, identifier)
+        if 'sha256' in record:
+            return self.document(record)
+        claim = uuid.uuid4().hex
+        locked = self.db.drawings.find_one_and_update(
+            {'id': identifier, 'ownerId': owner, '$or': [{'status': 'uploading'}, {'status': 'verifying', 'verifyUntil': {'$lt': utc()}}]},
+            {'$set': {'status': 'verifying', 'verifyClaim': claim, 'verifyUntil': utc()+timedelta(minutes=10)}})
+        if not locked:
+            fail(409, 'UPLOAD_BUSY', 'File đang được xác nhận. Vui lòng thử lại.')
+        try:
+            stat = self.objects.stat_object(self.bucket, record['stagingKey'])
+            if stat.size != record['bytes']:
+                fail(422, 'SIZE_MISMATCH', 'Dung lượng upload không khớp.')
+            with tempfile.TemporaryDirectory(prefix='cad-upload-') as temp:
+                path = Path(temp)/'source'
+                response = self.objects.get_object(self.bucket, record['stagingKey'])
+                hasher = hashlib.sha256()
+                remaining = record['bytes']
+                try:
+                    with path.open('wb') as stream:
+                        while remaining:
+                            chunk = response.read(min(1024*1024, remaining))
+                            if not chunk:
+                                fail(422, 'TRUNCATED_UPLOAD', 'File upload chưa hoàn chỉnh.')
+                            stream.write(chunk)
+                            hasher.update(chunk)
+                            remaining -= len(chunk)
+                        if response.read(1):
+                            fail(422, 'SIZE_MISMATCH', 'Dung lượng upload không khớp.')
+                finally:
+                    response.close()
+                    response.release_conn()
+                if sniff(path) != record['formatForm']:
+                    fail(422, 'SOURCE_FORMAT_MISMATCH', 'Nội dung file không khớp định dạng.')
+                # Upload the exact bytes validated, never a mutable staging copy.
+                source_key = f"{record['prefix']}/source/{claim}/original" + Path(record['sourceKey']).suffix
+                self.objects.fput_object(self.bucket, source_key, str(path))
+            result = self.db.drawings.update_one({'id': identifier, 'verifyClaim': claim, 'status': 'verifying'},
+                {'$set': {'status': 'uploaded', 'sha256': hasher.hexdigest(), 'sourceKey': source_key},
+                 '$unset': {'verifyClaim': '', 'verifyUntil': ''}})
+            if not result.modified_count:
+                fail(409, 'UPLOAD_BUSY', 'Upload ownership changed. Retry.')
+            self.objects.remove_object(self.bucket, record['stagingKey'])
+            return self.document(self.drawing(owner, identifier))
+        except Exception:
+            self.db.drawings.update_one({'id': identifier, 'verifyClaim': claim}, {'$set': {'status': 'uploading'}, '$unset': {'verifyClaim': '', 'verifyUntil': ''}})
+            raise
+
+    def submit(self, owner, request, force=False):
+        preflight(request)
+        source = self.drawing(owner, request['sourceVersionId'])
+        if 'sha256' not in source or source['formatForm'] != request['formatForm']:
+            fail(409, 'SOURCE_NOT_READY', 'Nguồn chưa upload xong hoặc sai định dạng.')
+        signature=request_signature(request)
+        existing=self.db.jobs.find_one({'ownerId':owner,'sourceVersionId':source['id'],'formatTo':request['formatTo'],
+            '$or':[{'requestHash':signature},{'request':request}]},sort=[('createdAt',-1)])
+        # Legacy viewer jobs have no compact request field; keep their object keys too.
+        if not existing and request['formatTo']=='THREEJSVIEW':
+            existing=self.db.jobs.find_one({'id':source.get('currentJobId'),'ownerId':owner,'formatTo':'THREEJSVIEW'})
+        same_request=not existing or (existing.get('requestHash') or request_signature(existing.get('request') or self.read_json(existing['requestKey'])))==signature
+        if existing and existing['status'] in ('queued','running'):
+            if not same_request:fail(409,'CONVERSION_BUSY','A conversion with other settings is running. Retry when it finishes.')
+            return self.public_job(existing)
+        if existing and existing['status']=='succeeded' and not force and not existing.get('stale') and same_request:
+            return self.public_job(existing)
+        if existing and not same_request:force=True
+        if self.db.jobs.count_documents({'ownerId': owner, 'status': {'$in': ['queued', 'running']}}) >= self.max_jobs:
+            fail(429, 'QUEUE_FULL', 'Hàng đợi đang đầy. Vui lòng thử lại sau.')
+        identifier = existing['id'] if existing else uuid.uuid4().hex
+        prefix = f"{source['prefix']}/derived/{request['formatTo'].lower()}"
+        if request['formatTo']!='THREEJSVIEW' or source['kind']!='drawing':prefix+='/'+signature[:20]
+        key = existing['requestKey'] if existing else prefix+'/request.json'
+        self.put_json(key, request)
+        record = {'id': identifier, 'ownerId': owner, 'sourceVersionId': source['id'], 'kind': 'conversion',
+                  'formatForm': request['formatForm'], 'formatTo': request['formatTo'], 'status': 'queued',
+                  'sourceSha256': source['sha256'], 'sourceKey': source['sourceKey'], 'requestKey': key,
+                  'createdAt': stamp(), 'queuedAt':stamp(), 'converterBuild': 'cad-native-display-0.3', 'attempts': 0, 'complete': False, 'autocadComparisonVerified': False,
+                  'request':request,'requestHash':signature,'artifactPrefix':prefix}
+        # Source-level fencing makes one canonical viewer conversion idempotent.
+        if request['formatTo'] == 'THREEJSVIEW' and source['kind'] == 'drawing':
+            selected = self.db.drawings.find_one_and_update(
+                {'id': source['id'], 'ownerId': owner, 'status': {'$in': ['uploaded', 'failed', *(['ready'] if force else [])]}},
+                {'$set': {'status': 'queued', 'currentJobId': identifier}})
+            if not selected:
+                current = self.drawing(owner, source['id'])
+                existing = self.db.jobs.find_one({'id': current.get('currentJobId'), 'ownerId': owner})
+                if existing:
+                    return self.public_job(existing)
+                # Recover the window between source update and durable job insertion.
+                fail(409, 'JOB_PENDING', 'Job đang được tạo. Vui lòng thử lại.')
+        try:
+            if existing:
+                updated=self.db.jobs.find_one_and_update({'id':identifier,'ownerId':owner,'status':{'$in':['succeeded','failed']}},
+                    {'$set':{'status':'queued','attempts':0,'queuedAt':stamp(),'request':request,'requestHash':signature,'rebuildAt':stamp(),'converterBuild':'cad-native-display-0.3'},
+                     '$unset':{'error':'','finishedAt':'','startedAt':'','leaseUntil':'','stale':''}},return_document=ReturnDocument.AFTER)
+                if not updated:return self.public_job(self.db.jobs.find_one({'id':identifier,'ownerId':owner}))
+                record=updated
+            else:self.db.jobs.insert_one(record)
+        except DuplicateKeyError:
+            winner=self.db.jobs.find_one({'ownerId':owner,'sourceVersionId':source['id'],'formatTo':request['formatTo'],'requestHash':signature})
+            if winner:return self.public_job(winner)
+            raise
+        except Exception:
+            self.db.drawings.update_one({'id': source['id'], 'currentJobId': identifier}, {'$set': {'status': 'failed'}})
+            raise
+        return self.public_job(record)
+
+    def public_job(self, record):
+        from .server import ARTIFACTS
+        result = {k: record[k] for k in ('id', 'kind', 'status', 'createdAt', 'sourceVersionId', 'sourceSha256', 'formatForm', 'formatTo', 'complete', 'autocadComparisonVerified')}
+        for key in ('startedAt', 'finishedAt', 'error', 'converterBuild', 'rebuildAt'):
+            if key in record:
+                result[key] = record[key]
+        result['artifacts'] = [{'name': name, 'contentType': ARTIFACTS.get(name, 'application/json'),
+                                 'url': f"/v1/jobs/{record['id']}/artifacts/{name}"} for name in record.get('artifactKeys', {})]
+        return result
+
+    def work(self):
+        while not self.stopping.is_set():
+            try:
+                self.reconcile()
+                attempt = uuid.uuid4().hex
+                record = self.db.jobs.find_one_and_update(
+                    {'attempts': {'$lt': 3}, '$or': [{'status': 'queued'}, {'status': 'running', 'leaseUntil': {'$lt': utc()}}]},
+                    {'$set': {'status': 'running', 'attempt': attempt, 'leaseUntil': utc()+timedelta(seconds=60), 'startedAt': stamp()}, '$inc': {'attempts': 1}},
+                    sort=[('queuedAt',1),('createdAt', 1)], return_document=ReturnDocument.AFTER)
+                if record:
+                    lease_stop = threading.Event()
+                    def renew_lease():
+                        while not lease_stop.wait(10):
+                            try:
+                                self.db.jobs.update_one({'id': record['id'], 'attempt': record['attempt'], 'status': 'running'},
+                                    {'$set': {'leaseUntil': utc()+timedelta(seconds=60)}})
+                            except Exception:
+                                logging.warning('Could not renew worker lease')
+                    lease_thread = threading.Thread(target=renew_lease, daemon=True)
+                    lease_thread.start()
+                    try:
+                        self.run(record)
+                    except Exception:
+                        logging.exception('Cloud worker failed: %s', record['id'])
+                        self.finish(record, 'failed', error={'code': 'CONVERSION_FAILED', 'message': 'Không xử lý được bản vẽ. Xem log của job.'})
+                    finally:
+                        lease_stop.set()
+                        lease_thread.join(timeout=2)
+                else:
+                    self.stopping.wait(1)
+            except Exception:
+                logging.exception('Cloud queue unavailable')
+                self.stopping.wait(3)
+
+    def finish(self, record, status, **values):
+        result = self.db.jobs.update_one({'id': record['id'], 'attempt': record['attempt'], 'status': 'running'},
+            {'$set': {'status': status, 'finishedAt': stamp(), **values}, '$unset': {'leaseUntil': ''}})
+        if result.modified_count:
+            self.db.drawings.update_one({'id': record['sourceVersionId'], 'currentJobId': record['id'], 'status': {'$ne': 'deleted'}},
+                {'$set': {'status': 'ready' if status == 'succeeded' else 'failed', 'updatedAt': stamp()}})
+
+    def reconcile(self):
+        # Repair cross-collection publication if a process died between writes.
+        for source in self.db.drawings.find({'status': {'$in': ['queued', 'converting']}}).limit(100):
+            job = self.db.jobs.find_one({'id': source.get('currentJobId')})
+            if job and job['status'] in ('succeeded', 'failed'):
+                self.db.drawings.update_one({'id': source['id'], 'currentJobId': job['id'], 'status': source['status']},
+                    {'$set': {'status': 'ready' if job['status'] == 'succeeded' else 'failed'}})
+            elif not job and source['createdAt'] < (utc()-timedelta(minutes=10)).isoformat():
+                self.db.drawings.update_one({'id': source['id'], 'status': source['status']}, {'$set': {'status': 'failed'}})
+        for job in self.db.jobs.find({'status': 'running', 'attempts': {'$gte': 3}, 'leaseUntil': {'$lt': utc()}}).limit(100):
+            self.finish(job, 'failed', error={'code': 'WORKER_INTERRUPTED', 'message': 'Job bị gián đoạn nhiều lần. Có thể thử lại.'})
+        # Deleted files remain tombstoned until every private object is removed.
+        for source in self.db.drawings.find({'status': 'deleted', 'purged': {'$ne': True}}).limit(10):
+            active = self.db.jobs.count_documents({'sourceVersionId': source['id'], 'status': 'running'})
+            if active:
+                continue
+            for item in self.objects.list_objects(self.bucket, prefix=source['prefix']+'/', recursive=True):
+                self.objects.remove_object(self.bucket, item.object_name)
+            self.objects.remove_object(self.bucket, source['stagingKey'])
+            self.db.drawings.update_one({'id': source['id']}, {'$set': {'purged': True}})
+
+    def run(self, record):
+        from .server import ARTIFACTS
+        source = self.drawing(record['ownerId'], record['sourceVersionId'])
+        request = record.get('request') or self.read_json(record['requestKey'])
+        self.put_json(record['requestKey'],request)
+        self.db.drawings.update_one({'id': source['id'], 'currentJobId': record['id'], 'status': 'queued'}, {'$set': {'status': 'converting'}})
+        prefix = record.get('artifactPrefix',f"{source['prefix']}/derived/{record['formatTo'].lower()}")
+        def owned():
+            if not self.db.jobs.find_one({'id':record['id'],'attempt':record['attempt'],'status':'running'}):
+                raise RuntimeError('Worker lease lost before publication')
+            self.drawing(record['ownerId'],record['sourceVersionId'])
+        with tempfile.TemporaryDirectory(prefix='cad-convert-') as temp:
+            directory = Path(temp)
+            self.objects.fget_object(self.bucket, source['sourceKey'], str(directory/'source'))
+            (directory/'request.json').write_text(json.dumps(request), encoding='utf-8')
+            command = [sys.executable, '-m', 'cad_native', 'convert', '--input', str(directory/'source'),
+                       '--request', str(directory/'request.json'), '--out', str(directory/'artifacts'),
+                       '--expected-sha256', source['sha256']]
+            with (directory/'worker.log').open('wb') as log:
+                child = subprocess.Popen(command, cwd=Path(__file__).resolve().parents[1], stdout=log, stderr=subprocess.STDOUT,
+                                         creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+                deadline, heartbeat = time.monotonic()+self.timeout, 0
+                try:
+                    while child.poll() is None:
+                        if self.stopping.wait(.25) or time.monotonic() > deadline:
+                            raise RuntimeError('Worker stopped or exceeded timeout')
+                        if time.monotonic() >= heartbeat:
+                            renewed = self.db.jobs.update_one({'id': record['id'], 'attempt': record['attempt'], 'status': 'running'}, {'$set': {'leaseUntil': utc()+timedelta(seconds=60)}})
+                            if not renewed.matched_count:
+                                raise RuntimeError('Worker lease lost')
+                            heartbeat = time.monotonic()+10
+                finally:
+                    if child.poll() is None:
+                        child.kill()
+                        child.wait()
+            owned()
+            log_key=record.get('logKey',prefix+'/worker.log')
+            self.objects.fput_object(self.bucket, log_key, str(directory/'worker.log'))
+            if child.returncode:
+                diagnostic=directory/'artifacts'/'failure.json'
+                error=json.loads(diagnostic.read_text(encoding='utf-8')) if diagnostic.is_file() and diagnostic.stat().st_size<65536 else {
+                    'code':'CONVERSION_FAILED','message':'File chưa được hỗ trợ hoặc convert thất bại.'}
+                self.finish(record, 'failed', logKey=log_key, error=error)
+                return
+            output = directory/'artifacts'
+            required = {'report.json', 'metrics.json', {'THREEJSVIEW': 'view.cadview', 'DXF': 'output.dxf', 'SVG': 'output.svg','PDF':'output.pdf'}[record['formatTo']]}
+            if not all((output/name).is_file() for name in required):
+                raise RuntimeError('Missing required conversion artifacts')
+            keys = {}
+            for name, mime in ARTIFACTS.items():
+                if (output/name).is_file():
+                    owned()
+                    keys[name] = record.get('artifactKeys',{}).get(name,prefix+'/'+name)
+                    self.objects.fput_object(self.bucket, keys[name], str(output/name), content_type=mime)
+            owned()
+            metadata_key = record.get('metadataKey',prefix+'/metadata.json')
+            self.put_json(metadata_key, {'source': self.document(source), 'request': request, 'artifactKeys': keys,
+                                        'converter': 'cad-native', 'converterBuild':record.get('converterBuild'), 'complete': False, 'autocadComparisonVerified': False})
+            self.finish(record, 'succeeded', artifactKeys=keys, metadataKey=metadata_key, logKey=log_key)
+
+    def dispatch(self, handler, url):
+        """All account-mode routes terminate here; never fall back to disk APIs."""
+        method, path = handler.command, url.path
+        if method in ('POST', 'DELETE'):
+            if handler.headers.get('X-CAD-Request') != '1':
+                fail(403, 'CSRF_REJECTED', 'Missing request protection header.')
+            origin = handler.headers.get('Origin')
+            if origin and origin not in self.allowed_origins:
+                fail(403, 'CSRF_REJECTED', 'Origin is not allowed.')
+        if path.startswith('/auth/'):
+            self.auth(handler, path.split('/')[-1])
+            return
+        if method == 'GET' and path == '/v1/capabilities':
+            from .versions import capabilities
+            handler.json_response(200, {**capabilities(), 'storage': 'minio', 'limits': {'maxUploadBytes': self.max_upload, 'jobTimeoutSeconds': self.timeout, 'workers': 1}})
+            return
+        user = self.user(handler)
+        owner = user['id']
+        if self.file_routes(handler,url,user):return
+        parts = path.strip('/').split('/')
+        if method == 'GET' and path == '/v1/drawings':
+            query = parse_qs(url.query)
+            search = query.get('q', [''])[0][:200]
+            status = query.get('status', [''])[0]
+            try:
+                page = max(1, min(100000, int(query.get('page', ['1'])[0])))
+            except ValueError:
+                fail(400, 'INVALID_PAGE', 'Invalid page.')
+            match = {'ownerId': owner, 'kind': 'drawing', 'status': {'$ne': 'deleted'}}
+            if status:
+                match['status'] = status if status != 'deleted' else {'$ne': 'deleted'}
+            if search:
+                match['filename'] = {'$regex': re.escape(search), '$options': 'i'}
+            values = [clean(v) for v in self.db.drawings.find(match).sort([('createdAt', -1), ('id', -1)]).skip((page-1)*20).limit(20)]
+            handler.json_response(200, {'items': values, 'total': self.db.drawings.count_documents(match), 'page': page, 'pageSize': 20})
+            return
+        if method == 'POST' and path == '/v1/drawings/uploads':
+            self.limit('upload:'+owner, 100, 3600)
+            body = self.body(handler)
+            record = self.new_drawing(owner, body.get('filename'), body.get('bytes'), body.get('formatForm'),file_id=body.get('fileId'))
+            signed = self.signer.presigned_put_object(self.bucket, record['stagingKey'], expires=timedelta(minutes=15))
+            handler.json_response(201, {'drawing': record, 'uploadUrl': signed})
+            return
+        if len(parts) >= 3 and parts[:2] == ['v1', 'drawings']:
+            record = self.drawing(owner, parts[2])
+            action = parts[3] if len(parts) == 4 else ''
+            if method == 'GET' and len(parts) == 3:
+                handler.json_response(200, record)
+                return
+            if method == 'DELETE' and len(parts) == 3:
+                self.db.drawings.update_one({'id': record['id'], 'ownerId': owner}, {'$set': {'status': 'deleted'}})
+                self.db.jobs.update_many({'sourceVersionId': record['id'], 'status': 'queued'}, {'$set': {'status': 'failed', 'error': {'code': 'DELETED', 'message': 'File đã xóa.'}}})
+                handler.json_response(200, {'deleted': True})
+                return
+            if method == 'POST' and action == 'complete-upload':
+                handler.json_response(200, self.finalize(owner, record['id']))
+                return
+            if method == 'POST' and action == 'download-urls':
+                if 'sha256' not in record:
+                    fail(409, 'SOURCE_NOT_READY', 'File chưa sẵn sàng.')
+                job = self.db.jobs.find_one({'id': record.get('currentJobId'), 'ownerId': owner, 'status': 'succeeded'})
+                keys = {'source': record['sourceKey']}
+                if job:
+                    keys.update(job.get('artifactKeys', {}))
+                    keys['metadata.json'] = job['metadataKey']
+                handler.json_response(200, {'urls': {name: self.url(key) for name, key in keys.items()}, 'expiresIn': 900})
+                return
+            if method == 'POST' and action == 'conversions':
+                options=self.body(handler)
+                if set(options)-{'force'} or type(options.get('force',False)) is not bool:
+                    fail(400,'INVALID_OPTIONS','Only force=true|false is accepted.')
+                handler.json_response(202, self.submit(owner, {'sourceVersionId': record['id'], 'formatForm': record['formatForm'], 'formatTo': 'THREEJSVIEW', 'mode': 'geometry'},force=options.get('force',False)))
+                return
+        if method == 'POST' and path == '/v1/documents':
+            # Exported editor snapshots use the same object-store flow.
+            form = parse_qs(url.query).get('formatForm', [''])[0]
+            length = handler.content_length(self.max_upload)
+            record = self.new_drawing(owner, 'source.'+('cadview' if form=='THREEJSVIEW' else form.lower()), length, form, kind='snapshot')
+            with tempfile.TemporaryDirectory(prefix='cad-snapshot-') as temp:
+                file = Path(temp)/'source'
+                remaining = length
+                with file.open('wb') as stream:
+                    while remaining:
+                        chunk = handler.rfile.read(min(1024*1024, remaining))
+                        if not chunk:
+                            fail(400, 'TRUNCATED_UPLOAD', 'Snapshot truncated.')
+                        stream.write(chunk)
+                        remaining -= len(chunk)
+                self.objects.fput_object(self.bucket, record['stagingKey'], str(file))
+            handler.json_response(201, self.finalize(owner, record['id']))
+            return
+        if method == 'GET' and len(parts) == 3 and parts[:2] == ['v1', 'documents']:
+            handler.json_response(200, self.document(self.drawing(owner, parts[2])))
+            return
+        if method == 'POST' and path in ('/v1/conversions', '/v1/conversions/preflight'):
+            request = self.body(handler)
+            assessment = preflight(request)
+            source = self.drawing(owner, request['sourceVersionId'])
+            if source['formatForm'] != request['formatForm'] or 'sha256' not in source:
+                fail(409, 'SOURCE_NOT_READY', 'Nguồn chưa sẵn sàng.')
+            handler.json_response(200 if path.endswith('/preflight') else 202,
+                                  {**assessment, 'sourceVersionId': source['id']} if path.endswith('/preflight') else self.submit(owner, request))
+            return
+        if method == 'GET' and len(parts) in (3, 5, 6) and parts[:2] == ['v1', 'jobs']:
+            record = self.db.jobs.find_one({'id': parts[2], 'ownerId': owner})
+            if not record:
+                fail(404, 'NOT_FOUND', 'Không tìm thấy job.')
+            self.drawing(owner, record['sourceVersionId'])
+            if len(parts) == 3:
+                handler.json_response(200, self.public_job(record))
+                return
+            if parts[3] == 'artifacts' and record['status'] == 'succeeded':
+                key = record.get('artifactKeys', {}).get(parts[4])
+                if key:
+                    handler.json_response(200, {'url': self.url(key), 'expiresIn': 900})
+                    return
+        fail(404, 'NOT_FOUND', 'Route not found.')

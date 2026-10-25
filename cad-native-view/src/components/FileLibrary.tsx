@@ -1,0 +1,273 @@
+import { i18n, useTranslation } from '../i18n';
+import { useEffect, useState } from 'react';
+import { ActionsMenu, ManageVersions, DownloadDrawing, DeleteConfirmation } from './DrawingActions';
+import { cadNativeClient } from '../lib/cadNativeClient';
+import type { NativeJob } from '../types/converter';
+import {
+  accountRequest,
+  navigate,
+  postAccount,
+  statusLabels,
+  type StoredDrawing,
+} from '../lib/accountClient';
+
+export function FileLibrary({
+  picker = false,
+  onOpen,
+  onUpload,
+}: {
+  picker?: boolean;
+  onOpen?: (drawing: StoredDrawing, version?: string) => void;
+  onUpload: () => void;
+}) {
+  const { t } = useTranslation();
+  const [query, setQuery] = useState('');
+  const [status, setStatus] = useState('');
+  const [page, setPage] = useState(1);
+  const [data, setData] = useState<{
+    items: StoredDrawing[];
+    total: number;
+    pageSize: number;
+  } | null>(null);
+  const [error, setError] = useState('');
+  const [pending, setPending] = useState('');
+  const [revision, setRevision] = useState(0);
+  const [versions, setVersions] = useState<StoredDrawing | null>(null);
+  const [download, setDownload] = useState<StoredDrawing | null>(null);
+  const [deleting, setDeleting] = useState<StoredDrawing | null>(null);
+  const [deleteError, setDeleteError] = useState('');
+  const changed = () => setRevision((v) => v + 1);
+  const open = (file: StoredDrawing, version?: string) =>
+    onOpen
+      ? onOpen(file, version)
+      : navigate(`/viewer/${file.id}${version ? `?version=${encodeURIComponent(version)}` : ''}`);
+  useEffect(() => {
+    const controller = new AbortController();
+    let timer: ReturnType<typeof setTimeout>;
+    const load = async () => {
+      try {
+        const result = await accountRequest<{
+          items: StoredDrawing[];
+          total: number;
+          pageSize: number;
+        }>(
+          `/v1/drawings?q=${encodeURIComponent(query)}&status=${picker ? 'ready' : status}&page=${page}`,
+          { signal: controller.signal },
+        );
+        setData(result);
+        setError('');
+      } catch (cause) {
+        if (!controller.signal.aborted)
+          setError(cause instanceof Error ? cause.message : t('account.genericError'));
+      }
+      if (!controller.signal.aborted) timer = setTimeout(() => void load(), 4000);
+    };
+    const debounce = setTimeout(() => void load(), 200);
+    return () => {
+      controller.abort();
+      clearTimeout(timer);
+      clearTimeout(debounce);
+    };
+  }, [query, status, page, picker, revision, t]);
+  async function action(file: StoredDrawing, kind: 'delete' | 'rebuild') {
+    setPending(file.id);
+    setError('');
+    setDeleteError('');
+    try {
+      if (kind === 'delete') {
+        await accountRequest(`/v1/drawings/${file.id}`, { method: 'DELETE' });
+        setDeleting(null);
+      } else {
+        const job = await postAccount<NativeJob>(`/v1/drawings/${file.id}/rebuild`);
+        changed();
+        await cadNativeClient.waitForJob(job);
+      }
+      changed();
+    } catch (cause) {
+      (kind === 'delete' ? setDeleteError : setError)(
+        cause instanceof Error ? cause.message : t('account.genericError'),
+      );
+    } finally {
+      setPending('');
+    }
+  }
+  return (
+    <div className={`file-library ${picker ? 'file-picker' : ''}`}>
+      <div className="library-tools">
+        <input
+          aria-label={t('account.search')}
+          placeholder={t('account.search')}
+          value={query}
+          onChange={(e) => {
+            setQuery(e.target.value);
+            setPage(1);
+          }}
+        />
+        {!picker && (
+          <select
+            aria-label={t('account.status')}
+            value={status}
+            onChange={(e) => {
+              setStatus(e.target.value);
+              setPage(1);
+            }}
+          >
+            <option value="">{t('account.allStatuses')}</option>
+            {Object.entries(statusLabels).map(([key, label]) => (
+              <option key={key} value={key}>
+                {t(label)}
+              </option>
+            ))}
+          </select>
+        )}
+        <button className="button primary" onClick={onUpload}>
+          {t('account.upload')}
+        </button>
+      </div>
+      {error && (
+        <p className="portal-error" role="alert">
+          {error}
+        </p>
+      )}
+      {!data ? (
+        <p role="status">{t('account.loading')}</p>
+      ) : data.items.length === 0 ? (
+        <div className="library-empty">
+          <strong>{t(picker ? 'account.emptyReady' : 'account.empty')}</strong>
+          <p>{t('account.uploadHint')}</p>
+        </div>
+      ) : (
+        <div className="library-table-wrap">
+          <table className="library-table">
+            <thead>
+              <tr>
+                <th>{t('account.filename')}</th>
+                <th>{t('library.version')}</th>
+                <th>{t('account.status')}</th>
+                <th>{t('account.size')}</th>
+                <th>{t('account.uploadedAt')}</th>
+                <th>{t('account.actions')}</th>
+              </tr>
+            </thead>
+            <tbody>
+              {data.items.map((file) => (
+                <tr key={file.id}>
+                  <td>
+                    <strong>{file.filename}</strong>
+                    <small>{file.formatForm}</small>
+                  </td>
+                  <td>
+                    <button className="text-link version-link" onClick={() => setVersions(file)}>
+                      V{file.versionNumber || 1} � {file.versionCount || 1}
+                    </button>
+                  </td>
+                  <td>
+                    <span className={`file-status ${file.status}`}>
+                      {t(statusLabels[file.status] || 'account.status')}
+                    </span>
+                  </td>
+                  <td>{(file.bytes / 1024 / 1024).toFixed(2)} MB</td>
+                  <td>
+                    {new Date(file.createdAt).toLocaleString(
+                      i18n.resolvedLanguage || i18n.language,
+                    )}
+                  </td>
+                  <td>
+                    <ActionsMenu
+                      label={t('library.fileActions', { name: file.filename })}
+                      actions={[
+                        {
+                          label: t('account.open'),
+                          icon: 'open',
+                          disabled: file.status !== 'ready' || !!pending,
+                          run: () => open(file),
+                        },
+                        {
+                          label: t('library.manageVersions'),
+                          icon: 'layers',
+                          run: () => setVersions(file),
+                        },
+                        {
+                          label: t('account.download'),
+                          icon: 'download',
+                          disabled: !!pending || ['uploading', 'verifying'].includes(file.status),
+                          run: () => setDownload(file),
+                        },
+                        {
+                          label: t('library.rebuildFile'),
+                          icon: 'rotate',
+                          disabled:
+                            !!pending ||
+                            ['uploading', 'verifying', 'queued', 'converting'].includes(
+                              file.status,
+                            ),
+                          run: () => void action(file, 'rebuild'),
+                        },
+                        {
+                          label: t('account.delete'),
+                          icon: 'trash',
+                          danger: true,
+                          disabled: !!pending,
+                          run: () => setDeleting(file),
+                        },
+                      ]}
+                    />
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+      {data && (
+        <div className="library-pagination">
+          <span>{t('account.total', { count: data.total })}</span>
+          <button
+            className="button secondary"
+            disabled={page <= 1}
+            onClick={() => setPage(page - 1)}
+          >
+            {t('account.previous')}
+          </button>
+          <span>{t('account.page', { page })}</span>
+          <button
+            className="button secondary"
+            disabled={page * data.pageSize >= data.total}
+            onClick={() => setPage(page + 1)}
+          >
+            {t('account.next')}
+          </button>
+        </div>
+      )}
+      {versions && (
+        <ManageVersions
+          file={versions}
+          onClose={() => setVersions(null)}
+          onChanged={changed}
+          onOpen={(version) => {
+            setVersions(null);
+            open(versions, version);
+          }}
+        />
+      )}
+      {download && <DownloadDrawing file={download} onClose={() => setDownload(null)} />}
+      {deleting && (
+        <DeleteConfirmation
+          file={deleting}
+          pending={!!pending}
+          error={deleteError}
+          onClose={() => {
+            setDeleting(null);
+            setDeleteError('');
+          }}
+          onConfirm={() => void action(deleting, 'delete')}
+        />
+      )}
+      {picker && (
+        <button className="text-link" onClick={() => navigate('/files')}>
+          {t('account.allFiles')}
+        </button>
+      )}
+    </div>
+  );
+}
