@@ -50,6 +50,6 @@ Gate để phát hành writer giới hạn: chọn một phiên bản đích; en
 - [ ] Đủ TEXT Aligned/Fit/Middle/Bottom, oblique/mirroring, SHX/stacking/columns/paragraph features; không tuyên bố toàn bộ font fidelity.
 - [ ] Kiểm đối chiếu độc lập vùng security và SMALL REV trên đúng cùng view/zoom; ảnh khác zoom không dùng đo tuyệt đối.
 - [ ] Native CAD GROUP/layer filters và visibility overrides đầy đủ.
-- [ ] Các decoder legacy, DWG writer, 3D và 4 file corpus chưa convert được vẫn mở.
+- [ ] Các decoder legacy, DWG writer và 3D đầy đủ vẫn mở. Bốn file từng không convert được đã có [bản xem subset](finish/2026-10-25-corpus-display-readers.md); chưa chứng minh toàn bộ entity/fidelity.
 
 [Kiểm chứng cuối và ảnh](validation/2026-10-25-text-export-layer-checks.md). MTEXT background mask và native MULTILEADER vẫn là gate mở; không đánh dấu cả plan hoàn tất.

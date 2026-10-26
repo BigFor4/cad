@@ -1,14 +1,22 @@
 // Original adapter; the host supplies its own Three.js runtime. No CAD SDK imports.
 const magic='CADVIEW1';
+export async function unpackView(buffer) {
+  if(new TextDecoder().decode(new Uint8Array(buffer,0,Math.min(8,buffer.byteLength)))!=='CADVIEWZ')return buffer;
+  if(buffer.byteLength<12||buffer.byteLength>128*1024*1024)throw Error('Invalid compressed view size');
+  const expected=new DataView(buffer).getUint32(8,true);if(expected>512*1024*1024)throw Error('View expansion limit');
+  const reader=new Blob([buffer.slice(12)]).stream().pipeThrough(new DecompressionStream('gzip')).getReader();const chunks=[];let size=0;
+  while(true){const {done,value}=await reader.read();if(done)break;size+=value.length;if(size>expected){await reader.cancel();throw Error('View expansion limit');}chunks.push(value);}
+  if(size!==expected)throw Error('View expansion length mismatch');const result=new Uint8Array(size);let at=0;for(const chunk of chunks){result.set(chunk,at);at+=chunk.length;}return result.buffer;
+}
 export function decodeView(buffer) {
-  if (!(buffer instanceof ArrayBuffer)||buffer.byteLength<12||buffer.byteLength>128*1024*1024)throw Error('Invalid CADVIEW size');
+  if (!(buffer instanceof ArrayBuffer)||buffer.byteLength<12||buffer.byteLength>512*1024*1024)throw Error('Invalid CADVIEW size');
   if(new TextDecoder().decode(new Uint8Array(buffer,0,8))!==magic)throw Error('Invalid CADVIEW header');
   const n=new DataView(buffer).getUint32(8,true),offset=12+Math.ceil(n/4)*4;
   if(n>96*1024*1024||offset>buffer.byteLength)throw Error('Invalid CADVIEW manifest bounds');
   const manifest=JSON.parse(new TextDecoder().decode(new Uint8Array(buffer,12,n)));
   if(manifest.schemaVersion!=='threejsview-v1')throw Error('Unsupported view schema');
   function values(d){const sizes={Float32Array:4,Float64Array:8,Uint32Array:4,Uint16Array:2};const size=sizes[d.type];if(!size||!Number.isSafeInteger(d.offset)||!Number.isSafeInteger(d.length)||d.offset<0||d.length<0||d.length>6000000||(offset+d.offset)%size||offset+d.offset+d.length*size>buffer.byteLength)throw Error('Invalid view buffer range');const Type={Float32Array,Float64Array,Uint32Array,Uint16Array}[d.type];const value=new Type(buffer,offset+d.offset,d.length);if(!value.every(Number.isFinite))throw Error('Non-finite view coordinates');return value;}
-  return {manifest,values};
+  return {manifest,values,binaryLength:buffer.byteLength-offset,byteValues:d=>{if(!Number.isSafeInteger(d.offset)||!Number.isSafeInteger(d.length)||d.offset<0||d.length<0||d.offset+d.length>buffer.byteLength-offset)throw Error('Invalid color bounds');return new Uint8Array(buffer,offset+d.offset,d.length);}};
 }
 function transpose(m){return Array.from({length:16},(_,i)=>m[(i%4)*4+Math.floor(i/4)]);}
 function rgb(style,paper=false){const value=style.resolvedRgb??style.rgb;if(Number.isFinite(value))return value&0xffffff;const aci=style.resolvedAci??style.aci??7;if(paper&&aci===7)return 0;
@@ -30,6 +38,8 @@ export function createView(decoded,THREE,{paper=false,fontFamily=family=>JSON.st
     else if(item.kind==='Fill'||item.kind==='Triangles'){if(item.kind==='Fill'){const indices=[];for(let i=1;i<data.length/3-1;i++)indices.push(0,i,i+1);geometry.setIndex(indices);}else if(data.length%9)throw Error('Invalid triangle stride');object=new THREE.Mesh(geometry,new THREE.MeshBasicMaterial({color:rgb(item.style,paper),side:THREE.DoubleSide,toneMapped:false}));}
     else throw Error('Unsupported view primitive');
     object.name=item.id;object.visible=item.visible;object.userData.cadLayerId=item.layerId;object.userData.cadEntityId=item.entityId;
+    if(item.colors){const descriptor=item.colors;if(descriptor.type!=='Uint8Array'||descriptor.length!==data.length||descriptor.offset<0||descriptor.offset+descriptor.length>decoded.binaryLength)throw Error('Invalid color buffer');const colors=decoded.byteValues(descriptor);geometry.setAttribute('color',new THREE.BufferAttribute(colors,3,true));object.material.vertexColors=true;}
+    if(item.role==='overview'){object.userData.cadRole='helper';object.userData.cadTileId=item.tileId;object.userData.locked=true;}
     object.userData.cadOriginalDisplayColor=object.material.color.getHex();object.userData.cadOriginalStyle=item.style;
     if((item.kind==='Line'||item.kind==='LineSegments')&&entities.has(item.entityId)&&entities.get(item.entityId).packetGeometry!=='display-only'){object.userData.cadAnalytic=entities.get(item.entityId);object.userData.cadOriginalPositions=Array.from(data);}
     root.add(object);

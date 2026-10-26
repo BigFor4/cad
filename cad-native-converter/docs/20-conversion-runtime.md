@@ -18,10 +18,17 @@ Trạng thái 24/10/2026: bản triển khai giới hạn của plan 19, tự vi
 | THREEJSVIEW | SVG, DXF, THREEJSVIEW, PDF | Snapshot/packet có schema; geometry recovery |
 | SVG | SVG, DXF, THREEJSVIEW, PDF | Static shapes/paths/text subset, external resources không được tải |
 | PDF | SVG, DXF, THREEJSVIEW, PDF | Classic-xref, first-page paths; text/clip/images nâng cao chưa có; geometry budget |
+| DWF | SVG, DXF, THREEJSVIEW, PDF | DWF6 ZIP/W2D, 2D plot subset; chưa DWFx/3D DWF/markup/clip đầy đủ |
 
-16 hướng khác format và 4 hướng normalize cùng format có routing subset. Các key
-DWF/DWFx lưu/tải nguyên bản trong account mode; geometry reader và writer
-DWG/DWF/DWFx chưa có. Route chưa có trả 422 `UNSUPPORTED_CONVERSION`;
+20 hướng khác format và 4 hướng normalize cùng format có routing subset. DWFx
+chỉ lưu/tải nguyên bản trong account mode; writer DWG/DWF/DWFx chưa có.
+DWG trên 24 MiB với đích THREEJSVIEW tự dùng profile `large-vector-tiles-0.1`:
+bản tổng thể vector nén và các tile chi tiết tối đa 6.000 entity/tile. FE nạp tối đa
+4 tile trong viewport, giữ nguyên định danh layer/INSERT; chế độ này chỉ xem.
+Tile là artifact `.cadview` trong cùng prefix MinIO, API cấp presigned URL như
+artifact khác; không đưa nội dung geometry vào MongoDB. Rebuild tái dùng tên/key.
+Chi tiết giới hạn ở [plan 25](25-read-all-corpus.md).
+Route chưa có trả 422 `UNSUPPORTED_CONVERSION`;
 `strict-native` trả `STRICT_EXPORT_BLOCKED`. Mọi report ghi `complete=false`;
 thành công không chứng nhận full CAD fidelity. [Báo cáo 31 file](validation/2026-10-25-version-corpus-api.json).
 

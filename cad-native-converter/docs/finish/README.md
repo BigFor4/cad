@@ -23,3 +23,4 @@ Việc đang làm và bước tiếp theo nằm trong checklist; các plan 14–
 - F11: [khởi động trùng instance/data-dir lock](2026-10-24-startup-lock.md), thêm thông báo lỗi rõ và dừng phiên QA cũ đang rảnh.
 
 - [Text/export/UI subset 25/10](2026-10-25-text-export-ui-subset.md) — có giới hạn, plan 24 vẫn mở.
+- [Bản xem cho 31 file corpus](2026-10-25-corpus-display-readers.md) — DWF, ACIS edge display và DWG lớn; chưa full CAD fidelity.

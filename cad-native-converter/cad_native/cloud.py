@@ -454,7 +454,7 @@ class CloudStore(FileVersions):
         for key in ('startedAt', 'finishedAt', 'error', 'converterBuild', 'rebuildAt'):
             if key in record:
                 result[key] = record[key]
-        result['artifacts'] = [{'name': name, 'contentType': ARTIFACTS.get(name, 'application/json'),
+        result['artifacts'] = [{'name': name, 'contentType': ARTIFACTS.get(name, 'application/octet-stream' if name.endswith('.cadview') else 'application/json'),
                                  'url': f"/v1/jobs/{record['id']}/artifacts/{name}"} for name in record.get('artifactKeys', {})]
         return result
 
@@ -569,7 +569,14 @@ class CloudStore(FileVersions):
             if not all((output/name).is_file() for name in required):
                 raise RuntimeError('Missing required conversion artifacts')
             keys = {}
-            for name, mime in ARTIFACTS.items():
+            formats=dict(ARTIFACTS)
+            tiles=list(output.glob('tile-*.cadview'))
+            if len(tiles)>2048:raise RuntimeError('Tile count limit')
+            for tile in tiles:
+                import re
+                if not re.fullmatch(r'tile-[0-9]{4}\.cadview',tile.name) or tile.stat().st_size>128*1024*1024:raise RuntimeError('Invalid tile artifact')
+                formats[tile.name]='application/octet-stream'
+            for name, mime in formats.items():
                 if (output/name).is_file():
                     owned()
                     keys[name] = record.get('artifactKeys',{}).get(name,prefix+'/'+name)

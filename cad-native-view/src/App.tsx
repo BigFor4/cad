@@ -256,7 +256,15 @@ export default function App() {
           ? await cadNativeClient.openStoredDrawing(file, options, version)
           : await cadNativeClient.openDrawing(file, options);
       if (controller.signal.aborted) return;
-      await editor.loadDrawing(result.buffer, result.filename);
+      await editor.loadDrawing(result.buffer, result.filename, async (name, signal) =>
+        (
+          await cadNativeClient.downloadArtifact(
+            result.job,
+            name as import('./types/converter').NativeArtifactName,
+            signal,
+          )
+        ).arrayBuffer(),
+      );
       if (controller.signal.aborted) return;
       // Keep scene buffers in Three.js, outside React/Jotai's document state.
       setDocument({
@@ -407,7 +415,11 @@ export default function App() {
               <span className="document-type">{document?.source.formatForm || 'CAD'}</span>
             </div>
             <span className="document-hint">
-              {document ? t('workspace.originalPreserved') : 'DWG / DXF / SVG / PDF / CADVIEW'}
+              {snapshot.readOnlyDisplay
+                ? t('account.largeDisplay')
+                : document
+                  ? t('workspace.originalPreserved')
+                  : 'DWG / DXF / DWF / SVG / PDF / CADVIEW'}
             </span>
             {document && (
               <button className="report-shortcut" onClick={() => setModal('report')}>
@@ -748,11 +760,13 @@ export default function App() {
         </span>
         <span className="status-spacer" />
         <span className="edit-status">
-          {dirty
-            ? t('workspace.modified')
-            : document
-              ? t('workspace.loaded')
-              : t('workspace.ready')}
+          {snapshot.readOnlyDisplay
+            ? t('account.largeDisplay')
+            : dirty
+              ? t('workspace.modified')
+              : document
+                ? t('workspace.loaded')
+                : t('workspace.ready')}
         </span>
         <DraftingStatusControls snapshot={snapshot} editor={editor} disabled={!editor || busy} />
         <span className="units">{document?.metrics.units.unit || t('workspace.drawingUnits')}</span>

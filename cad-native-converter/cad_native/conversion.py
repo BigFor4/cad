@@ -12,7 +12,7 @@ from .svg import preview
 from .view import read_snapshot,write_view,strict_json
 
 FORMATS=('DWG','DXF','DWF','DWFx','SVG','PDF','THREEJSVIEW')
-READERS=('DWG','DXF','THREEJSVIEW','SVG','PDF')
+READERS=('DWG','DXF','THREEJSVIEW','SVG','PDF','DWF')
 WRITERS=('SVG','DXF','THREEJSVIEW','PDF')
 
 
@@ -79,7 +79,7 @@ def sniff(path):
                     types=package.read(info)
                     if b'fixeddocumentsequence' in types.lower() and b'xps' in types.lower():return 'DWFx'
         except (KeyError,zipfile.BadZipFile):pass
-    if prefix.startswith(b'CADVIEW1'):return 'THREEJSVIEW'
+    if prefix.startswith((b'CADVIEW1',b'CADVIEWZ')):return 'THREEJSVIEW'
     stripped=prefix.lstrip()
     if stripped.startswith(b'{'):
         try:
@@ -113,6 +113,18 @@ def convert(path,request,out,expected_sha256=None):
     digest=hashlib.sha256(Path(path).read_bytes()).hexdigest()
     if expected_sha256 is not None and digest!=expected_sha256:raise ConversionError('SOURCE_HASH_MISMATCH','Immutable source changed since job acceptance')
     native=None
+    if actual=='DWG' and request['formatTo']=='THREEJSVIEW' and Path(path).stat().st_size>24*1024*1024:
+        from .large_view import write_large
+        setting=request.get('targetOptions',{}).get('curveTolerance',{'value':1.,'unit':'drawing-unit'})
+        destination=Path(out);view=write_large(path,destination,tolerance=setting['value'],tolerance_unit=setting['unit'])
+        report={'formatForm':actual,'formatTo':'THREEJSVIEW','sourceSha256':digest,'complete':False,'autocadComparisonVerified':False,
+            'issues':[{'code':'LARGE_VECTOR_TILED_DISPLAY','message':view['largeDisplay']['policy']}], 'metrics':view['metrics'],
+            'export':{'profile':view['profile'],'renderObjects':len(view['objects']),'tiles':len(view['largeDisplay']['tiles']),
+                'curveTolerance':setting,
+                'sourceOccurrences':view['largeDisplay']['sourceOccurrences'],'sourceEntities':view['largeDisplay']['sourceEntities']},'artifact':'view.cadview'}
+        for name,value in [('report.json',report),('metrics.json',view['metrics'])]:
+            (destination/name).write_text(json.dumps(value,ensure_ascii=False,allow_nan=False)+'\n',encoding='utf8')
+        return report
     if actual=='DWG':native=read_drawing(path);scene=from_drawing(native)
     elif actual=='DXF':scene=dxf.read(path)
     elif actual=='SVG':
@@ -120,6 +132,9 @@ def convert(path,request,out,expected_sha256=None):
         scene=read(path)
     elif actual=='PDF':
         from .pdf_input import read
+        scene=read(path)
+    elif actual=='DWF':
+        from .dwf_input import read
         scene=read(path)
     else:scene=read_snapshot(path)
     scene['source']={k:v for k,v in scene['source'].items() if k!='path'}

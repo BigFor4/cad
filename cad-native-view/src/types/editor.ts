@@ -80,6 +80,7 @@ export interface EditorProperty {
 }
 
 export interface EditorSnapshot {
+  readOnlyDisplay?: boolean;
   layers: EditorLayer[];
   selection: EditorSelection[];
   objectCount: number;
@@ -108,7 +109,11 @@ export interface ThreeEditorOptions {
 }
 
 export interface ThreeEditorHandle {
-  loadDrawing: (buffer: ArrayBuffer, filename: string) => Promise<void>;
+  loadDrawing: (
+    buffer: ArrayBuffer,
+    filename: string,
+    loadArtifact?: (name: string, signal: AbortSignal) => Promise<ArrayBuffer>,
+  ) => Promise<void>;
   snapshot: () => Record<string, unknown>;
   command: (input: string) => boolean;
   fit: () => void;

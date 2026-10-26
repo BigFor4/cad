@@ -1,7 +1,9 @@
 # CAD Native Converter
 
-Ưu tiên hiện tại: [plan 22 — sửa fidelity ECS theo ảnh](docs/22-ecs-layer-fidelity-repair-plan.md).
+Ưu tiên tiếp tục: **[kế hoạch 2026-10-27 — yêu cầu mới và toàn bộ backlog chưa hoàn tất](docs/2026-10-27/README.md)**. Lượt bàn giao này chỉ rà soát/viết plan; socket và các lỗi mới chưa được triển khai.
 [Mục lục docs](docs/README.md) · [Audit đã làm/chưa làm 25/10](docs/validation/2026-10-25-plan-audit.md).
+
+Mới nhất: [31/31 file E1 - Standard có bản xem qua API Docker](docs/finish/2026-10-25-corpus-display-readers.md). DWF 2D, ACIS wireframe và bản vẽ DWG lớn đã có nhánh đọc subset; chưa phải toàn bộ CAD fidelity hoặc mọi đời DWG.
 
 Account/storage mode now runs in this same Python service: MongoDB stores account,
 session and small file/job records; private MinIO stores immutable originals,
@@ -24,7 +26,7 @@ Contract mới nhất: [formatForm → formatTo, nhận layer/mesh viewport và 
 
 [Thiết kế PDF vector](docs/16-vector-pdf-and-universal-conversion-plan.md) giữ baseline 6 document formats/30 hướng trước khi bổ sung viewport input; dùng plan 19 cho contract mới nhất. Đã kiểm cấu trúc mẫu PDF local; PDF vector subset đã có; xem phạm vi hiện tại trong plan 24.
 
-Kế hoạch mở rộng mới: [DWG/DXF/DWF/DWFx/SVG và chuyển đổi hai chiều](docs/14-multiformat-conversion-plan.md), [audit lịch sử](docs/finish/15-expanded-corpus-assessment.md). Đã sửa FileDepList flag 2 và đọc inventory của 8 mẫu AC1021 trước đây bị từ chối; checksum vẫn được kiểm tra. DWF/DWFx chưa có decoder; SVG/PDF input đã có subset có giới hạn.
+Kế hoạch mở rộng mới: [DWG/DXF/DWF/DWFx/SVG và chuyển đổi hai chiều](docs/14-multiformat-conversion-plan.md), [audit lịch sử](docs/finish/15-expanded-corpus-assessment.md). DWF6/W2D đã có reader 2D plot subset; DWFx chưa có decoder. SVG/PDF input có subset có giới hạn. Hai mẫu DWG 3D có nhánh đọc SAB để hiển thị cạnh và đường biểu diễn mặt cầu, chưa tessellate BRep. [Phạm vi đọc bộ file hiện tại](docs/25-read-all-corpus.md).
 
 **Trạng thái ngày 24/10/2026: reader và conversion subset chạy bằng Python stdlib.** ECS đã kiểm API, capture viewport, snap tĩnh, MTEXT Arial đậm xuống 3 dòng và vòng DXF bằng reader tự viết. Chưa xác minh tương đương AutoCAD; chưa có DWG writer. 39 operations OpenAPI/canonical schema cũ vẫn là dự thảo. Repo Git local chưa có remote GitHub.
 

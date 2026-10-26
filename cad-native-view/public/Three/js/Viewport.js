@@ -1214,6 +1214,10 @@ function Viewport( editor ) {
 				}
 			}
 		} else scene.traverse( object => {
+			// Overview batches and read-only display tiles are not analytic CAD
+			// snap sources. Scanning their tessellation creates millions of false
+			// endpoints and can exhaust memory before the drawing is displayed.
+			if ( object.userData?.cadRole === 'helper' || object.userData?.cadDisplayOnly ) return;
 			const source = object.userData?.drawingDescriptor?.source;
 			const handle = source?.handle ?? object.userData?.handle ?? object.userData?.extras?.handle ?? object.userData?.drawingEntityId ?? object.uuid;
 			const instancePath = source?.instancePath ?? object.userData?.instancePath ?? [];

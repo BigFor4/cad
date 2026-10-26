@@ -53,9 +53,9 @@ def insert_matrix(geometry, base_point, row=0, column=0):
     return multiply(matrix,translate([-v for v in base_point]))
 
 
-def occurrences(objects, root_block=None, limit=1000000, external=None, source_id='main'):
+def occurrences(objects, root_block=None, limit=1000000, external=None, source_id='main', collector=None):
     """Expand active block member graph, preserving sort keys and INSERT paths."""
-    issues, result = [], []
+    issues, result = [], [] if collector is None else collector
     external=external or {'drawings':{},'bindings':{}}
     databases={source_id:objects,**external['drawings']}
     all_layers={key:{h:v for h,v in db.items() if v['nativeType']=='LAYER'} for key,db in databases.items()}

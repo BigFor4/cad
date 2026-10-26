@@ -80,7 +80,7 @@ class VersioningTests(unittest.TestCase):
         for account in (user,other):
             self.store.db.users.delete_one({'id':account['id']});self.store.db.sessions.delete_many({'userId':account['id']})
 
-    def test_filename_inference_and_original_dwf_download_without_fake_conversion(self):
+    def test_filename_inference_and_dwf_plot_conversion(self):
         from pathlib import Path
         from cad_native.cloud import utc
         user,cookie=self.account()
@@ -97,8 +97,11 @@ class VersioningTests(unittest.TestCase):
         status,signed,_=self.request('POST',path+'/downloads',{'format':'DWF'},cookie)
         self.assertEqual(status,200,signed)
         with urlopen(signed['url']) as response:self.assertEqual(response.read(),payload)
-        status,unsupported,_=self.request('POST',path+'/downloads',{'format':'SVG'},cookie)
-        self.assertEqual(status,422,unsupported);self.assertEqual(unsupported['error']['code'],'UNSUPPORTED_CONVERSION')
+        status,converted,_=self.request('POST',path+'/downloads',{'format':'SVG'},cookie)
+        self.assertEqual(status,202,converted);self.wait(converted['job'],cookie)
+        status,signed,_=self.request('GET',f'/v1/jobs/{converted["job"]["id"]}/artifacts/{converted["artifact"]}',cookie=cookie)
+        self.assertEqual(status,200)
+        with urlopen(signed['url']) as response:self.assertTrue(response.read().startswith(b'<svg'))
         self.assertEqual(self.request('DELETE',path,cookie=cookie)[0],200)
         self.store.db.users.delete_one({'id':user['id']});self.store.db.sessions.delete_many({'userId':user['id']})
 

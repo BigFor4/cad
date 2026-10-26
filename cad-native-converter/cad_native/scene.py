@@ -18,7 +18,7 @@ def from_drawing(report):
         source=occurrence['sourceSha256'];record=maps[source][occurrence['entityHandle']]
         if record['nativeType'] in ('BLOCK','ENDBLK','SEQEND'):continue
         leader_style={}
-        if record.get('geometry',{}).get('kind')=='LEADER':
+        if (record.get('geometry') or {}).get('kind')=='LEADER':
             from .dim_overrides import read as read_overrides
             dimension_style=maps[source].get(record.get('dimensionStyleHandle'),{})
             try:
@@ -35,7 +35,9 @@ def from_drawing(report):
             'sourceId':source,'instancePath':occurrence['instancePath'],'layerId':occurrence['effectiveLayerSource']+':'+str(occurrence['effectiveLayerHandle']),
             'visible':occurrence['visible'],'matrix':occurrence['worldMatrix'],
             'geometry':record.get('geometry'),'style':occurrence['style'],
-            'dimensionBlockExpanded':occurrence.get('dimensionBlockExpanded',False),'displayOnly':occurrence.get('displayOnly',False),
+            'dimensionBlockExpanded':occurrence.get('dimensionBlockExpanded',False),'displayOnly':record.get('displayOnly',False) or occurrence.get('displayOnly',False),
+            'acisDisplay':record.get('acisDisplay'),
+            **({'packetGeometry':'display-only'} if record.get('displayOnly') else {}),
             'leaderStyle':leader_style,
             'leaderArrowExpanded':occurrence.get('leaderArrowExpanded',False),
             'textStyle':maps[source].get(record.get('styleHandle'),{}),
@@ -55,8 +57,10 @@ def from_drawing(report):
                     face=database.get(dash.get('styleHandle'),{})
                     dashes.append({**dash,'fontName':face.get('fontName','Arial'),'widthFactor':face.get('widthFactor',1.)})
                 linetypes.append({'id':source+':'+handle,'name':record['name'],'patternLength':record['patternLength'],'dashes':dashes})
+    display_issues=[{'code':'ACIS_EDGE_DISPLAY_ONLY','entities':sum(bool(e.get('acisDisplay')) for e in entities),
+                     'message':'Native edges and analytic isocurves only; BRep surfaces and solid editing are not implemented.'}] if any(e.get('acisDisplay') for e in entities) else []
     return {'schemaVersion':'cad-scene-0.2','idScope':report['source']['sha256'],'source':report['source'],'units':report['units'],'linetypes':linetypes,
-        'layers':layers,'entities':entities,'issues':report['graphIssues'],'display':report.get('display',{}),
+        'layers':layers,'entities':entities,'issues':[*report['graphIssues'],*display_issues],'display':report.get('display',{}),
             'nativeCoverage':report['summary'],'complete':False,'autocadComparisonVerified':False}
 
 
@@ -123,7 +127,7 @@ def primitive(entity,tolerance=1.):
     g=entity.get('geometry');m=entity.get('matrix',IDENTITY)
     result={'paths':[],'fills':[],'frames':[],'snapPoints':[],'segments':[],
             'length':None,'method':'unsupported','error':None,'status':'unsupported'}
-    if not g or entity.get('decodeStatus','decoded')!='decoded':return result
+    if not g or (entity.get('decodeStatus','decoded')!='decoded' and not entity.get('displayOnly')):return result
     kind=g['kind'];points=result['snapPoints']
     def snap(p,mode,key):points.append({'point':p,'type':mode,'id':entity['id']+':'+key,'quality':'analytic-derived'})
     def segment(a,b,key):

@@ -24,5 +24,10 @@ def capabilities():
         'schemaVersion': 'reader-0.1',
         'formatPairApi':True,'formatKeys':list(FORMATS),'sourceReaders':list(READERS),'targetWriters':list(WRITERS),
         'conversionProfiles':{'SVG':'static-2d-subset','DXF':'ascii-ac1024-geometry-subset','THREEJSVIEW':'diagnostic-analytic-0.1','PDF':'vector-pdf-2d-subset'},
+        'displayReaders':{'DWF':'DWF6 ZIP/W2D 2D plot subset; no DWFx or 3D DWF',
+                          'ACIS':'SAB v2 straight/elliptic edges and analytic sphere isocurves; no BRep tessellation'},
+        'largeDrawingDisplay':{'profile':'large-vector-tiles-0.1','automaticDwgThresholdBytes':24*1024*1024,
+                              'readOnly':True,'maxTiles':2048,'maxExpandedPacketBytes':512*1024*1024,
+                              'viewportDetailTileLimit':4,'nativeExport':False,'complete':False},
         'routes':[{'formatForm':a,'formatTo':b,'implemented':a in READERS and b in WRITERS,'complete':False} for a in FORMATS for b in FORMATS if a!=b],
     }

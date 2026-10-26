@@ -88,7 +88,16 @@ def decode(frame, modern=True):
     value = common(frame, modern)
     r, s, kind = frame.bits, frame.strings, frame.type
     value['decodeStatus'] = 'decoded'
-    if kind == 'LINE':
+    if kind in ('3DSOLID','BODY','REGION','PLANESURFACE'):
+        from .acis_display import read_entity
+        try:
+            geometry,coverage=read_entity(frame)
+            value.update(geometry=geometry,acisDisplay=coverage,displayOnly=True,decodeStatus='partial',
+                unsupportedReason='ACIS native edge display; BRep surfaces/editing not implemented')
+        except DwgError as error:
+            if 'UNSUPPORTED' not in str(error):raise
+            value.update(decodeStatus='unsupported',unsupportedReason=str(error))
+    elif kind == 'LINE':
         zzero = r.read(1)
         x = r.double(); ex = r.dd(x)
         y = r.double(); ey = r.dd(y)

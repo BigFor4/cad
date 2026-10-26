@@ -98,6 +98,10 @@ interface NativeLayer {
 }
 interface NativeDecoded {
   manifest: {
+    largeDisplay?: {
+      tiles: { name: string; count: number; bounds: number[][] }[];
+      sourceEntities: number;
+    };
     fonts?: { sha256: string; family: string; bold: boolean; italic: boolean; data: string }[];
     texts?: { layout: { lines: { family: string }[][] } }[];
     scene: { entities: NativeEntity[]; layers: NativeLayer[]; units: unknown };
@@ -119,6 +123,7 @@ interface NativeDecoded {
   };
 }
 interface NativeBridge {
+  unpackView: (buffer: ArrayBuffer) => Promise<ArrayBuffer>;
   decodeView: (buffer: ArrayBuffer) => NativeDecoded;
   createView: (
     decoded: NativeDecoded,
@@ -628,7 +633,7 @@ export async function createThreeEditor(
       layers.set(layer.id, {
         id: layer.id,
         name: layer.name || layer.id,
-        count: 0,
+        count: largeDisplay ? Number(layer.sourceEntityCount || 0) : 0,
         visible: layerVisibility.get(layer.id) ?? true,
         color: '#a6b7c5',
       });
@@ -649,7 +654,7 @@ export async function createThreeEditor(
       layers.set(id, layer);
       const entityId = String(object.userData.drawingEntityId || object.uuid);
       if (!seenEntities.has(entityId)) {
-        layer.count++;
+        if (!largeDisplay) layer.count++;
         seenEntities.add(entityId);
         layer.children ||= [];
         let children = layer.children;
@@ -694,9 +699,10 @@ export async function createThreeEditor(
         visible: isVisible(object),
       }));
     options.onSnapshot?.({
+      readOnlyDisplay: Boolean(largeDisplay),
       layers: [...layers.values()],
       selection: selected,
-      objectCount: objects.length,
+      objectCount: largeDisplay?.sourceEntities || objects.length,
       canUndo: editor.history.undos.length > 0,
       canRedo: editor.history.redos.length > 0,
       mode,
@@ -782,6 +788,164 @@ export async function createThreeEditor(
   viewport.dom.addEventListener('contextmenu', contextMenu);
   editor.signals.windowResize.dispatch();
 
+  const fontCssCache = new Map<string, string>();
+  let retainedFontBytes = 0;
+  let largeDisplay: NativeDecoded['manifest']['largeDisplay'] | undefined;
+  let tileLoader: ((name: string, signal: AbortSignal) => Promise<ArrayBuffer>) | undefined;
+  let tileController = new AbortController();
+  let tileTimer: ReturnType<typeof setTimeout> | undefined;
+  const loadedTiles = new Map<string, Three.Group>();
+  const loadingTiles = new Set<string>();
+  let wantedTiles = new Set<string>();
+  async function preparePacketRoot(decoded: NativeDecoded): Promise<Three.Group> {
+    const fontModule = (await loadRuntime())[9] as {
+      resolveDrawingFontFamily: (family: string) => string;
+      loadDrawingFonts: (family: string) => Promise<unknown>;
+      getDrawingFontCss: (family: string) => string;
+    };
+    const packetFonts = fontCssCache;
+    let fontBytes = 0;
+    if ((decoded.manifest.fonts?.length || 0) > 64) throw new Error('Font resource count limit');
+    for (const resource of decoded.manifest.fonts || []) {
+      if (!/^[a-f0-9]{64}$/.test(resource.sha256) || resource.data.length > 12 * 1024 * 1024)
+        throw new Error('Invalid font resource');
+      if (packetFonts.has(resource.sha256)) continue;
+      const bytes = Uint8Array.from(atob(resource.data), (char) => char.charCodeAt(0));
+      fontBytes += bytes.length;
+      if (
+        fontBytes > 16 * 1024 * 1024 ||
+        retainedFontBytes + bytes.length > 16 * 1024 * 1024 ||
+        packetFonts.size >= 64
+      )
+        throw new Error('Font resource size limit');
+      const digest = Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes)), (v) =>
+        v.toString(16).padStart(2, '0'),
+      ).join('');
+      if (digest !== resource.sha256) throw new Error('Font resource checksum mismatch');
+      const name = `CAD Packet ${digest}`;
+      const face = await new FontFace(name, bytes, {
+        weight: resource.bold ? '700' : '400',
+        style: resource.italic ? 'italic' : 'normal',
+      }).load();
+      if (disposed) throw new Error('The editor has been closed.');
+      globalThis.document.fonts.add(face);
+      packetFontFaces.add(face);
+      packetFonts.set(digest, `"${name}"`);
+      retainedFontBytes += bytes.length;
+    }
+    const families = new Set(
+      (decoded.manifest.texts || []).flatMap((text) =>
+        text.layout.lines.flatMap((line) =>
+          line.map((run) => fontModule.resolveDrawingFontFamily(run.family)),
+        ),
+      ),
+    );
+    await Promise.all([...families].map((family) => fontModule.loadDrawingFonts(family)));
+    if (disposed) throw new Error('The editor has been closed.');
+    return bridge.createView(decoded, THREE, {
+      fontFamily: (family, hash) =>
+        packetFonts.get(hash || '') ||
+        fontModule.getDrawingFontCss(fontModule.resolveDrawingFontFamily(family)),
+    });
+  }
+
+  function scheduleTiles() {
+    if (!largeDisplay || !tileLoader || disposed) return;
+    if (tileTimer) clearTimeout(tileTimer);
+    tileTimer = setTimeout(() => void refreshTiles(), 200);
+  }
+  async function refreshTiles() {
+    if (!largeDisplay || !tileLoader || !importedRoot || disposed) return;
+    const controller = tileController;
+    editor.camera.updateMatrixWorld();
+    const width = container.clientWidth,
+      height = container.clientHeight;
+    const candidates = largeDisplay.tiles
+      .map((tile) => {
+        const projected = [];
+        for (const x of [tile.bounds[0][0], tile.bounds[1][0]])
+          for (const y of [tile.bounds[0][1], tile.bounds[1][1]])
+            for (const z of [tile.bounds[0][2], tile.bounds[1][2]]) {
+              projected.push(
+                new THREE.Vector3(x, y, z).applyMatrix4(cadToEditor).project(editor.camera),
+              );
+            }
+        const minX = Math.min(...projected.map((p) => p.x)),
+          maxX = Math.max(...projected.map((p) => p.x));
+        const minY = Math.min(...projected.map((p) => p.y)),
+          maxY = Math.max(...projected.map((p) => p.y));
+        const visible = maxX >= -1 && minX <= 1 && maxY >= -1 && minY <= 1;
+        return {
+          tile,
+          visible,
+          size: Math.max(((maxX - minX) * width) / 2, ((maxY - minY) * height) / 2),
+          distance: Math.hypot((minX + maxX) / 2, (minY + maxY) / 2),
+        };
+      })
+      .filter((t) => t.visible && t.size > 350)
+      .sort((a, b) => a.distance - b.distance)
+      .slice(0, 4);
+    const wanted = new Set(candidates.map((t) => t.tile.name));
+    wantedTiles = wanted;
+    for (const [name, root] of loadedTiles)
+      if (!wanted.has(name)) {
+        editor.removeObject(root);
+        disposeObjects(root);
+        loadedTiles.delete(name);
+      }
+    importedRoot.traverse((object) => {
+      if (object.userData.cadTileId)
+        object.visible =
+          !loadedTiles.has(object.userData.cadTileId) &&
+          (layerVisibility.get(String(object.userData.cadLayerId)) ?? true);
+    });
+    for (const { tile } of candidates) {
+      if (loadedTiles.has(tile.name) || loadingTiles.has(tile.name)) continue;
+      loadingTiles.add(tile.name);
+      try {
+        const data = await tileLoader(tile.name, controller.signal);
+        if (controller.signal.aborted) return;
+        const decoded = bridge.decodeView(await bridge.unpackView(data));
+        const root = await preparePacketRoot(decoded);
+        if (controller.signal.aborted || !wantedTiles.has(tile.name)) {
+          disposeObjects(root);
+          continue;
+        }
+        const entities = new Map(decoded.manifest.scene.entities.map((e) => [e.id, e]));
+        const names = new Map(layerDefinitions.map((l) => [l.id, l.name]));
+        root.userData.locked = true;
+        root.name = tile.name;
+        root.traverse((object: DrawingObject) => {
+          if (!object.geometry) return;
+          const entity = entities.get(String(object.userData.cadEntityId));
+          object.userData.drawingEntityId = tile.name + ':' + (entity?.id || object.uuid);
+          object.userData.entityType = entity?.nativeType || object.type;
+          object.userData.handle = entity?.handle || entity?.id;
+          object.userData.layer = names.get(String(object.userData.cadLayerId));
+          object.userData.cadInstancePath = entity?.instancePath || [];
+          object.userData.layerLocked = true;
+          object.userData.cadDisplayOnly = true;
+          object.visible &&= layerVisibility.get(String(object.userData.cadLayerId)) ?? true;
+        });
+        root.applyMatrix4(cadToEditor);
+        loadedTiles.set(tile.name, root);
+        editor.addObject(root);
+        importedRoot?.traverse((object) => {
+          if (object.userData.cadTileId === tile.name) object.visible = false;
+        });
+        scheduleSnapshot();
+        editor.signals.sceneGraphChanged.dispatch();
+      } catch (error) {
+        if (!controller.signal.aborted) options.onMessage?.(String(error));
+      } finally {
+        loadingTiles.delete(tile.name);
+      }
+    }
+    editor.signals.sceneGraphChanged.dispatch();
+  }
+  subscribe('cameraChanged', scheduleTiles);
+  subscribe('windowResize', scheduleTiles);
+
   const handle: ThreeEditorHandle = {
     selectLayerNode(id) {
       const objects = drawingObjects();
@@ -800,54 +964,21 @@ export async function createThreeEditor(
           }),
         );
     },
-    async loadDrawing(buffer, filename) {
+    async loadDrawing(buffer, filename, loadArtifact) {
+      tileController.abort();
+      tileController = new AbortController();
+      loadedTiles.clear();
+      loadingTiles.clear();
+      largeDisplay = undefined;
+      tileLoader = loadArtifact;
       if (disposed) throw new Error('The editor has been closed.');
       for (const face of packetFontFaces) globalThis.document.fonts.delete(face);
       packetFontFaces.clear();
-      const decoded = bridge.decodeView(buffer);
-      const fontModule = (await loadRuntime())[9] as {
-        resolveDrawingFontFamily: (family: string) => string;
-        loadDrawingFonts: (family: string) => Promise<unknown>;
-        getDrawingFontCss: (family: string) => string;
-      };
-      const packetFonts = new Map<string, string>();
-      let fontBytes = 0;
-      if ((decoded.manifest.fonts?.length || 0) > 64) throw new Error('Font resource count limit');
-      for (const resource of decoded.manifest.fonts || []) {
-        if (!/^[a-f0-9]{64}$/.test(resource.sha256) || resource.data.length > 12 * 1024 * 1024)
-          throw new Error('Invalid font resource');
-        const bytes = Uint8Array.from(atob(resource.data), (char) => char.charCodeAt(0));
-        fontBytes += bytes.length;
-        if (fontBytes > 16 * 1024 * 1024) throw new Error('Font resource size limit');
-        const digest = Array.from(
-          new Uint8Array(await crypto.subtle.digest('SHA-256', bytes)),
-          (v) => v.toString(16).padStart(2, '0'),
-        ).join('');
-        if (digest !== resource.sha256) throw new Error('Font resource checksum mismatch');
-        const name = `CAD Packet ${digest}`;
-        const face = await new FontFace(name, bytes, {
-          weight: resource.bold ? '700' : '400',
-          style: resource.italic ? 'italic' : 'normal',
-        }).load();
-        if (disposed) throw new Error('The editor has been closed.');
-        globalThis.document.fonts.add(face);
-        packetFontFaces.add(face);
-        packetFonts.set(digest, `"${name}"`);
-      }
-      const families = new Set(
-        (decoded.manifest.texts || []).flatMap((text) =>
-          text.layout.lines.flatMap((line) =>
-            line.map((run) => fontModule.resolveDrawingFontFamily(run.family)),
-          ),
-        ),
-      );
-      await Promise.all([...families].map((family) => fontModule.loadDrawingFonts(family)));
-      if (disposed) throw new Error('The editor has been closed.');
-      const root = bridge.createView(decoded, THREE, {
-        fontFamily: (family, hash) =>
-          packetFonts.get(hash || '') ||
-          fontModule.getDrawingFontCss(fontModule.resolveDrawingFontFamily(family)),
-      });
+      fontCssCache.clear();
+      retainedFontBytes = 0;
+      const decoded = bridge.decodeView(await bridge.unpackView(buffer));
+      largeDisplay = decoded.manifest.largeDisplay;
+      const root = await preparePacketRoot(decoded);
       const entities = new Map(
         decoded.manifest.scene.entities.map((entity) => [entity.id, entity]),
       );
@@ -855,11 +986,13 @@ export async function createThreeEditor(
         decoded.manifest.scene.layers.map((layer) => [layer.id, layer.name || layer.id]),
       );
       root.name = filename;
+      if (largeDisplay) root.userData.locked = true;
       root.traverse((object: DrawingObject) => {
         if (!object.geometry) return;
         const entityId = String(object.userData.cadEntityId || object.userData.cadText?.id || '');
         const entity = entities.get(entityId);
         object.userData.cadEntityId = entityId;
+        object.userData.cadDisplayOnly = Boolean(largeDisplay || entity?.displayOnly);
         object.userData.drawingEntityId = entityId || object.uuid;
         object.userData.layer = layerNames.get(String(object.userData.cadLayerId)) || '0';
         object.userData.entityType = entity?.nativeType || entity?.geometry?.kind || object.type;
@@ -906,6 +1039,7 @@ export async function createThreeEditor(
         }
         editor.geometries = {};
         importedRoot = root;
+        if (largeDisplay) scheduleTiles();
         isolationStack = [];
         hiddenObjects = [];
         pendingCommand = '';
@@ -927,7 +1061,11 @@ export async function createThreeEditor(
         editor.scene.userData.cadCoordinates = {
           viewToWcs: transpose(world.multiply(cadToEditor.clone().invert()).toArray()),
         };
-        editor.scene.background = new THREE.Color('#111820');
+        const sourceFormat = (decoded.manifest.scene as unknown as { source?: { format?: string } })
+          .source?.format;
+        editor.scene.background = new THREE.Color(
+          ['DWF', 'PDF', 'SVG'].includes(sourceFormat || '') ? '#ffffff' : '#111820',
+        );
         editor.addObject(root);
         if (decoded.manifest.snapData) {
           const pointToEditor = (point: number[]) =>
@@ -965,6 +1103,10 @@ export async function createThreeEditor(
       }
     },
     snapshot() {
+      if (largeDisplay)
+        throw new Error(
+          'Large drawing display is read-only. Download the original source from the file library.',
+        );
       if (!importedRoot) throw new Error('Open a drawing before exporting.');
       editor.scene.traverse((object: DrawingObject) => {
         if (!object.geometry) return;
@@ -997,6 +1139,13 @@ export async function createThreeEditor(
       return result;
     },
     command(input) {
+      if (
+        largeDisplay &&
+        !/^(ESC|SELECT|FIT|ZOOM|PAN|ORBIT|PROPERTIES|LAYERS|HIDEOBJECTS|UNISOLATEOBJECTS|ISOLATEOBJECTS)(\s|$)/i.test(
+          input.trim(),
+        )
+      )
+        return false;
       if (disposed) return false;
       const raw = input.trim();
       const upper = raw.toUpperCase();
@@ -1336,6 +1485,11 @@ export async function createThreeEditor(
       editor.signals.sceneGraphChanged.dispatch();
       if (!loading) options.onDirty?.();
       scheduleSnapshot();
+      if (largeDisplay)
+        importedRoot?.traverse((object) => {
+          if (object.userData.cadLayerId === id && object.userData.cadTileId)
+            object.visible = visible && !loadedTiles.has(object.userData.cadTileId);
+        });
     },
     setGrid(enabled) {
       drafting.grid = enabled;
@@ -1349,6 +1503,13 @@ export async function createThreeEditor(
       handle.setSettings({ snap: enabled });
     },
     action(action, pointer) {
+      if (
+        largeDisplay &&
+        !/^(SELECT|FIT|ZOOM|PAN|ORBIT|PROPERTIES|LAYERS|HIDEOBJECTS|UNISOLATEOBJECTS|ISOLATEOBJECTS|LAYON|LAYOFF|LAYISO|LAYUNISO)/i.test(
+          action,
+        )
+      )
+        return false;
       const upper = action.toUpperCase();
       if (upper === 'CUT') {
         editor.signals.clipboardCutRequested.dispatch();
@@ -1516,6 +1677,7 @@ export async function createThreeEditor(
       handle.setSettings({ navigation: mode });
     },
     setStyle(style) {
+      if (largeDisplay) return;
       const normalized = {
         ...style,
         color: style.color ?? style.lineColor ?? style.textColor,
@@ -1536,6 +1698,7 @@ export async function createThreeEditor(
       scheduleSnapshot();
     },
     setSelectionProperty(key, value) {
+      if (largeDisplay) return;
       const targets = selectedObjects();
       if (!targets.length) throw new Error('Select an object first.');
       for (const object of targets)
@@ -1680,6 +1843,9 @@ export async function createThreeEditor(
       return registry.DRAWING_COMMAND_GUIDE.map((item) => ({ ...item }));
     },
     dispose() {
+      tileController.abort();
+      if (tileTimer) clearTimeout(tileTimer);
+      loadedTiles.clear();
       for (const face of packetFontFaces) globalThis.document.fonts.delete(face);
       packetFontFaces.clear();
       if (disposed) return;

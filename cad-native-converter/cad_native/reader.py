@@ -16,7 +16,7 @@ from .display_header import read as read_display_header
 BUILD = 'original-python-reader-0.1'
 
 
-def _read_native(path, max_input=128*1024*1024, progress=None):
+def _read_native(path, max_input=128*1024*1024, progress=None, compact=False):
     started = time.perf_counter()
     path = Path(path).resolve()
     if path.stat().st_size > max_input:
@@ -35,6 +35,7 @@ def _read_native(path, max_input=128*1024*1024, progress=None):
         raise DwgError('Object inventory exceeds resource budget')
     payload = container.read('AcDb:AcDbObjects')
     objects, errors = {}, []
+    styles={}
     for index,(handle, offset) in enumerate(mapped.items(),1):
         frame = ObjectFrame(payload,offset,handle,catalogue,version=container.version)
         try:
@@ -43,7 +44,12 @@ def _read_native(path, max_input=128*1024*1024, progress=None):
             record = frame.metadata()
             record.update(decodeStatus='error',error=str(error))
             errors.append({'handle':record['handle'],'type':frame.type,'message':str(error)})
-        record['rawPayloadSha256'] = hashlib.sha256(frame.data).hexdigest()
+        if compact:
+            record={k:v for k,v in record.items() if k not in ('sourceOffset','sourceSize','isEntity','remainingDataBits','remainingStringBits','remainingHandleBits') and (k!='extendedData' or v)}
+            if record.get('style'):
+                key=tuple(sorted(record['style'].items()))
+                record['style']=styles.setdefault(key,record['style'])
+        else:record['rawPayloadSha256'] = hashlib.sha256(frame.data).hexdigest()
         objects[record['handle']] = record
         if progress and index%25000==0:progress('objects',index,len(mapped))
     for record in objects.values():
@@ -81,7 +87,7 @@ def _read_native(path, max_input=128*1024*1024, progress=None):
     return report
 
 
-def read_drawing(path, expand=True, max_input=128*1024*1024, progress=None, resource_root=None, cache=None):
+def read_drawing(path, expand=True, max_input=128*1024*1024, progress=None, resource_root=None, cache=None, compact=False):
     """Read the source and authorized local XREF files; never fetch remote URLs."""
     started=time.perf_counter()
     path=Path(path).resolve()
@@ -90,7 +96,7 @@ def read_drawing(path, expand=True, max_input=128*1024*1024, progress=None, reso
         raise DwgError('Input is outside the explicitly bounded resource root')
     cache={} if cache is None else cache
     if path not in cache:
-        cache[path]=_read_native(path,max_input,progress)
+        cache[path]=_read_native(path,max_input,progress,compact)
     result=dict(cache[path]);result['summary']=dict(result['summary'])
     main_id=result['source']['sha256']
     loaded={main_id:result};bindings={};issues=[];loading=set();resolutions={}

@@ -1,7 +1,9 @@
 # Checklist triển khai — đọc trước khi tiếp tục
 
-Cập nhật 25/10/2026, Asia/Bangkok. Ưu tiên theo yêu cầu mới nhất:
-**23 (version/export và 4 file còn lại) → 22 (fidelity ECS) → 19/17/18 → 21 (URL ingestion) → 16/14 → plan ban đầu**.
+Entry point tiếp tục: **[kế hoạch 2026-10-27](2026-10-27/README.md)**.
+Các yêu cầu mới và toàn bộ việc mở được gom tại đó; lượt bàn giao chỉ cập nhật tài liệu.
+Ưu tiên hiện hành: D00 baseline → D05 pan / D01 socket → D02/D03/D06/D08 → D07/D04/D09, rồi backlog B01–B13.
+Các mục F01–F20 dưới đây giữ bằng chứng lịch sử 24–25/10, không phải kết quả test vừa chạy lại.
 Auth, MongoDB/MinIO và Docker đã được người dùng chấp thuận/triển khai trực tiếp
 trong converter; xem [F12–F15](finish/2026-10-25-account-storage-docker.md).
 Giữ chính xác `formatForm`/`formatTo`, một request một đích; không alias/batch/all,
@@ -37,7 +39,7 @@ F05/F09 là các kết quả có scope/ngày riêng; các ảnh mới vẫn có 
 font hoặc fidelity hiện tại đã khớp toàn bộ AutoCAD. Dữ liệu local cũ chưa được
 migration/gán owner cụ thể.
 
-## Ưu tiên hiện tại: plan 22
+## Gate fidelity plan 22 vẫn mở — theo dõi hiện hành tại backlog ngày 27/10
 
 - [ ] L00 — Cùng source SHA/job/layout/layer state; đăng ký camera/ROI và inventory handles.
 - [ ] L01 — Font mapping/assets/loader và metrics thống nhất converter–FE.
@@ -66,12 +68,12 @@ Tất cả gate L00–L05 còn mở; F16 đã sửa subset rendering và kiểm 
 4. [ ] N04 — Dynamic snap/screen policy: nearest/intersection/perpendicular/tangent, half-arclength, visibility/priority. Hiện chỉ static BVH candidates.
 5. [ ] N05 — Migration BE/FE đầy đủ theo plan 07: app `dwg-react` hiện đã có adapter diagnostic profile, API format pair và source/user ownership (F12/F13); chưa chứng minh mọi repo/legacy flow trong plan gốc đã được chuyển, đầy đủ version/edit semantics hay gỡ hết fallback của các hệ thống đó.
 6. [ ] N06 — DXF BLOCK/INSERT/styles/layouts, independent OPEN/AUDIT; SVG reader/writer giữ metadata. F18 có SVG static subset; full metadata/clip/CSS chưa đạt.
-7. [ ] N07 — PDF vector parser/display-list/writer: F18 có classic-xref paths trang đầu và vector writer; clip/text input/pages/OCG đầy đủ còn mở; PDF mẫu lớn đã convert subset thành công (27/31 corpus).
-8. [ ] N08 — DWF package/W2D decoder/writer và DWFx package/XPS codec. Lưu/tải nguyên bản đã có; geometry codec chưa có.
+7. [ ] N07 — PDF vector parser/display-list/writer: F18 có classic-xref paths trang đầu và vector writer; clip/text input/pages/OCG đầy đủ còn mở. Corpus mới nhất 31/31 có display subset; ảnh PDF mới vẫn thiếu nhiều nội dung, theo D02/B05.
+8. [ ] N08 — F20 đã có DWF6/W2D 2D display subset; còn plot/resource/font/clip/markup fidelity, DWF writer và DWFx package/XPS codecs. Theo B07, không làm lại reader subset từ đầu.
 9. [ ] N09 — DWG writer theo version gate + OPEN/AUDIT; giữ opaque/native graph trước strict-native replay. Chưa DWG export.
 10. [ ] N10 — Bổ sung 10 header DWG chưa decode, entity families/XREF/layouts/plot; fuzz/quota/corpus, đủ 42 hướng theo profile đã kiểm chứng.
 
-**Điểm bắt đầu lần tiếp theo: 4 file còn lại của plan 23**, rồi các gate L00–L05 của plan 22.
+**Điểm bắt đầu lần tiếp theo: [README ngày 2026-10-27](2026-10-27/README.md), D00 rồi D05/D01.** Bốn file từng lỗi đã có bản xem subset ở F20; full fidelity của chúng vẫn mở, theo B07–B09.
 N01 và U01–U06 vẫn mở; chỉ tiếp tục khi đến scope tương ứng. URL importer không
 được coi đã có chỉ vì MinIO trả signed URL. N02 phải dùng đúng source SHA; chưa
 registration thì không coi PDF/modelspace cùng sheet. Chỉ đánh dấu gate xong sau
@@ -87,3 +89,7 @@ code + regression + evidence + giới hạn rõ ràng.
 ## F19 — Text, export và UI subset (25/10)
 
 [Code/test/ảnh kiểm chứng](validation/2026-10-25-text-export-layer-checks.md): 60 Python pass, 2 browser pass, 9 FE unit pass; build/lint pass. [Phần hoàn tất](finish/2026-10-25-text-export-ui-subset.md), [plan 24 còn mở](24-text-export-layers-and-dwg-coverage.md). Đã sửa center/spacing/font resource, glyph selection, snapshot export, PDF numeric/bounds, cây layer/header và docs locale; chưa có DWG writer hoặc full text/layer fidelity.
+
+## F20 — DWF, ACIS edge display và DWG lớn (25/10)
+
+[31/31 file có bản xem qua API Docker](finish/2026-10-25-corpus-display-readers.md), nguồn giữ nguyên SHA-256. 65 Python pass gồm storage thật; 4 browser pass; 13 FE unit/i18n pass. Vinmec nạp overview + 150 tile, FE chỉ xem và tải tối đa 4 tile theo vùng; đã sửa snap fallback gây treo trên file thật. DWF là 2D plot subset, 3D là wireframe; decoder legacy, DWFx, full native fidelity và DWG writer vẫn mở.

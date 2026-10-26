@@ -16,19 +16,20 @@ Rebuild version chọn đúng bản trong modal. [Phần đã hoàn thành](fini
 - [x] Chạy API trên 31 drawing files và ghi rõ 3 auxiliary files được loại khỏi conversion.
 - [x] Sửa lỗi zero-length bulge của E1; kết quả không có geometry hiển thị trả lỗi có mã thay vì empty success.
 
-## Chưa hoàn thành
+## Trạng thái cập nhật sau F20 và bàn giao ngày 27/10
 
-- [ ] DWF/W2D reader cho `blocks_and_tables.dwf`.
+Theo dõi hiện hành tại [backlog 2026-10-27](2026-10-27/README.md). Các mốc lifecycle ở trên đã có bằng chứng; không suy ra full native fidelity từ chúng.
+
+- [x] DWF6/W2D reader **2D display subset** cho `blocks_and_tables.dwf`; full plot semantics/writer còn B07.
 - [x] PDF mẫu lớn convert được sau sửa fill winding + indexed mesh (vẫn subset, không native semantics).
-- [ ] Large-file profile cho Vinmec: 877536 occurrence trong audit, vượt profile 200000 entity.
-- [ ] Native 3DSOLID/PLANESURFACE cho `visualization_-_aerial.dwg` và `visualization_-_sun_and_sky_demo.dwg`.
+- [x] Large-file **read-only display** cho Vinmec: F20 có overview + 150 tile, vượt giới hạn profile 200000 trước đây; native fidelity/edit/export lớn còn B09.
+- [ ] Full native 3DSOLID/PLANESURFACE: hai mẫu aerial và sun/sky đã có ACIS edge wireframe ở F20, chưa đủ BRep/surface/editing; theo B09.
 - [ ] DWG/DWF/DWFx writers và independent CAD interoperability gates của plan 14/16/17/19.
 - [ ] Full layer/font/plot/SHX/selection/snap fidelity của plan 22 và checklist N01–N10.
 - [ ] URL ingestion U01–U06 của plan 21.
 
-Kết quả: **27/31 job thành công trong subset**, không chứng nhận đầy đủ hình học.
-4 file còn lại có nguyên nhân rõ trong [evidence API](validation/2026-10-25-version-corpus-api.json).
-Nguồn gốc không bị sửa. DWF lưu/tải nguyên bản được nhưng chưa convert sang geometry.
+Lượt lịch sử của plan này: **27/31 job thành công trong subset**, có bốn lỗi trong [evidence API cũ](validation/2026-10-25-version-corpus-api.json).
+Mốc F20 sau đó: **[31/31 file có bản xem subset](finish/2026-10-25-corpus-display-readers.md)**, nguồn không đổi SHA; DWF đã có geometry 2D subset. Không chứng nhận đầy đủ layer/hình học; ảnh mới PDF/ECS cần sửa theo D02/D06 và các gate fidelity còn mở.
 
 Plan này và các plan lớn chưa đủ gate giữ ở docs. Chỉ các mốc đã có code + test +
 evidence được đưa vào finish; không đổi lỗi unsupported/resource limit thành thành công giả.

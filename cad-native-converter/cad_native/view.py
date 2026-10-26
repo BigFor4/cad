@@ -48,7 +48,14 @@ def encode(path,manifest,parts):
 
 def decode(path):
     data=Path(path).read_bytes()
-    if len(data)>128*1024*1024:raise DwgError('VIEW_SNAPSHOT_INVALID: input size limit')
+    if data.startswith(b'CADVIEWZ'):
+        import zlib
+        if len(data)<12:raise DwgError('VIEW_SNAPSHOT_INVALID: compressed header')
+        expected=struct.unpack_from('<I',data,8)[0]
+        if expected>512*1024*1024:raise DwgError('VIEW_SNAPSHOT_INVALID: compressed expansion limit')
+        decoder=zlib.decompressobj(31);data=decoder.decompress(data[12:],expected+1)
+        if not decoder.eof or len(data)!=expected:raise DwgError('VIEW_SNAPSHOT_INVALID: compressed length')
+    if len(data)>512*1024*1024:raise DwgError('VIEW_SNAPSHOT_INVALID: input size limit')
     if data.startswith(MAGIC):
         if len(data)<12:raise DwgError('VIEW_SNAPSHOT_INVALID: truncated packet')
         size=struct.unpack_from('<I',data,8)[0];offset=12+(size+3)//4*4
@@ -263,7 +270,20 @@ def build_view(scene,tolerance=1.):
     return manifest,parts
 
 
-def write_view(scene,destination,tolerance=1.):
+def encode_compressed(path,manifest,parts):
+    import gzip
+    metadata=json.dumps(manifest,ensure_ascii=False,allow_nan=False,separators=(',',':')).encode('utf8')
+    size=12+(len(metadata)+3)//4*4+sum(len(part) for part in parts)
+    if len(metadata)>96*1024*1024 or size>512*1024*1024:raise DwgError('View expansion limit')
+    with Path(path).open('wb') as target:
+        target.write(b'CADVIEWZ'+struct.pack('<I',size))
+        with gzip.GzipFile(fileobj=target,mode='wb',mtime=0) as stream:
+            stream.write(MAGIC+struct.pack('<I',len(metadata))+metadata+bytes((-len(metadata))%4))
+            for part in parts:stream.write(part)
+
+
+def write_view(scene,destination,tolerance=1.,compressed=False,static_snaps=True):
     manifest,parts=build_view(scene,tolerance)
-    encode(destination,manifest,parts)
+    if not static_snaps:manifest['snapData']['entities']=[]
+    (encode_compressed if compressed else encode)(destination,manifest,parts)
     return manifest

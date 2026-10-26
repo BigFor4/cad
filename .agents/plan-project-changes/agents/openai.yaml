@@ -1,0 +1,4 @@
+interface:
+  display_name: "Lập kế hoạch thay đổi dự án"
+  short_description: "Audit code, gom backlog và bàn giao plan theo ngày"
+  default_prompt: "Dùng $plan-project-changes để đối chiếu code và plan cũ, rồi lập kế hoạch cho yêu cầu mới cùng phần việc còn mở."

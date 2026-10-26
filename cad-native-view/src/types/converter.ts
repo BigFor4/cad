@@ -48,6 +48,7 @@ export interface NativeErrorDetail {
 }
 
 export type NativeArtifactName =
+  | `tile-${string}.cadview`
   | 'drawing.json'
   | 'layers.json'
   | 'blocks.json'
