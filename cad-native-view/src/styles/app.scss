@@ -473,6 +473,28 @@ kbd {
   position: relative;
   z-index: 3;
 }
+.panel-resize-handle {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 7px;
+  z-index: 5;
+  cursor: col-resize;
+  touch-action: none;
+  background: transparent;
+  transition: background 120ms ease;
+  &:hover,
+  &:focus-visible {
+    background: #4d9de0;
+    outline: none;
+  }
+}
+.panel-resize-left {
+  right: -3px;
+}
+.panel-resize-right {
+  left: -3px;
+}
 .layers-panel {
   border-right: 1px solid $border;
   display: none;
@@ -749,6 +771,25 @@ kbd {
     width: 27px;
     height: 27px;
   }
+}
+.property-section-title {
+  margin-top: 18px;
+}
+.property-reason {
+  display: block;
+  margin-top: 4px;
+  color: #8fa0af;
+  font-size: 9px;
+  line-height: 1.45;
+}
+.property-note {
+  margin: 8px 0 0;
+  font-size: 9px;
+  line-height: 1.5;
+}
+.property-list textarea {
+  min-height: 54px;
+  resize: vertical;
 }
 .property-list {
   margin: 13px 0 16px;

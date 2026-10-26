@@ -132,6 +132,11 @@ class CloudStore(FileVersions):
         db.jobs.create_index([('sourceVersionId', 1), ('ownerId', 1)])
         db.jobs.create_index([('sourceVersionId',1),('formatTo',1),('requestHash',1)],unique=True,
             partialFilterExpression={'requestHash':{'$exists':True}})
+        db.jobs.update_many({'generation':{'$exists':False}},{'$set':{'generation':0}})
+        db.job_checkpoints.create_index([('jobId',1),('generation',1)],unique=True)
+        from .cloud_checkpoints import fingerprint
+        self.checkpoint_build=fingerprint()
+        self.checkpoint_sweep_due=0.
         self.init_files()
         self.stopping = threading.Event()
         self.dummy_hash = password_hash(secrets.token_urlsafe(24))
@@ -437,7 +442,7 @@ class CloudStore(FileVersions):
             if existing:
                 updated=self.db.jobs.find_one_and_update({'id':identifier,'ownerId':owner,'status':{'$in':['succeeded','failed']}},
                     {'$set':{'status':'queued','attempts':0,'queuedAt':stamp(),'request':request,'requestHash':signature,'rebuildAt':stamp(),'converterBuild':'cad-native-display-0.3'},
-                     '$inc':{'generation':1,'revision':1},'$unset':{'error':'','finishedAt':'','startedAt':'','leaseUntil':'','stale':''}},return_document=ReturnDocument.AFTER)
+                     '$inc':{'generation':1,'revision':1},'$unset':{'error':'','finishedAt':'','startedAt':'','leaseUntil':'','stale':'','checkpoint':'','progress':'','progressRevision':'','resumeCount':'','notBefore':'','resumePending':''}},return_document=ReturnDocument.AFTER)
                 if not updated:return self.public_job(self.db.jobs.find_one({'id':identifier,'ownerId':owner}))
                 record=updated
             else:self.db.jobs.insert_one(record)
@@ -456,7 +461,8 @@ class CloudStore(FileVersions):
         if record:
             self.events.publish(record['ownerId'],{'type':'job.updated','jobId':record['id'],
                 'sourceVersionId':record['sourceVersionId'],'status':record['status'],
-                'generation':record.get('generation',0),'revision':record.get('revision',0)})
+                'generation':record.get('generation',0),'revision':record.get('revision',0),
+                **({k:record[k] for k in ('progress','progressRevision','resumeCount') if k in record})})
 
     def fail_queued(self,owner,source_ids):
         # Deletion is also a terminal job transition. Wake event-driven waiters
@@ -469,7 +475,7 @@ class CloudStore(FileVersions):
     def public_job(self, record):
         from .server import ARTIFACTS
         result = {k: record[k] for k in ('id', 'kind', 'status', 'createdAt', 'sourceVersionId', 'sourceSha256', 'formatForm', 'formatTo', 'complete', 'autocadComparisonVerified')}
-        for key in ('startedAt', 'finishedAt', 'error', 'converterBuild', 'rebuildAt','generation','revision'):
+        for key in ('startedAt', 'finishedAt', 'error', 'converterBuild', 'rebuildAt','generation','revision','progress','progressRevision','resumeCount','resumePending'):
             if key in record:
                 result[key] = record[key]
         result['artifacts'] = [{'name': name, 'contentType': ARTIFACTS.get(name, 'application/octet-stream' if name.endswith('.cadview') else 'application/json'),
@@ -477,15 +483,21 @@ class CloudStore(FileVersions):
         return result
 
     def work(self):
+        from .cloud_checkpoints import WorkerInterrupted,sweep
         while not self.stopping.is_set():
             try:
                 self.reconcile()
+                sweep(self)
                 attempt = uuid.uuid4().hex
                 record = self.db.jobs.find_one_and_update(
-                    {'attempts': {'$lt': 3}, '$or': [{'status': 'queued'}, {'status': 'running', 'leaseUntil': {'$lt': utc()}}]},
+                    {'attempts': {'$lt': 3}, '$or': [{'status': 'queued'}, {'status': 'running', 'leaseUntil': {'$lt': utc()}}],
+                     '$and':[{'$or':[{'notBefore':{'$exists':False}},{'notBefore':{'$lte':utc()}}]}]},
                     {'$set': {'status': 'running', 'attempt': attempt, 'leaseUntil': utc()+timedelta(seconds=60), 'startedAt': stamp()}, '$inc': {'attempts': 1,'revision':1}},
                     sort=[('queuedAt',1),('createdAt', 1)], return_document=ReturnDocument.AFTER)
                 if record:
+                    if 'generation' not in record:
+                        self.db.jobs.update_one({'id':record['id'],'attempt':record['attempt'],'generation':{'$exists':False}}, {'$set':{'generation':0}})
+                        record['generation']=0
                     self.notify_job(record['id'])
                     lease_stop = threading.Event()
                     def renew_lease():
@@ -499,6 +511,14 @@ class CloudStore(FileVersions):
                     lease_thread.start()
                     try:
                         self.run(record)
+                    except (WorkerInterrupted,OSError,S3Error):
+                        current=self.db.jobs.find_one({'id':record['id'],'attempt':record['attempt'],'status':'running'})
+                        if current and current.get('checkpoint') and current.get('attempts',0)<3:
+                            self.db.jobs.update_one({'id':record['id'],'attempt':record['attempt'],'status':'running'},
+                                {'$set':{'status':'queued','resumePending':True,'notBefore':utc()+timedelta(seconds=0 if self.stopping.is_set() else 300)},
+                                 '$unset':{'leaseUntil':''},'$inc':{'revision':1}})
+                            self.notify_job(record['id'])
+                        else:self.finish(record,'failed',error={'code':'WORKER_INTERRUPTED','message':'Worker interrupted; rebuild to retry.'})
                     except Exception:
                         logging.exception('Cloud worker failed: %s', record['id'])
                         self.finish(record, 'failed', error={'code': 'CONVERSION_FAILED', 'message': 'Không xử lý được bản vẽ. Xem log của job.'})
@@ -547,25 +567,49 @@ class CloudStore(FileVersions):
         self.put_json(record['requestKey'],request)
         self.db.drawings.update_one({'id': source['id'], 'currentJobId': record['id'], 'status': 'queued'}, {'$set': {'status': 'converting'}})
         prefix = record.get('artifactPrefix',f"{source['prefix']}/derived/{record['formatTo'].lower()}")
+        record={**record,'artifactPrefix':prefix}
         def owned():
             if not self.db.jobs.find_one({'id':record['id'],'attempt':record['attempt'],'status':'running'}):
                 raise RuntimeError('Worker lease lost before publication')
             self.drawing(record['ownerId'],record['sourceVersionId'])
-        with tempfile.TemporaryDirectory(prefix='cad-convert-') as temp:
+        from .cloud_checkpoints import maintain_lease
+        with maintain_lease(self,record), tempfile.TemporaryDirectory(prefix='cad-convert-') as temp:
             directory = Path(temp)
+            from .cloud_checkpoints import CloudCheckpoint,WorkerInterrupted,sweep
+            from .checkpoint import atomic_json
+            checkpoint=CloudCheckpoint(self,record,directory/'checkpoint')
+            checkpoint.progress({'phase':'downloading','completed':0,'total':source['bytes']},True)
             self.objects.fget_object(self.bucket, source['sourceKey'], str(directory/'source'))
+            checkpoint.restore()
             (directory/'request.json').write_text(json.dumps(request), encoding='utf-8')
+            atomic_json(directory/'binding.json',checkpoint.binding)
+            output=checkpoint.root/'output'
             command = [sys.executable, '-m', 'cad_native', 'convert', '--input', str(directory/'source'),
-                       '--request', str(directory/'request.json'), '--out', str(directory/'artifacts'),
-                       '--expected-sha256', source['sha256']]
+                       '--request', str(directory/'request.json'), '--out', str(output),
+                       '--expected-sha256', source['sha256'],'--progress-file',str(directory/'progress.json')]
+            from .checkpoint import large_input_threshold
+            if source['bytes']>large_input_threshold():
+                command.extend(['--checkpoint-dir',str(checkpoint.root),'--checkpoint-binding',str(directory/'binding.json')])
             with (directory/'worker.log').open('wb') as log:
                 child = subprocess.Popen(command, cwd=Path(__file__).resolve().parents[1], stdout=log, stderr=subprocess.STDOUT,
                                          creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
                 deadline, heartbeat = time.monotonic()+self.timeout, 0
+                from .checkpoint import max_cli_seconds
+                hard_deadline=time.monotonic()+max_cli_seconds()
+                last_activity=None
                 try:
                     while child.poll() is None:
-                        if self.stopping.wait(.25) or time.monotonic() > deadline:
-                            raise RuntimeError('Worker stopped or exceeded timeout')
+                        if checkpoint.persist():deadline=time.monotonic()+self.timeout
+                        progress_file=directory/'progress.json'
+                        if progress_file.is_file():
+                            progress=json.loads(progress_file.read_text(encoding='utf8'))
+                            activity=(progress.get('phase'),progress.get('stage'),progress.get('completed'),progress.get('total'))
+                            if activity!=last_activity:
+                                last_activity=activity;deadline=time.monotonic()+self.timeout
+                                checkpoint.progress(progress)
+                        sweep(self)
+                        if self.stopping.wait(.25) or time.monotonic() > min(deadline,hard_deadline):
+                            raise WorkerInterrupted('Worker stopped or exceeded progress budget')
                         if time.monotonic() >= heartbeat:
                             renewed = self.db.jobs.update_one({'id': record['id'], 'attempt': record['attempt'], 'status': 'running'}, {'$set': {'leaseUntil': utc()+timedelta(seconds=60)}})
                             if not renewed.matched_count:
@@ -575,16 +619,16 @@ class CloudStore(FileVersions):
                     if child.poll() is None:
                         child.kill()
                         child.wait()
+            checkpoint.persist()
             owned()
             log_key=record.get('logKey',prefix+'/worker.log')
             self.objects.fput_object(self.bucket, log_key, str(directory/'worker.log'))
             if child.returncode:
-                diagnostic=directory/'artifacts'/'failure.json'
+                diagnostic=output/'failure.json'
                 error=json.loads(diagnostic.read_text(encoding='utf-8')) if diagnostic.is_file() and diagnostic.stat().st_size<65536 else {
                     'code':'CONVERSION_FAILED','message':'File chưa được hỗ trợ hoặc convert thất bại.'}
                 self.finish(record, 'failed', logKey=log_key, error=error)
                 return
-            output = directory/'artifacts'
             required = {'report.json', 'metrics.json', {'THREEJSVIEW': 'view.cadview', 'DXF': 'output.dxf', 'SVG': 'output.svg','PDF':'output.pdf'}[record['formatTo']]}
             if not all((output/name).is_file() for name in required):
                 raise RuntimeError('Missing required conversion artifacts')
@@ -596,15 +640,17 @@ class CloudStore(FileVersions):
                 import re
                 if not re.fullmatch(r'tile-[0-9]{4}\.cadview',tile.name) or tile.stat().st_size>128*1024*1024:raise RuntimeError('Invalid tile artifact')
                 formats[tile.name]='application/octet-stream'
-            for name, mime in formats.items():
-                if (output/name).is_file():
-                    owned()
-                    keys[name] = record.get('artifactKeys',{}).get(name,prefix+'/'+name)
-                    self.objects.fput_object(self.bucket, keys[name], str(output/name), content_type=mime)
+            available=[(name,mime) for name,mime in formats.items() if (output/name).is_file()]
+            for index,(name,mime) in enumerate(available,1):
+                owned()
+                keys[name] = record.get('artifactKeys',{}).get(name,prefix+'/'+name)
+                checkpoint.publish(output/name, keys[name], mime)
+                checkpoint.progress({'phase':'publishing','stage':'upload','completed':index,'total':len(available)})
             owned()
             metadata_key = record.get('metadataKey',prefix+'/metadata.json')
             self.put_json(metadata_key, {'source': self.document(source), 'request': request, 'artifactKeys': keys,
                                         'converter': 'cad-native', 'converterBuild':record.get('converterBuild'), 'complete': False, 'autocadComparisonVerified': False})
+            checkpoint.progress({'phase':'publishing','stage':'upload','completed':len(available),'total':len(available)},True)
             self.finish(record, 'succeeded', artifactKeys=keys, metadataKey=metadata_key, logKey=log_key)
 
     def dispatch(self, handler, url):
@@ -621,7 +667,8 @@ class CloudStore(FileVersions):
             return
         if method == 'GET' and path == '/v1/capabilities':
             from .versions import capabilities
-            handler.json_response(200, {**capabilities(), 'storage': 'minio', 'jobEvents': {'protocol':'job-events-v1','transport':'websocket','path':'/v1/events','authentication':'session-cookie','scope':'authenticated-user','recovery':'http-snapshot','durable':False,'multiInstance':False}, 'limits': {'maxUploadBytes': self.max_upload, 'jobTimeoutSeconds': self.timeout, 'workers': 1}})
+            from .cloud_checkpoints import recovery_capabilities
+            handler.json_response(200, {**capabilities(), 'storage': 'minio', 'jobRecovery': recovery_capabilities(), 'jobEvents': {'protocol':'job-events-v1','transport':'websocket','path':'/v1/events','authentication':'session-cookie','scope':'authenticated-user','recovery':'http-snapshot','durable':False,'multiInstance':False}, 'limits': {'maxUploadBytes': self.max_upload, 'jobTimeoutSeconds': self.timeout, 'workers': 1}})
             return
         user = self.user(handler)
         owner = user['id']

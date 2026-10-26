@@ -24,11 +24,13 @@ import { XR } from './Viewport.XR.js';
 import { getTextSpriteLayout, getTextSpriteBaseline } from './TextSpriteLayout.mjs';
 import { getDrawingFontCss } from './TextFontFamilies.mjs';
 import { createDrawingRichTextEditor } from './DrawingRichTextEditor.js';
-import { normalizeRichText, layoutRichText } from './DrawingRichText.mjs';
+import { normalizeRichText, layoutRichText, richTextToMText, replaceRichTextValue } from './DrawingRichText.mjs';
+import { textSelectionMaterial } from './DrawingTextSelection.mjs';
+import { parseNativeMText } from './DrawingMTextParser.mjs';
 import { createDrawingDimensionInput, getDimensionEndpoint } from './DrawingDimensionInput.mjs';
 import { getApartmentSymbolSegments, getArrowPoints, getDimensionOffset, getEditedGeometryPoints, getLeaderPoints, getMeasureSegmentLengths, getPointMarkerPoints, getRevisionCloudPoints } from './DrawingEditGeometry.mjs';
 import { getZoomAdjustedWorldUnitsPerPixel } from './DrawingHandleScale.mjs';
-import {prepareAuthoredTextProperties, authoredTextAttachment} from './DrawingAuthoredTextProperties.mjs';
+import {prepareAuthoredTextProperties, authoredTextAttachment, authoredTextProperties, isAuthoredText, syncAuthoredTextDefaults} from './DrawingAuthoredTextProperties.mjs';
 import { prepareTextFrameRenderer, hasTextFrameRenderer, renderTextFrame } from './DrawingTextFrameRenderer.mjs';
 import { getTextBoxResizeEndpointIfResized, resizeTextBoxBounds, textFrameAnchor } from './DrawingTextEditGeometry.mjs';
 import { hasOpaqueTextPixel } from './DrawingTextPick.mjs';
@@ -93,6 +95,7 @@ const SNAP_LABELS = {
 };
 
 function Viewport( editor ) {
+	const textLabel = (key,fallback) => editor.translate?.('textRuntime.'+key) || fallback;
 	const selector = editor.selector;
 	const signals = editor.signals;
 	const requestDrawingRender = createDrawingRenderScheduler( renderNow );
@@ -2277,7 +2280,7 @@ function Viewport( editor ) {
 		const draft=new THREE.Group();
 		draft.userData={...before,nativeTextPropertyEdits:{...before.nativeTextPropertyEdits,[key]:value},editData:{...before.editData,points:before.editData.points.map(p=>p.clone())}};
 		if(key==='contents'){draft.userData.text=String(value);delete draft.userData.richText;}
-		if(key==='textHeight')draft.userData.textSize=Number(value);
+		if(key==='textHeight'){draft.userData.textSize=Number(value);draft.userData.nativeTextPropertyEdits.textHeightExplicit=true;}
 		if(key==='width'){const points=draft.userData.editData.points;points[0].x=points[1].x-Math.max(.001,Number(value));}
 		await prepareTextFrameRenderer(draft);applyVectorTextFrame(draft,false);
 		if(object.userData!==before || !object.parent)return false;
@@ -2286,34 +2289,108 @@ function Viewport( editor ) {
 
 
 	editor.prepareAuthoredTextProperties=prepareAuthoredTextProperties;
+	editor.authoredTextProperties=authoredTextProperties;
+	editor.isAuthoredText=isAuthoredText;
+	editor.isTextDrawingObject=isTextDrawingObject;
+	editor.isEditableTextDrawingObject=isEditableTextDrawingObject;
+	editor.refreshTextTranslations=()=>{
+		richTextEditor?.refreshTranslations?.();
+		if(textWidthGrip){textWidthGrip.title=textLabel('resizeWidth','Resize text width');textWidthGrip.setAttribute('aria-label',textWidthGrip.title);}
+		for(const [index,marker] of Array.from(textCornerGripLayer?.children || []).entries())marker.setAttribute('aria-label',(index<4?textLabel('corner','Text corner'):textLabel('midpoint','Text midpoint'))+' '+(index<4?index+1:index-3));
+		if(textEditButton?.dataset.mode==='edit-actions'){
+			textEditButton.setAttribute('aria-label',textLabel('actions','Text edit actions'));
+			for(const [i,button] of Array.from(textEditButton.querySelectorAll('button')).entries())button.textContent=button.ariaLabel=textLabel(i===0?'save':'cancel',i===0?'Save':'Cancel');
+		}else if(textEditButton)textEditButton.textContent=textLabel('edit','Edit text');
+		const widthLabel=container.dom.querySelector('[data-text-runtime="width"]');
+		if(widthLabel){widthLabel.firstChild.nodeValue=textLabel('width','Text box width')+' ';const input=widthLabel.querySelector('input');input.setAttribute('aria-label',textLabel('width','Text box width'));input.title=textLabel('widthHelp','Paragraph width in drawing units');}
+	};
 	editor.applyAuthoredTextProperty=async (object,key,value)=>{
 		const before=object.userData,draft=new THREE.Group();
-		draft.userData={...before,editData:{...before.editData,points:before.editData.points.map(p=>p.clone())},richText:normalizeRichText(before.richText,before),nativeTextPropertyEdits:{...before.nativeTextPropertyEdits,attachment:authoredTextAttachment(before)}};
+		draft.userData={...before,editData:{...before.editData,points:before.editData.points.map(p=>p.clone())},richText:normalizeRichText(before.richText,before),nativeTextPropertyEdits:{...before.nativeTextPropertyEdits}};
 		const data=draft.userData,oldCap=before.authoredTextCapScale || 1;
 		if(key==='styleName')data.fontFamily=String(value);
 		await prepareAuthoredTextProperties(draft);
 		const cap=data.authoredTextCapScale;
 		if(key==='contents'){
-			data.text=String(value);data.richText=normalizeRichText({paragraphs:String(value).split('\n').map(text=>({...data.richText.paragraphs[0],runs:[{...data.richText.paragraphs[0].runs[0],text}]}))},data);
+			data.text=String(value);data.richText=replaceRichTextValue(data.richText,data.text);
 		}
 		if(key==='styleName' || key==='textHeight'){
 			data.textSize=key==='textHeight'?Number(value)/cap:before.textSize*oldCap/cap;
-			data.richText={...data.richText,paragraphs:data.richText.paragraphs.map(p=>({...p,runs:p.runs.map(r=>({...r,fontFamily:data.fontFamily,textSize:data.textSize}))}))};
+			data.richText={...data.richText,paragraphs:data.richText.paragraphs.map(p=>({...p,runs:p.runs.map(r=>({...r,fontFamily:data.fontFamily,textSize:key==='textHeight'?data.textSize:r.textSize*oldCap/cap}))}))};
+			if(key==='styleName' && data.nativeTextPropertyEdits.textHeightExplicit)data.nativeTextPropertyEdits.textHeight=data.textSize;
+		}
+		if(['fontWeight','fontStyle','fontUnderline'].includes(key)){
+			data[key]=value;
+			const runKey={fontWeight:'bold',fontStyle:'italic',fontUnderline:'underline'}[key];
+			const runValue=key==='fontUnderline'?Boolean(value):value==='bold'||value==='italic';
+			data.richText={...data.richText,paragraphs:data.richText.paragraphs.map(p=>({...p,runs:p.runs.map(r=>({...r,[runKey]:runValue}))}))};
 		}
 		if(key==='attachment')data.nativeTextPropertyEdits.attachment=Number(value);
-		data.textAlign=['left','center','right'][(data.nativeTextPropertyEdits.attachment-1)%3];
+		const attachment=authoredTextAttachment(data);
+		if(key==='attachment')data.textAlign=['left','center','right'][(attachment-1)%3];
 		if(key==='width'){
-			const anchor=textFrameAnchor(data.editData.points,data.nativeTextPropertyEdits.attachment),h=((data.nativeTextPropertyEdits.attachment-1)%3)/2,width=Math.max(.001,Number(value));
+			const anchor=textFrameAnchor(data.editData.points,attachment),h=((attachment-1)%3)/2,width=Math.max(.001,Number(value));
 			data.editData.points[0].x=anchor.x-(1-h)*width;data.editData.points[1].x=anchor.x+h*width;
 		}
 		const factor=Number(before.nativeTextPropertyEdits?.lineSpacingFactor) || (before.richText?.paragraphs[0]?.lineSpacing || 1.25)*3/(5*oldCap);
 		const spacing=key==='lineSpacingFactor'?Number(value)*5/3*cap:key==='lineSpacingDistance'?Number(value)/data.textSize:factor*5/3*cap;
-		data.nativeTextPropertyEdits.textHeight=data.textSize;
-		data.nativeTextPropertyEdits.lineSpacingFactor=spacing*3/(5*cap);
-		data.richText={...data.richText,paragraphs:data.richText.paragraphs.map(p=>({...p,align:data.textAlign,lineSpacing:spacing}))};
+		if(key==='textHeight'){
+			data.nativeTextPropertyEdits.textHeight=data.textSize;
+			data.nativeTextPropertyEdits.textHeightExplicit=true;
+		}
+		if(key==='lineSpacingFactor' || key==='lineSpacingDistance'){
+			data.nativeTextPropertyEdits.lineSpacingFactor=spacing*3/(5*cap);
+			data.nativeTextPropertyEdits.lineSpacingExplicit=true;
+			data.richText={...data.richText,paragraphs:data.richText.paragraphs.map(p=>({...p,lineSpacing:spacing}))};
+		}
+		if(key==='attachment')data.richText={...data.richText,paragraphs:data.richText.paragraphs.map(p=>({...p,align:data.textAlign}))};
 		await prepareTextFrameRenderer(draft);applyVectorTextFrame(draft,false);
 		if(object.userData!==before || !object.parent)return false;
 		executeNativeTextCommand(object,new SetDrawingTextCommand(editor,object,before,draft.userData,draft));return true;
+	};
+
+	// Imported MTEXT keeps its raw control string as the canonical value. The
+	// Properties field edits the visible payload, then reserializes a valid
+	// MTEXT string so glyphs, undo and export stay in sync without reloading.
+	editor.applyImportedTextContents=async (object,value)=>{
+		if(!object)return false;
+		let target=object;
+		if(!target.userData?.nativeTextSourceHandle){
+			const descriptor=resolveImportedTextDescriptor(target);
+			if(!descriptor)throw new Error('This text has no editable native contents.');
+			target=await editor.prepareNativeTextPropertyEditor(target,{...descriptor.style,text:descriptor.text,entityType:descriptor.entityType,handle:descriptor.sourceHandle});
+			if(!target)throw new Error('Native text data is unavailable for editing its contents.');
+		}
+		const before=target.userData,text=String(value).replace(/\r/g,'');
+		const type=String(before.entityType||before.dwgEntityType||'MTEXT').toUpperCase();
+		if(type==='TEXT')throw new Error('Single-line native text must be edited with the text editor.');
+		const parsed=parseNativeMText(String(before.nativeTextOriginalText ?? before.text ?? ''),before);
+		if(parsed.reason)throw new Error(parsed.reason);
+		const richText=replaceRichTextValue(parsed.doc,text);
+		const serialized=richTextToMText(richText,Number(before.textSize)||2);
+		const draft=new THREE.Group();
+		draft.userData={...before,text:serialized,nativeTextOriginalText:serialized,richText,editData:{...before.editData,points:before.editData.points.map(point=>point.clone())},nativeTextPropertyEdits:{...before.nativeTextPropertyEdits,contents:serialized}};
+		await prepareTextFrameRenderer(draft);applyVectorTextFrame(draft,false);
+		if(target.userData!==before||!target.parent)return false;
+		executeNativeTextCommand(target,new SetDrawingTextCommand(editor,target,before,draft.userData,draft));
+		return true;
+	};
+
+	editor.applyImportedTextProperty=async (object,key,value)=>{
+		if(!object)return false;
+		let target=object;
+		if(!target.userData?.nativeTextSourceHandle){
+			const descriptor=resolveImportedTextDescriptor(target);
+			if(!descriptor)throw new Error('This text has no editable native properties.');
+			target=await editor.prepareNativeTextPropertyEditor(target,{...descriptor.style,text:descriptor.text,entityType:descriptor.entityType,handle:descriptor.sourceHandle});
+			if(!target)throw new Error('Native text data is unavailable for editing its properties.');
+		}
+		const type=String(target.userData.entityType||target.userData.dwgEntityType||'').toUpperCase();
+		if(type==='TEXT')throw new Error('Single-line native text must be edited with the text editor.');
+		const parsed=parseNativeMText(String(target.userData.nativeTextOriginalText ?? target.userData.text ?? ''),target.userData);
+		if(parsed.reason)throw new Error(parsed.reason);
+		target.userData.richText=parsed.doc;
+		return editor.applyAuthoredTextProperty(target,key,value);
 	};
 
 	function scheduleLiveTextReflow( object ) {
@@ -3288,8 +3365,8 @@ function Viewport( editor ) {
 			textWidthGrip = document.createElement( 'button' );
 			textWidthGrip.className = 'oda-text-width-grip';
 			textWidthGrip.type = 'button';
-			textWidthGrip.title = 'Change MTEXT width';
-			textWidthGrip.setAttribute( 'aria-label', 'Change MTEXT width' );
+			textWidthGrip.title = textLabel('resizeWidth','Resize text width');
+			textWidthGrip.setAttribute( 'aria-label', textWidthGrip.title );
 			textWidthGrip.style.cssText = 'position:absolute;z-index:11;width:12px;height:12px;padding:0;border:0;color:#bfe9ff;background:transparent;transform:translate(-50%,-50%);cursor:ew-resize;pointer-events:auto;';
 			textWidthGrip.innerHTML = `<svg viewBox="0 0 14 14" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round">${SNAP_GLYPHS.midpoint}</svg>`;
 			textWidthGrip.addEventListener( 'mousedown', async event => {
@@ -3328,7 +3405,7 @@ function Viewport( editor ) {
 				const marker = document.createElement( 'span' );
 				marker.className = index < 4 ? 'oda-text-corner-grip' : 'oda-text-midpoint-grip';
 				marker.setAttribute( 'role', 'img' );
-				marker.setAttribute( 'aria-label', index < 4 ? `Text corner ${ index + 1 }` : `Text midpoint ${ index - 3 }` );
+				marker.setAttribute( 'aria-label', (index < 4 ? textLabel('corner','Text corner') : textLabel('midpoint','Text midpoint'))+' '+(index < 4 ? index+1 : index-3) );
 				marker.dataset.snapType = index < 4 ? 'endpoint' : 'midpoint';
 				marker.style.cssText = 'position:absolute;display:grid;width:12px;height:12px;place-items:center;color:#bfe9ff;transform:translate(-50%,-50%);';
 				marker.innerHTML = `<svg viewBox="0 0 14 14" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round">${SNAP_GLYPHS[index < 4 ? 'endpoint' : 'midpoint']}</svg>`;
@@ -3375,7 +3452,7 @@ function Viewport( editor ) {
 				textEditButton = document.createElement( 'div' );
 				textEditButton.dataset.mode = 'edit-actions';
 				textEditButton.setAttribute( 'role', 'group' );
-				textEditButton.setAttribute( 'aria-label', 'Text edit actions' );
+				textEditButton.setAttribute( 'aria-label', textLabel('actions','Text edit actions') );
 				textEditButton.style.cssText = 'position:absolute;z-index:1007;display:flex;gap:6px;pointer-events:auto;';
 				const makeAction = ( label, action, color ) => {
 					const button = document.createElement( 'button' );
@@ -3392,7 +3469,7 @@ function Viewport( editor ) {
 					} );
 					return button;
 				};
-				textEditButton.append( makeAction( 'Save', 'save', '#087e8b' ), makeAction( 'Cancel', 'cancel', '#63717d' ) );
+				textEditButton.append( makeAction( textLabel('save','Save'), 'save', '#087e8b' ), makeAction( textLabel('cancel','Cancel'), 'cancel', '#63717d' ) );
 				for ( const eventName of [ 'pointerdown', 'mousedown', 'touchstart' ] ) textEditButton.addEventListener( eventName, event => event.stopPropagation() );
 				container.dom.appendChild( textEditButton );
 			}
@@ -3416,7 +3493,7 @@ function Viewport( editor ) {
 			textEditButton = document.createElement( 'button' );
 			textEditButton.dataset.mode = 'edit';
 			textEditButton.type = 'button';
-			textEditButton.textContent = 'Edit';
+			textEditButton.textContent = textLabel('edit','Edit text');
 			textEditButton.setAttribute( 'aria-label', 'Edit text' );
 			textEditButton.style.cssText = 'position:absolute;z-index:1005;pointer-events:auto;min-width:44px;height:30px;padding:0 10px;border:1px solid #c7d1da;border-radius:4px;background:#fff;color:#263845;cursor:pointer;font:12px Arial,sans-serif;';
 			textEditButton.style.transformOrigin = 'top left';
@@ -3577,6 +3654,7 @@ function Viewport( editor ) {
 		}
 		if ( key === 'textHeight' ) {
 			after.textSize = Number( value );
+			after.nativeTextPropertyEdits.textHeightExplicit = true;
 			if ( after.richText?.paragraphs ) after.richText = { ...after.richText, paragraphs: after.richText.paragraphs.map( paragraph => ( { ...paragraph, runs: paragraph.runs.map( run => ( { ...run, textSize: Number( value ) } ) ) } ) ) };
 		}
 		if ( key === 'attachment' ) {
@@ -3861,6 +3939,7 @@ function Viewport( editor ) {
 		group.name = value;
 		const doc = normalizeRichText( style.richText, style );
 		group.userData = { drawType: 'text', layerName: drawingStyle.layerName || '0', drawingLayerName: drawingStyle.layerName || '0', text: value, richText: doc, fontFamily: style.fontFamily || 'Arial', fontWeight: style.fontWeight || 'normal', fontStyle: style.fontStyle || 'normal', fontUnderline: Boolean( style.fontUnderline ), textSize: style.textSize || 2, textColor: style.textColor || '#ffffff', textOpacity: style.textOpacity ?? 100, textAlign: style.textAlign || 'left', textRotation: style.textRotation || 0, editData: { points: [ start.clone(), end.clone() ], type: 'textBox' } };
+		syncAuthoredTextDefaults(group.userData);
 		const bounds = getTextBoxScreenBounds( start, end );
 		const screenToWorld = ( x, y ) => getRawDrawingPointFromScreen( bounds.rect.left + bounds.left + x, bounds.rect.top + bounds.top + y );
 		const origin = screenToWorld( 0, 0 );
@@ -4081,7 +4160,7 @@ function Viewport( editor ) {
 			textInput.addEventListener( eventName, event => event.stopPropagation() );
 		}
 		container.dom.appendChild( textInput );
-		richTextEditor = createDrawingRichTextEditor( textInput, { document: object?.userData.richText, text: initialText, defaults: textStyle, pixelsPerUnit: 1 / getWorldUnitsPerPixel( camera, textWorldAnchor ), onError: error => signals.modifyPromptChanged.dispatch( error.message ) } );
+		richTextEditor = createDrawingRichTextEditor( textInput, { document: object?.userData.richText, text: initialText, defaults: textStyle, pixelsPerUnit: 1 / getWorldUnitsPerPixel( camera, textWorldAnchor ), onError: error => signals.modifyPromptChanged.dispatch( error.message ), translate: editor.translate } );
 		initialRichDocument = JSON.stringify( richTextEditor.getDocument() );
 		richTextEditor.loadFonts().catch( error => signals.modifyPromptChanged.dispatch( error.message ) );
 		textInput.style.fontWeight = 'normal'; textInput.style.fontStyle = 'normal'; textInput.style.textDecoration = 'none'; textInput.style.lineHeight = 'normal';
@@ -4140,12 +4219,13 @@ function Viewport( editor ) {
 		if ( object && String( object.userData.entityType || '' ).toUpperCase().includes( 'MTEXT' ) ) {
 			const layout = textBoxLayout( object );
 			const label = document.createElement( 'label' );
-			label.textContent = 'Width ';
+			label.textContent = textLabel('width','Text box width')+' ';
+			label.dataset.textRuntime='width';
 			label.style.cssText = 'display:inline-flex;align-items:center;gap:4px;color:#dce6eb;';
 			const input = document.createElement( 'input' );
 			input.type = 'number'; input.min = '0.001'; input.step = 'any';
-			input.setAttribute( 'aria-label', 'Text box width' );
-			input.title = 'Paragraph width in drawing units';
+			input.setAttribute( 'aria-label', textLabel('width','Text box width') );
+			input.title = textLabel('widthHelp','Paragraph width in drawing units');
 			input.value = String( Number( layout.width.toFixed( 6 ) ) );
 			input.style.cssText = 'width:80px;background:#161e24;color:#fff;border:1px solid #52636e;padding:3px;';
 			input.addEventListener( 'change', () => {
@@ -4193,6 +4273,7 @@ function Viewport( editor ) {
 					target.userData.text = value;
 					if ( target.userData.nativeTextSourceHandle ) target.userData.nativeTextPropertyEdits = { ...target.userData.nativeTextPropertyEdits, contents: value };
 					target.userData.richText = richDocument;
+					if(target.userData.nativeTextPropertyEdits)delete target.userData.nativeTextPropertyEdits.textHeightExplicit;
 					target.userData.drawType = 'text';
 					target.userData.textColor = finalTextStyle.textColor;
 					target.userData.textOpacity = finalTextStyle.textOpacity;
@@ -4201,6 +4282,7 @@ function Viewport( editor ) {
 					target.userData.fontWeight = finalTextStyle.fontWeight;
 					target.userData.fontStyle = finalTextStyle.fontStyle;
 					target.userData.fontUnderline = finalTextStyle.fontUnderline;
+					syncAuthoredTextDefaults(target.userData);
 					target.userData.editData.points = [ start.clone(), editEnd.clone() ];
 					target.userData.editData.type = 'textBox';
 					if ( widthChanged ) {
@@ -4213,7 +4295,19 @@ function Viewport( editor ) {
 					setTextBoxFrameVisibility( target, false );
 					setEditHandlesVisible( target, false );
 				} else {
-					addTextBox( start, editEnd, value, { ...drawingStyle, richText: richDocument } );
+					const created=addTextBox( start, editEnd, value, { ...drawingStyle, richText: richDocument } );
+					if(created && richDocument){
+						const disposeRaster=()=>created.traverse(child=>{child.geometry?.dispose();for(const material of (Array.isArray(child.material)?child.material:[child.material])){material?.map?.dispose();material?.dispose();}});
+						try{
+							await prepareAuthoredTextProperties(created);
+							await prepareTextFrameRenderer(created);
+							disposeRaster();applyVectorTextFrame(created,false);
+						}catch{
+							const index=pendingDrawings.indexOf(created);if(index>=0)pendingDrawings.splice(index,1);
+							disposeRaster();created.removeFromParent();textInputCommitting=false;
+							signals.modifyPromptChanged.dispatch(textLabel('outlineError','Could not prepare text outlines. Try another font or retry.'));return;
+						}
+					}
 				}
 			} else {
 				for ( const visual of originalTextVisuals ) visual.object.visible = visual.visible;
@@ -5187,10 +5281,16 @@ function Viewport( editor ) {
 				if ( source.userData?.textBoxFrame ) continue;
 				if ( source.userData?.markupTextOutline && !source.userData.textFrameGlyph ) {
 					if ( isSelectionSourceVisible( source ) ) {
-						const material = new THREE.MeshBasicMaterial( { map: source.material.map, color: 0xff7a00, transparent: true, opacity: 0.9, depthTest: false, depthWrite: false, side: THREE.DoubleSide, toneMapped: false } );
-						const overlay = new THREE.Mesh( source.geometry, material );
-						overlay.userData.disposeMaterial = true;
-						addSelectionOverlay( source, overlay ); overlay.renderOrder = 1002;
+						// Text selection is an outline, never an orange fill over the glyphs.
+						// The boundary is cached by geometry, so dragging/reflow reuses it.
+						if ( source.material?.map ) {
+							const overlay=new THREE.Mesh(source.geometry,textSelectionMaterial(source.material.map));
+							overlay.userData.disposeMaterial=true;
+							addSelectionOverlay(source,overlay);
+						} else {
+							const outline = getSelectionTextBoundaryGeometry(source.geometry,true) || getSelectionEdgeGeometry(source);
+							if(outline)addSelectionOverlay(source,new Wireframe(outline,selectionLineMaterial));
+						}
 					}
 					continue;
 				}
@@ -5231,9 +5331,12 @@ function Viewport( editor ) {
 			// A grouped text contour also depends on the other source fragments.
 			if ( ! belongsToRoot ) for ( const fragment of selectionTextGroupBoundaryCache.get( source )?.sources || [] ) {
 				for ( let current = fragment; ! belongsToRoot && current && current !== scene; current = current.parent ) belongsToRoot = current === root;
+			}			if ( ! belongsToRoot ) continue;
+			if ( source.userData?.markupTextOutline ) {
+				const boundary = getSelectionTextBoundaryGeometry( source.geometry, true ) || getSelectionEdgeGeometry( source );
+				if ( boundary ) overlay.geometry = boundary;
+				continue;
 			}
-			if ( ! belongsToRoot ) continue;
-			if ( source.userData?.markupTextOutline && overlay.isMesh ) { overlay.geometry = source.geometry; continue; }
 			const geometry = source.isMesh ? getSelectionEdgeGeometry( source ) : getWebViewerLineGeometry( source );
 			if ( geometry ) overlay.geometry = geometry;
 		}

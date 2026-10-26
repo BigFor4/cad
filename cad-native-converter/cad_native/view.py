@@ -229,17 +229,20 @@ def build_view(scene,tolerance=1.):
                     'kind':kind,'layerId':entity['layerId'],'visible':entity.get('visible',True),
                     'positions':add_buffer(points),'style':entity.get('style',{})})
         if p.get('text'):
-            from .text_layout import layout,text_matrix
+            from .text_layout import layout,text_matrix,display_text,text_format
+            text_layout=layout(entity['geometry'],entity.get('textStyle',{}))
             text.append({'entityId':entity['id'],'layerId':entity['layerId'],'visible':entity.get('visible',True),
                          'geometry':entity['geometry'],'matrix':list(text_matrix(entity)),
                          'style':entity.get('style',{}),'textStyle':entity.get('textStyle',{}),
-                         'layout':layout(entity['geometry'],entity.get('textStyle',{}))})
+                         'layout':text_layout,'displayText':display_text(text_layout),'textFormat':text_format(entity['geometry'],text_layout),'textIssues':text_layout.get('issues',[])})
         for geometry in decorations:
-            from .text_layout import layout,text_matrix
+            from .text_layout import layout,text_matrix,display_text,text_format
             text_style={'fontName':geometry['fontName'],'widthFactor':geometry.get('widthFactor',1.)}
+            text_layout=layout(geometry,text_style)
             text.append({'entityId':entity['id'],'layerId':entity['layerId'],'visible':entity.get('visible',True),
                 'geometry':geometry,'matrix':list(text_matrix({**entity,'geometry':geometry})),
-                'style':entity.get('style',{}),'textStyle':text_style,'layout':layout(geometry,text_style),'decoration':True})
+                'style':entity.get('style',{}),'textStyle':text_style,'layout':text_layout,'decoration':True,
+                'displayText':display_text(text_layout),'textFormat':'plain' if geometry.get('kind')!='MTEXT' else text_format(geometry,text_layout),'textIssues':text_layout.get('issues',[])})
     cached=[entity for entity in scene['entities'] if entity.get('displayProvenance')=='native-cached-proxy']
     packet_scene={**scene,'entities':[{**e,'geometry':None} if e.get('packetGeometry')=='display-only' else e for e in scene['entities']]}
     # Ship the exact permitted font faces used for metrics. A bundled browser

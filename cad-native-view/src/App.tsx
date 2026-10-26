@@ -28,6 +28,34 @@ import {
 import type { EditorPoint, EditorSnapshot, ThreeEditorHandle } from './types/editor';
 import type { NativeFidelityReport, NativeTargetFormat, NativeJob } from './types/converter';
 
+const LAYERS_WIDTH_KEY = 'cad-native-view.layersWidth';
+const PROPERTIES_WIDTH_KEY = 'cad-native-view.propertiesWidth';
+
+function panelLimits() {
+  if (typeof window === 'undefined') return { min: 200, max: 640 };
+  const compact = window.innerWidth <= 760;
+  const min = compact ? 160 : 200;
+  const max = Math.min(640, Math.max(min, Math.round(window.innerWidth * (compact ? 0.7 : 0.45))));
+  return { min, max };
+}
+function defaultPanelWidth(kind: 'layers' | 'properties') {
+  const { min, max } = panelLimits();
+  const preferred = typeof window !== 'undefined' && window.innerWidth <= 760 ? 204 : kind === 'layers' ? 236 : 244;
+  return Math.max(min, Math.min(max, preferred));
+}
+function storedPanelWidth(key: string, kind: 'layers' | 'properties') {
+  try {
+    const value = Number(window.localStorage.getItem(key));
+    if (Number.isFinite(value) && value > 0) {
+      const { min, max } = panelLimits();
+      return Math.max(min, Math.min(max, Math.round(value)));
+    }
+  } catch {
+    // Local storage can be unavailable in private browsing; keep the default.
+  }
+  return defaultPanelWidth(kind);
+}
+
 function download(blob: Blob, filename: string) {
   const url = URL.createObjectURL(blob);
   const link = window.document.createElement('a');
@@ -75,6 +103,10 @@ export default function App() {
   const [dirty, setDirty] = useAtom(dirtyAtom);
   const [panels, setPanels] = useAtom(panelAtom);
   const setHistory = useSetAtom(commandHistoryAtom);
+  const [layersWidth, setLayersWidth] = useState(() => storedPanelWidth(LAYERS_WIDTH_KEY, 'layers'));
+  const [propertiesWidth, setPropertiesWidth] = useState(() =>
+    storedPanelWidth(PROPERTIES_WIDTH_KEY, 'properties'),
+  );
   const [message, setMessage] = useState('');
   const [service, setService] = useState<'checking' | 'online' | 'offline'>('checking');
   const [drawingColor, setDrawingColor] = useState('#ffffff');
@@ -90,6 +122,30 @@ export default function App() {
   const closeContext = useCallback(() => {
     setContext(null);
     setSnapContext(null);
+  }, []);
+  const limits = panelLimits();
+  const changePanelWidth = (
+    key: string,
+    setter: (width: number) => void,
+    value: number,
+  ) => {
+    const next = Math.max(limits.min, Math.min(limits.max, Math.round(value)));
+    setter(next);
+    try {
+      window.localStorage.setItem(key, String(next));
+    } catch {
+      // Width persistence is optional.
+    }
+  };
+
+  useEffect(() => {
+    const clamp = () => {
+      const next = panelLimits();
+      setLayersWidth((value) => Math.max(next.min, Math.min(next.max, value)));
+      setPropertiesWidth((value) => Math.max(next.min, Math.min(next.max, value)));
+    };
+    window.addEventListener('resize', clamp);
+    return () => window.removeEventListener('resize', clamp);
   }, []);
 
   useEffect(() => {
@@ -695,6 +751,13 @@ export default function App() {
           snapshot={snapshot}
           editor={editor}
           disabled={busy}
+          width={layersWidth}
+          minWidth={limits.min}
+          maxWidth={limits.max}
+          onWidthChange={(value) => changePanelWidth(LAYERS_WIDTH_KEY, setLayersWidth, value)}
+          onWidthReset={() =>
+            changePanelWidth(LAYERS_WIDTH_KEY, setLayersWidth, defaultPanelWidth('layers'))
+          }
           onClose={() => setPanels((value) => ({ ...value, layers: false }))}
         />
         <section className="drawing-stage" aria-label={t('workspace.viewport')}>
@@ -778,6 +841,19 @@ export default function App() {
           document={document}
           editor={editor}
           disabled={busy}
+          width={propertiesWidth}
+          minWidth={limits.min}
+          maxWidth={limits.max}
+          onWidthChange={(value) =>
+            changePanelWidth(PROPERTIES_WIDTH_KEY, setPropertiesWidth, value)
+          }
+          onWidthReset={() =>
+            changePanelWidth(
+              PROPERTIES_WIDTH_KEY,
+              setPropertiesWidth,
+              defaultPanelWidth('properties'),
+            )
+          }
           onReport={() => setModal('report')}
           onClose={() => setPanels((value) => ({ ...value, properties: false }))}
         />

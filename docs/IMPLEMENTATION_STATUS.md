@@ -2,6 +2,7 @@
 
 Entry point tiếp tục: **[kế hoạch 2026-10-27](2026-10-27/README.md)**.
 Các yêu cầu mới và toàn bộ việc mở được gom tại đó; lượt bàn giao chỉ cập nhật tài liệu.
+Kế hoạch bổ sung cho text layer/Properties/convert file lớn (lập 26/10 21:13): **[docs/2026-10-26-2113](2026-10-26-2113/README.md)**. Đây là plan, chưa triển khai; không thay thế D00–D09/B01–B13.
 Ưu tiên hiện hành: D00 baseline → D05 pan / D01 socket → D02/D03/D06/D08 → D07/D04/D09, rồi backlog B01–B13.
 Các mục F01–F20 dưới đây giữ bằng chứng lịch sử 24–25/10, không phải kết quả test vừa chạy lại.
 Auth, MongoDB/MinIO và Docker đã được người dùng chấp thuận/triển khai trực tiếp

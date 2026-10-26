@@ -25,10 +25,10 @@ def _read_native(path, max_input=128*1024*1024, progress=None, compact=False):
     if len(data)>max_input:raise DwgError('INPUT_LIMIT_EXCEEDED during read')
     container = R21Container(data) if data[:6]==b'AC1021' else Container(data)
     # Verify every declared nonempty section, not just those used for geometry.
-    for name in container.sections:
-        if name:
-            if progress:progress('section',name,len(container.sections))
-            container.read(name)
+    section_names = [name for name in container.sections if name]
+    for section_index, name in enumerate(section_names, 1):
+        container.read(name)
+        if progress:progress('section',section_index,len(section_names))
     catalogue = classes(container)
     mapped = handle_map(container)
     if len(mapped)>1000000:

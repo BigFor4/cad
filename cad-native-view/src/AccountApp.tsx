@@ -3,6 +3,7 @@ import { useTranslation } from './i18n';
 import { LocaleSelector } from './components/LocaleSelector';
 import { PasswordField } from './components/PasswordField';
 import { FileLibrary } from './components/FileLibrary';
+import { ConversionNotifications } from './components/ConversionNotifications';
 import { accountRequest, navigate, postAccount, type Account } from './lib/accountClient';
 import { cadNativeClient } from './lib/cadNativeClient';
 import './styles/account.scss';
@@ -155,15 +156,18 @@ export default function AccountApp() {
     );
   if (user && !publicPage && path !== '/files' && path !== '/account')
     return (
-      <Suspense
-        fallback={
-          <div className="portal-loading" role="status">
-            {t('account.processing')}
-          </div>
-        }
-      >
-        <App key={routeKey} />
-      </Suspense>
+      <>
+        <ConversionNotifications key={user.id} userId={user.id} />
+        <Suspense
+          fallback={
+            <div className="portal-loading" role="status">
+              {t('account.processing')}
+            </div>
+          }
+        >
+          <App key={routeKey} />
+        </Suspense>
+      </>
     );
   if (!user && !publicPage) return null;
   const titles: Record<string, string> = {
@@ -176,161 +180,168 @@ export default function AccountApp() {
     '/files': t('account.library'),
   };
   return (
-    <div className="account-portal">
-      <header className="portal-header">
-        <button className="portal-brand" onClick={() => navigate(user ? '/files' : '/login')}>
-          △ CAD<span>NATIVE</span>
-        </button>
-        <div className="portal-header-actions">
-          <LocaleSelector />
-          {user && (
-            <nav>
-              <button className="text-link" onClick={() => navigate('/files')}>
-                {t('account.library')}
-              </button>
-              <button className="text-link" onClick={() => navigate('/viewer')}>
-                {t('account.viewer')}
-              </button>
-              <button className="text-link" onClick={() => navigate('/account')}>
-                {user.name}
-              </button>
-              <button className="button secondary" onClick={() => void logout()}>
-                {t('account.logout')}
-              </button>
-            </nav>
-          )}
-        </div>
-      </header>
-      <main className={path === '/files' ? 'library-page' : 'auth-card'}>
-        <span className="portal-eyebrow">{t('account.eyebrow')}</span>
-        <h1>{titles[path] || t('account.login')}</h1>
-        {error && (
-          <p className="portal-error" role="alert">
-            {error}
-          </p>
-        )}
-        {message && (
-          <p className="portal-success" role="status">
-            {message}
-          </p>
-        )}
-        {path === '/files' ? (
-          <>
-            <p className="portal-muted">{t('account.libraryDescription')}</p>
-            <input
-              ref={uploadRef}
-              type="file"
-              className="visually-hidden"
-              accept=".dwg,.dxf,.cadview,.json,.svg,.pdf,.dwf,.dwfx"
-              onChange={(e) => {
-                const file = e.target.files?.[0];
-                e.target.value = '';
-                if (file && !pending) void upload(file);
-              }}
-            />
-            {pending && (
-              <p className="portal-success" role="status">
-                {uploadMessage || t('account.processing')}
-              </p>
+    <>
+      {user && <ConversionNotifications key={user.id} userId={user.id} />}
+      <div className="account-portal">
+        <header className="portal-header">
+          <button className="portal-brand" onClick={() => navigate(user ? '/files' : '/login')}>
+            △ CAD<span>NATIVE</span>
+          </button>
+          <div className="portal-header-actions">
+            <LocaleSelector />
+            {user && (
+              <nav>
+                <button className="text-link" onClick={() => navigate('/files')}>
+                  {t('account.library')}
+                </button>
+                <button className="text-link" onClick={() => navigate('/viewer')}>
+                  {t('account.viewer')}
+                </button>
+                <button className="text-link" onClick={() => navigate('/account')}>
+                  {user.name}
+                </button>
+                <button className="button secondary" onClick={() => void logout()}>
+                  {t('account.logout')}
+                </button>
+              </nav>
             )}
-            <FileLibrary
-              onUpload={() => {
-                if (!pending) uploadRef.current?.click();
-              }}
-            />
-          </>
-        ) : (
-          <form key={path} onSubmit={(event) => void submit(event)}>
-            {path === '/account' && user && (
-              <>
-                <p>
-                  {user.email} · {user.verified ? t('account.verified') : t('account.unverified')}
+          </div>
+        </header>
+        <main className={path === '/files' ? 'library-page' : 'auth-card'}>
+          <span className="portal-eyebrow">{t('account.eyebrow')}</span>
+          <h1>{titles[path] || t('account.login')}</h1>
+          {error && (
+            <p className="portal-error" role="alert">
+              {error}
+            </p>
+          )}
+          {message && (
+            <p className="portal-success" role="status">
+              {message}
+            </p>
+          )}
+          {path === '/files' ? (
+            <>
+              <p className="portal-muted">{t('account.libraryDescription')}</p>
+              <input
+                ref={uploadRef}
+                type="file"
+                className="visually-hidden"
+                accept=".dwg,.dxf,.cadview,.json,.svg,.pdf,.dwf,.dwfx"
+                onChange={(e) => {
+                  const file = e.target.files?.[0];
+                  e.target.value = '';
+                  if (file && !pending) void upload(file);
+                }}
+              />
+              {pending && (
+                <p className="portal-success" role="status">
+                  {uploadMessage || t('account.processing')}
                 </p>
-                {!user.verified && (
-                  <button
-                    type="button"
-                    className="text-link"
-                    onClick={() => {
-                      void postAccount('/auth/resend-verification')
-                        .then(() => setMessage(t('account.verifySent')))
-                        .catch((cause: Error) => setError(cause.message));
-                    }}
-                  >
-                    {t('account.resend')}
+              )}
+              <FileLibrary
+                onUpload={() => {
+                  if (!pending) uploadRef.current?.click();
+                }}
+              />
+            </>
+          ) : (
+            <form key={path} onSubmit={(event) => void submit(event)}>
+              {path === '/account' && user && (
+                <>
+                  <p>
+                    {user.email} · {user.verified ? t('account.verified') : t('account.unverified')}
+                  </p>
+                  {!user.verified && (
+                    <button
+                      type="button"
+                      className="text-link"
+                      onClick={() => {
+                        void postAccount('/auth/resend-verification')
+                          .then(() => setMessage(t('account.verifySent')))
+                          .catch((cause: Error) => setError(cause.message));
+                      }}
+                    >
+                      {t('account.resend')}
+                    </button>
+                  )}
+                </>
+              )}
+              {path === '/register' && (
+                <label>
+                  {t('account.name')}
+                  <input name="name" autoComplete="name" maxLength={100} required />
+                </label>
+              )}
+              {['/login', '/register', '/forgot-password'].includes(path) && (
+                <label>
+                  {t('account.email')}
+                  <input type="email" name="email" autoComplete="email" maxLength={254} required />
+                </label>
+              )}
+              {path === '/account' && (
+                <PasswordField
+                  label={t('account.currentPassword')}
+                  name="currentPassword"
+                  autoComplete="current-password"
+                />
+              )}
+              {!['/forgot-password', '/verify-email'].includes(path) && (
+                <PasswordField
+                  label={path === '/account' ? t('account.newPassword') : t('account.password')}
+                  name="password"
+                  autoComplete={path === '/login' ? 'current-password' : 'new-password'}
+                  minLength={path === '/login' ? 1 : 10}
+                />
+              )}
+              {['/register', '/reset-password', '/account'].includes(path) && (
+                <PasswordField
+                  label={t('account.confirm')}
+                  name="confirm"
+                  autoComplete="new-password"
+                  minLength={10}
+                />
+              )}
+              {path === '/login' && (
+                <label className="remember-field">
+                  <input type="checkbox" name="remember" /> {t('account.remember')}
+                </label>
+              )}
+              <button className="button primary auth-submit" disabled={pending}>
+                {pending
+                  ? t('account.processing')
+                  : path === '/account'
+                    ? t('account.changePassword')
+                    : titles[path]}
+              </button>
+              <div className="auth-links">
+                {path === '/login' ? (
+                  <>
+                    <button
+                      type="button"
+                      className="text-link"
+                      onClick={() => navigate('/register')}
+                    >
+                      {t('account.register')}
+                    </button>
+                    <button
+                      type="button"
+                      className="text-link"
+                      onClick={() => navigate('/forgot-password')}
+                    >
+                      {t('account.forgot')}
+                    </button>
+                  </>
+                ) : (
+                  <button type="button" className="text-link" onClick={() => navigate('/login')}>
+                    {t('account.backLogin')}
                   </button>
                 )}
-              </>
-            )}
-            {path === '/register' && (
-              <label>
-                {t('account.name')}
-                <input name="name" autoComplete="name" maxLength={100} required />
-              </label>
-            )}
-            {['/login', '/register', '/forgot-password'].includes(path) && (
-              <label>
-                {t('account.email')}
-                <input type="email" name="email" autoComplete="email" maxLength={254} required />
-              </label>
-            )}
-            {path === '/account' && (
-              <PasswordField
-                label={t('account.currentPassword')}
-                name="currentPassword"
-                autoComplete="current-password"
-              />
-            )}
-            {!['/forgot-password', '/verify-email'].includes(path) && (
-              <PasswordField
-                label={path === '/account' ? t('account.newPassword') : t('account.password')}
-                name="password"
-                autoComplete={path === '/login' ? 'current-password' : 'new-password'}
-                minLength={path === '/login' ? 1 : 10}
-              />
-            )}
-            {['/register', '/reset-password', '/account'].includes(path) && (
-              <PasswordField
-                label={t('account.confirm')}
-                name="confirm"
-                autoComplete="new-password"
-                minLength={10}
-              />
-            )}
-            {path === '/login' && (
-              <label className="remember-field">
-                <input type="checkbox" name="remember" /> {t('account.remember')}
-              </label>
-            )}
-            <button className="button primary auth-submit" disabled={pending}>
-              {pending
-                ? t('account.processing')
-                : path === '/account'
-                  ? t('account.changePassword')
-                  : titles[path]}
-            </button>
-            <div className="auth-links">
-              {path === '/login' ? (
-                <>
-                  <button type="button" className="text-link" onClick={() => navigate('/register')}>
-                    {t('account.register')}
-                  </button>
-                  <button
-                    type="button"
-                    className="text-link"
-                    onClick={() => navigate('/forgot-password')}
-                  >
-                    {t('account.forgot')}
-                  </button>
-                </>
-              ) : (
-                <button type="button" className="text-link" onClick={() => navigate('/login')}>
-                  {t('account.backLogin')}
-                </button>
-              )}
-            </div>
-          </form>
-        )}
-      </main>
-    </div>
+              </div>
+            </form>
+          )}
+        </main>
+      </div>
+    </>
   );
 }

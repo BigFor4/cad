@@ -12,7 +12,9 @@ function documentFor(data){
  const doc=data.richText?normalizeRichText(data.richText,data):plainRichText(data.text,data)
  const attachment=textFrameAttachment(data),align=['left','center','right'][(attachment-1)%3]
  const factor=Number(data.nativeTextPropertyEdits?.lineSpacingFactor ?? data.nativeTextProperties?.properties?.find(p=>p.nativeKey==='lineSpacingFactor')?.nativeValue)
- return {version:1,paragraphs:doc.paragraphs.map(p=>({...p,align,lineSpacing:factor>0?factor*5/3*(data.nativeTextSourceHandle?1:data.authoredTextCapScale || 1):(!data.richText && data.nativeTextSourceHandle ? 5/3 : p.lineSpacing),runs:p.runs.map(r=>({...r,textSize:Number(data.nativeTextPropertyEdits?.textHeight)||r.textSize}))}))}
+ const explicitHeight=data.nativeTextPropertyEdits?.textHeightExplicit ? Number(data.nativeTextPropertyEdits.textHeight) : 0
+ const useSpacing=!data.richText || data.nativeTextSourceHandle || data.nativeTextPropertyEdits?.lineSpacingExplicit
+ return {version:1,paragraphs:doc.paragraphs.map(p=>({...p,align:data.richText?p.align:align,lineSpacing:useSpacing && factor>0?factor*5/3*(data.nativeTextSourceHandle?1:data.authoredTextCapScale || 1):(!data.richText && data.nativeTextSourceHandle ? 5/3 : p.lineSpacing),runs:explicitHeight>0?p.runs.map(r=>({...r,textSize:explicitHeight})):p.runs}))}
 }
 export async function prepareTextFrameRenderer(object,loadFont=loadDrawingOutlineFont){
  const previous=states.get(object),fonts=previous?.fonts || new Map(),glyphs=previous?.glyphs || new Map()

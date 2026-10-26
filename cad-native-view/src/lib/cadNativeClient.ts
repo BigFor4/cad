@@ -1,5 +1,6 @@
 import { i18n } from '../i18n';
 import { jobEvents } from './jobEvents';
+import { jobProgressMessage } from './jobProgress';
 import type {
   NativeArtifactName,
   NativeCapabilities,
@@ -177,9 +178,13 @@ export class CadNativeClient {
     initial: NativeJob | string,
     options: NativeOperationOptions = {},
   ): Promise<NativeJob> {
-    const { signal, onProgress, timeoutMs = 16 * 60 * 1000 } = options;
+    const { signal, onProgress, timeoutMs } = options;
     const id = typeof initial === 'string' ? initial : initial.id;
     const path = this.jobPath(id);
+    let latestJob = typeof initial === 'string' ? undefined : initial;
+    let knownGeneration = latestJob?.generation ?? 0;
+    let knownRevision = latestJob?.revision ?? 0;
+    let knownProgressRevision = latestJob?.progressRevision ?? 0;
     aborted(signal);
     if (typeof initial !== 'string' && initial.status === 'succeeded') return initial;
     if (typeof initial !== 'string' && initial.status === 'failed')
@@ -193,7 +198,9 @@ export class CadNativeClient {
     )
       onProgress?.({
         stage: initial.status,
-        message: i18n.t(`progress.${initial.status}`),
+        message: initial.progress
+          ? jobProgressMessage(initial.progress)
+          : i18n.t(`progress.${initial.status}`),
         job: initial,
       });
     return new Promise<NativeJob>((resolve, reject) => {
@@ -215,7 +222,7 @@ export class CadNativeClient {
       };
       const cancel = () =>
         finish(signal?.reason ?? new DOMException('Operation cancelled', 'AbortError'));
-      const timer = setTimeout(
+      const timer = timeoutMs === undefined ? undefined : setTimeout(
         () => finish(new CadNativeError('JOB_TIMEOUT', i18n.t('account.jobTimeout'))),
         timeoutMs,
       );
@@ -228,6 +235,15 @@ export class CadNativeClient {
         pending = true;
         try {
           const job = await this.json<NativeJob>(path, { signal });
+          const generation=job.generation ?? 0;
+          if (generation < knownGeneration || generation === knownGeneration &&
+            (job.revision !== undefined && job.revision < knownRevision ||
+             job.progressRevision !== undefined && job.progressRevision < knownProgressRevision)) return;
+          if(generation>knownGeneration){knownRevision=0;knownProgressRevision=0;}
+          knownGeneration = job.generation ?? 0;
+          knownRevision=Math.max(knownRevision,job.revision ?? 0);
+          knownProgressRevision=Math.max(knownProgressRevision,job.progressRevision ?? 0);
+          latestJob = job;
           if (done) return;
           if (job.status === 'succeeded') {
             finish(undefined, job);
@@ -246,7 +262,13 @@ export class CadNativeClient {
             finish(new CadNativeError('INVALID_RESPONSE', 'Invalid job status'));
             return;
           }
-          onProgress?.({ stage: job.status, message: i18n.t(`progress.${job.status}`), job });
+          onProgress?.({
+            stage: job.status,
+            message: job.progress
+              ? jobProgressMessage(job.progress)
+              : i18n.t(`progress.${job.status}`),
+            job,
+          });
         } catch (error) {
           if (
             !signal?.aborted &&
@@ -267,6 +289,40 @@ export class CadNativeClient {
       unsubscribe = jobEvents(this.baseUrl).subscribe((event) => {
         if (event.type === 'disconnected')
           onProgress?.({ stage: 'running', message: i18n.t('account.reconnecting') });
+        if (
+          event.type === 'job.updated' &&
+          event.jobId === id &&
+          event.progress &&
+          (event.status === 'queued' || event.status === 'running')
+        ) {
+          const generation = event.generation ?? 0;
+          if (
+            generation < knownGeneration ||
+            (generation === knownGeneration &&
+              (event.revision !== undefined && event.revision < knownRevision ||
+               event.progressRevision !== undefined && event.progressRevision < knownProgressRevision))
+          )
+            return;
+          if(generation>knownGeneration){knownRevision=0;knownProgressRevision=0;}
+          knownGeneration = generation;
+          knownRevision=Math.max(knownRevision,event.revision ?? 0);
+          knownProgressRevision=Math.max(knownProgressRevision,event.progressRevision ?? 0);
+          if (latestJob)
+            latestJob = {
+              ...latestJob,
+              status: event.status,
+              generation,
+              revision: event.revision ?? latestJob.revision,
+              progress: event.progress,
+              progressRevision: event.progressRevision,
+            };
+          onProgress?.({
+            stage: event.status,
+            message: jobProgressMessage(event.progress),
+            job: latestJob,
+          });
+          return;
+        }
         if (event.type === 'ready' || (event.type === 'job.updated' && event.jobId === id))
           void refresh();
       });

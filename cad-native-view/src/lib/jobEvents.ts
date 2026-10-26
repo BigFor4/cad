@@ -1,10 +1,14 @@
 /** One authenticated user-room connection per API endpoint and browser tab. */
+import type { NativeJobProgress } from '../types/converter';
 export interface JobEvent {
   type: 'ready' | 'job.updated' | 'library.updated' | 'disconnected';
   jobId?: string;
   status?: string;
   generation?: number;
   revision?: number;
+  progress?: NativeJobProgress;
+  progressRevision?: number;
+  sourceVersionId?: string;
 }
 type Listener = (event: JobEvent) => void;
 class JobEvents {

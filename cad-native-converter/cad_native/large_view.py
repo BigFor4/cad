@@ -3,7 +3,8 @@ Original analytic entities remain in tile packets; no sampling or bbox replaceme
 """
 from array import array
 from collections import Counter
-import gzip,json,math,struct,sys,tempfile
+import gzip,json,math,struct,sys,tempfile,os
+from contextlib import nullcontext,ExitStack
 from pathlib import Path
 from .binary import DwgError
 from .geometry import IDENTITY,occurrences
@@ -22,14 +23,23 @@ class Collector:
         if self.pending is not None:self.callback(self.pending);self.pending=None
 
 
-def write_large(path,destination,progress=None,tile_limit=6000,tolerance=1.,tolerance_unit='drawing-unit'):
+def write_large(path,destination,progress=None,tile_limit=6000,tolerance=1.,tolerance_unit='drawing-unit',checkpoint=None):
     destination=Path(destination);destination.mkdir(parents=True,exist_ok=True)
-    native=read_drawing(path,expand=False,compact=True,progress=progress)
+    cache=checkpoint.root/'native.json.gz' if checkpoint else None
+    if checkpoint and checkpoint.has(cache):
+        with gzip.open(cache,'rt',encoding='utf8') as stream:native=json.load(stream)
+        if progress:progress('parsed',1,1)
+    else:
+        native=read_drawing(path,expand=False,compact=True,progress=progress)
+        if checkpoint:
+            with gzip.open(cache,'wt',encoding='utf8') as stream:json.dump(native,stream,ensure_ascii=False,separators=(',',':'),allow_nan=False)
+            checkpoint.capture([cache],'parsed',1,1)
+            if progress:progress('parsed',1,1)
     if tolerance_unit not in ('drawing-unit',native['units'].get('unit')):raise DwgError('UNIT_MISMATCH: tolerance must match drawing units')
-    return write_native(native,destination,progress,tile_limit,tolerance)
+    return write_native(native,destination,progress,tile_limit,tolerance,checkpoint)
 
 
-def write_native(native,destination,progress=None,tile_limit=6000,tolerance=1.):
+def write_native(native,destination,progress=None,tile_limit=6000,tolerance=1.,checkpoint=None):
     destination=Path(destination);destination.mkdir(parents=True,exist_ok=True)
     source=native['source']['sha256'];database={o['handle']:o for o in native['objects']}
     layers=[{**l,'id':source+':'+l['handle']} for l in native['layers']];layer_ids={l['id'] for l in layers}
@@ -47,20 +57,29 @@ def write_native(native,destination,progress=None,tile_limit=6000,tolerance=1.):
         if p is None and g.get('vertices'):p=g['vertices'][0]
         if p and len(p)==3:
             w=transform(entry['worldMatrix'],p);xs.append(w[0]);ys.append(w[1])
-    samples=Collector(sample);occurrences(database,source_id=source,collector=samples);samples.finish()
+    state_path=checkpoint.root/'work/state.json' if checkpoint else None
+    state=json.loads(state_path.read_text(encoding='utf8')) if checkpoint and checkpoint.has(state_path) else None
+    if not state:
+        samples=Collector(sample);occurrences(database,source_id=source,collector=samples);samples.finish()
     xs.sort();ys.sort()
     def span(values):return values[int(len(values)*.98)]-values[int(len(values)*.02)] if values else 1.
     step=max(span(xs)/12,span(ys)/12,1.)
     origin=[(min(xs)+max(xs))/2 if xs else 0.,(min(ys)+max(ys))/2 if ys else 0.,0.]
     tiles={};cells={};objects=[];offset=0;bounds=None;serial=0
+    processed=0;resume_at=0;graph=[]
+    if state:
+        step=state['step'];origin=state['origin'];tiles=state['tiles'];objects=state['objects'];offset=state['offset'];bounds=state['bounds'];serial=state['serial']
+        cells={tuple(cell):tile for cell,tile in state['cells']};counts.update(state['counts']);unsupported.update(state['unsupported']);rendered=state['rendered'];resume_at=state['processed'];graph=state.get('graph',[])
     def extend_bounds(box,points):
         for p in points:
             if box is None:box=[list(p),list(p)]
             else:
                 for k in range(3):box[0][k]=min(box[0][k],p[k]);box[1][k]=max(box[1][k],p[k])
         return box
-    with tempfile.TemporaryDirectory(prefix='cad-large-') as temporary:
-        work=Path(temporary);binary=(work/'overview.bin').open('wb');streams={};batches={}
+    context=nullcontext(checkpoint.root/'work') if checkpoint else tempfile.TemporaryDirectory(prefix='cad-large-')
+    with context as temporary,ExitStack() as handles:
+        work=Path(temporary);work.mkdir(parents=True,exist_ok=True)
+        binary=handles.enter_context((work/'overview.bin').open('ab' if state else 'wb'));streams={name:handles.enter_context((work/name).open('a',encoding='utf8')) for name in tiles};batches={};dirty_streams=set()
         def flush(key):
             nonlocal offset
             values,colors=batches.pop(key);tile,layer,kind=key
@@ -95,10 +114,11 @@ def write_native(native,destination,progress=None,tile_limit=6000,tolerance=1.):
             if not points:return
             box=extend_bounds(None,points);anchor=box[0];cell=(math.floor(anchor[0]/step),math.floor(anchor[1]/step))
             if cell not in cells or tiles[cells[cell]]['count']>=tile_limit:
-                tile='tile-'+format(len(tiles),'04d')+'.cadview';cells[cell]=tile;tiles[tile]={'count':0,'bounds':None,'name':tile};streams[tile]=(work/tile).open('w',encoding='utf8')
+                tile='tile-'+format(len(tiles),'04d')+'.cadview';cells[cell]=tile;tiles[tile]={'count':0,'bounds':None,'name':tile};streams[tile]=handles.enter_context((work/tile).open('w',encoding='utf8'))
                 if len(tiles)>2048:raise DwgError('LARGE_TILE_COUNT_LIMIT')
             tile=cells[cell];meta=tiles[tile];meta['count']+=1;meta['bounds']=extend_bounds(meta['bounds'],points)
             streams[tile].write(json.dumps(entity,ensure_ascii=False,separators=(',',':'))+'\n')
+            dirty_streams.add(tile)
             if not entry['visible']:return
             rendered+=1;bounds=extend_bounds(bounds,points)
             rgb=bytes.fromhex(color(entry['style'],False).lstrip('#'))
@@ -116,23 +136,52 @@ def write_native(native,destination,progress=None,tile_limit=6000,tolerance=1.):
             # Bound pending overview buffers independently of total source size.
             if serial%1024==0 and sum(len(a) for a,_ in batches.values())>3000000:
                 for key in list(batches):flush(key)
-            if progress and serial%25000==0:progress('display',serial,len(database))
-        sink=Collector(accept);_,graph=occurrences(database,source_id=source,collector=sink);sink.finish()
+            if progress and not checkpoint and serial%25000==0:progress('display',serial,len(database))
+        def save(complete=False):
+            if not checkpoint:return
+            from .checkpoint import atomic_json
+            for key in list(batches):flush(key)
+            binary.flush();os.fsync(binary.fileno())
+            for name,stream in streams.items():
+                stream.flush()
+                if name in dirty_streams:os.fsync(stream.fileno())
+            dirty_streams.clear()
+            atomic_json(state_path,{'step':step,'origin':origin,'tiles':tiles,'cells':list(cells.items()),'objects':objects,'offset':offset,'bounds':bounds,'serial':serial,'counts':dict(counts),'unsupported':dict(unsupported),'rendered':rendered,'processed':processed,'complete':complete,'graph':graph})
+            spool=[work/'overview.bin',*[work/name for name in streams]]
+            checkpoint.capture([state_path,*spool],'writing' if complete else 'compiling',0 if complete else processed,len(tiles) if complete else None,append=spool)
+        batch_size=max(100,min(100000,int(os.environ.get('CAD_CHECKPOINT_BATCH_ENTITIES','20000'))))
+        def accept_boundary(entry):
+            nonlocal processed
+            processed+=1
+            if processed<=resume_at:return
+            accept(entry)
+            if checkpoint and processed%batch_size==0:
+                save()
+                if progress:progress('display',processed,0)
+        if state and state.get('complete'):
+            processed=resume_at
+        else:
+            sink=Collector(accept_boundary);_,graph=occurrences(database,source_id=source,collector=sink);sink.finish()
+            save(True)
         for stream in streams.values():stream.close()
         for key in list(batches):flush(key)
         binary.close()
         for l in layers:l['sourceEntityCount']=counts[l['id']]
         for index,(name,meta) in enumerate(tiles.items()):
+            if checkpoint and checkpoint.has(destination/name):
+                if progress:progress('tile',index+1,len(tiles))
+                continue
             with (work/name).open(encoding='utf8') as stream:entities=[json.loads(line) for line in stream]
             scene={'source':{'name':native['source']['name'],'format':'DWG','largeDetailTile':name},'layers':layers,'entities':entities,
                 'units':native['units'],'issues':graph,'linetypes':[],'display':native.get('display',{})}
             write_view(scene,destination/name,tolerance=tolerance,compressed=True,static_snaps=False)
+            if checkpoint:checkpoint.capture([destination/name],'writing',index+1,len(tiles))
             if progress:progress('tile',index+1,len(tiles))
         metrics={'schemaVersion':'layer-metrics-0.1','units':native['units'],'layers':[{'layerId':l['id'],'name':l['name'],'sourceEntityCount':counts[l['id']],'complete':False,'totalLength3d':None} for l in layers],'unsupportedTypes':dict(unsupported),'complete':False}
         manifest={'schemaVersion':'threejsview-v1','profile':'large-vector-tiles-0.1','coordinates':{'origin':origin,'viewToWcs':list(IDENTITY)},
             'scene':{'source':{'sha256':source,'format':'DWG','name':native['source']['name'],'largeDisplay':True,'sourceEntityCount':sum(counts.values())},'layers':layers,'entities':[],'units':native['units']},
             'objects':objects,'texts':[],'fonts':[],'metrics':metrics,'snapData':{'entities':[]},
-            'largeDisplay':{'tiles':list(tiles.values()),'bounds':bounds,'sourceOccurrences':len(sink),'sourceEntities':sum(counts.values()),'renderedOccurrences':rendered,
+            'largeDisplay':{'tiles':list(tiles.values()),'bounds':bounds,'sourceOccurrences':processed,'sourceEntities':sum(counts.values()),'renderedOccurrences':rendered,
                 'policy':'Full vector overview, text/detail loaded by visible region. Locked display; native editing and export from a partially loaded viewport are blocked.'},'complete':False,'autocadComparisonVerified':False}
         metadata=json.dumps(manifest,separators=(',',':'),ensure_ascii=False,allow_nan=False).encode();size=12+(len(metadata)+3)//4*4+offset
         if len(metadata)>96*1024*1024 or size>512*1024*1024:raise DwgError('LARGE_OVERVIEW_EXPANSION_LIMIT')

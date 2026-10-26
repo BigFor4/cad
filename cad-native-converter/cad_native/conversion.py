@@ -107,16 +107,20 @@ def scene_report(scene):
             'limitations':['Geometry subset; clipping, complex text shaping and several entity families remain unsupported.']}
 
 
-def convert(path,request,out,expected_sha256=None):
+def convert(path,request,out,expected_sha256=None,progress=None,checkpoint=None):
     preflight(request);actual=sniff(path)
     if actual!=request['formatForm']:raise ConversionError('SOURCE_FORMAT_MISMATCH','Declared source does not match validated input')
     digest=hashlib.sha256(Path(path).read_bytes()).hexdigest()
     if expected_sha256 is not None and digest!=expected_sha256:raise ConversionError('SOURCE_HASH_MISMATCH','Immutable source changed since job acceptance')
+    if checkpoint and checkpoint.index.get('phase')=='publishing' and checkpoint.has(Path(out)/'report.json'):
+        return json.loads((Path(out)/'report.json').read_text(encoding='utf8'))
     native=None
-    if actual=='DWG' and request['formatTo']=='THREEJSVIEW' and Path(path).stat().st_size>24*1024*1024:
+    if progress:progress('reading',0,0)
+    from .checkpoint import large_input_threshold
+    if actual=='DWG' and request['formatTo']=='THREEJSVIEW' and Path(path).stat().st_size>large_input_threshold():
         from .large_view import write_large
         setting=request.get('targetOptions',{}).get('curveTolerance',{'value':1.,'unit':'drawing-unit'})
-        destination=Path(out);view=write_large(path,destination,tolerance=setting['value'],tolerance_unit=setting['unit'])
+        destination=Path(out);view=write_large(path,destination,progress=progress,tolerance=setting['value'],tolerance_unit=setting['unit'],checkpoint=checkpoint)
         report={'formatForm':actual,'formatTo':'THREEJSVIEW','sourceSha256':digest,'complete':False,'autocadComparisonVerified':False,
             'issues':[{'code':'LARGE_VECTOR_TILED_DISPLAY','message':view['largeDisplay']['policy']}], 'metrics':view['metrics'],
             'export':{'profile':view['profile'],'renderObjects':len(view['objects']),'tiles':len(view['largeDisplay']['tiles']),
@@ -125,7 +129,11 @@ def convert(path,request,out,expected_sha256=None):
         for name,value in [('report.json',report),('metrics.json',view['metrics'])]:
             (destination/name).write_text(json.dumps(value,ensure_ascii=False,allow_nan=False)+'\n',encoding='utf8')
         return report
-    if actual=='DWG':native=read_drawing(path);scene=from_drawing(native)
+    cached_scene=checkpoint.root/'work/scene.json.gz' if checkpoint else None
+    if cached_scene and checkpoint.has(cached_scene):
+        import gzip
+        with gzip.open(cached_scene,'rt',encoding='utf8') as stream:scene=json.load(stream)
+    elif actual=='DWG':native=read_drawing(path,progress=progress);scene=from_drawing(native)
     elif actual=='DXF':scene=dxf.read(path)
     elif actual=='SVG':
         from .svg_input import read
@@ -140,13 +148,22 @@ def convert(path,request,out,expected_sha256=None):
     scene['source']={k:v for k,v in scene['source'].items() if k!='path'}
     scene['source'].update(sha256=digest,format=actual)
     if len(scene['entities'])>200000:raise ConversionError('OUTPUT_PROFILE_LIMIT','Conversion profile supports at most 200000 expanded entities; use the inventory reader for larger files')
+    if cached_scene and not checkpoint.has(cached_scene):
+        import gzip
+        cached_scene.parent.mkdir(parents=True,exist_ok=True)
+        with gzip.open(cached_scene,'wt',encoding='utf8') as stream:json.dump(scene,stream,ensure_ascii=False,allow_nan=False,separators=(',',':'))
+        checkpoint.capture([cached_scene],'parsed',1,1)
+    if progress:progress('parsed',1,1)
     options=request.get('targetOptions',{});setting=options.get('curveTolerance',{'value':1.,'unit':'drawing-unit'});tolerance=setting['value']
     if setting['unit'] not in ('drawing-unit',scene['units'].get('unit')):raise ConversionError('UNIT_MISMATCH','Tolerance unit must match validated drawing units; calibration is not yet implemented')
     destination=Path(out);destination.mkdir(parents=True,exist_ok=True)
+    if progress:progress('analysis',0,len(scene['entities']))
     compiled,metrics,_=analyze(scene,tolerance)
+    if progress:progress('analysis',len(scene['entities']),len(scene['entities']))
     if not any(e.get('visible',True) and (p['paths'] or p['fills'] or p.get('text') or p.get('displayMesh')) for e,p in compiled):
         raise ConversionError('NO_RENDERABLE_GEOMETRY','No supported display geometry; unsupported entity types: '+str(metrics['unsupportedTypes']))
     target=request['formatTo']
+    if progress:progress('writing',0,1)
     if target=='SVG':
         from .presentation import svg
         filename='output.svg';details=svg(scene,destination/filename,paper=options.get('paper',True),tolerance=tolerance)

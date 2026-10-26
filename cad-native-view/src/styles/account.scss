@@ -1,3 +1,29 @@
+.conversion-notices {
+  position: fixed;
+  right: 16px;
+  bottom: 24px;
+  z-index: 12000;
+  width: min(380px, calc(100vw - 32px));
+  display: grid;
+  gap: 8px;
+  pointer-events: none;
+}
+.conversion-notice {
+  pointer-events: auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 14px;
+  background: #1d2b32;
+  border: 1px solid #7fa66c;
+  border-radius: 8px;
+  color: #e6edf3;
+  box-shadow: 0 8px 24px #0005;
+}
+.conversion-notice.failed {
+  border-color: #c86e6e;
+}
 .account-portal,
 .portal-loading {
   min-height: 100dvh;

@@ -38,6 +38,9 @@ def main():
     conversion.add_argument('--request',type=Path,required=True)
     conversion.add_argument('--out',type=Path,required=True)
     conversion.add_argument('--expected-sha256')
+    conversion.add_argument('--progress-file',type=Path)
+    conversion.add_argument('--checkpoint-dir',type=Path)
+    conversion.add_argument('--checkpoint-binding',type=Path)
     audit=commands.add_parser('audit',help='Read all DWG files recursively; produce per-file coverage')
     audit.add_argument('directory',type=Path)
     audit.add_argument('--out',type=Path,required=True)
@@ -45,7 +48,22 @@ def main():
     if args.command=='convert':
         from .conversion import convert
         from .view import strict_json
-        try:report=convert(args.input,strict_json(args.request.read_bytes()),args.out,args.expected_sha256)
+        def progress(stage,done,total):
+            if args.progress_file:
+                from .checkpoint import atomic_json
+                phase={'parsed':'parsed','display':'compiling','analysis':'compiling','tile':'writing','writing':'writing','publishing':'publishing'}.get(stage,'parsing')
+                atomic_json(args.progress_file,{'phase':phase,'stage':stage,'completed':done,'total':total or None,'updatedAt':time.time()})
+        checkpoint=None
+        try:
+            if args.checkpoint_dir:
+                from .checkpoint import Checkpoint
+                if not args.checkpoint_binding:raise ValueError('Checkpoint binding is required')
+                if args.out.resolve()!=(args.checkpoint_dir/'output').resolve():raise ValueError('Checkpoint output must be its output subdirectory')
+                checkpoint=Checkpoint(args.checkpoint_dir,strict_json(args.checkpoint_binding.read_bytes()))
+            report=convert(args.input,strict_json(args.request.read_bytes()),args.out,args.expected_sha256,progress=progress,checkpoint=checkpoint)
+            (args.out/'failure.json').unlink(missing_ok=True)
+            if checkpoint:checkpoint.capture([p for p in args.out.iterdir() if p.is_file()],'publishing',1,1)
+            progress('publishing',0,1)
         except (DwgError,ValueError,KeyError,IndexError,OSError,UnicodeError) as error:
             args.out.mkdir(parents=True,exist_ok=True)
             write_json(args.out/'failure.json',{'code':getattr(error,'code','INVALID_SOURCE_OR_GEOMETRY'),'message':str(error) if isinstance(error,DwgError) else 'Read/encode failed; see worker log.'})

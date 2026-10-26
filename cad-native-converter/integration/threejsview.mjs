@@ -60,7 +60,7 @@ export function createView(decoded,THREE,{paper=false,fontFamily=family=>JSON.st
     // The text frame is already in object.matrix: never apply its native
     // alignment point a second time during snapshot/export.
     object.userData.cadTextRaster={left:b[0]-padding/pixelScale,top:b[3]+padding/pixelScale,pixelScale};
-    object.userData.cadText={...entities.get(item.entityId),geometry:{...item.geometry,insertion:[0,0,0],alignmentPoint:[0,0,0],normal:[0,0,1],xAxis:[1,0,0],rotation:0}};root.add(object);
+    object.userData.cadText={...entities.get(item.entityId),geometry:{...item.geometry,insertion:[0,0,0],alignmentPoint:[0,0,0],normal:[0,0,1],xAxis:[1,0,0],rotation:0},displayText:item.displayText,textFormat:item.textFormat,textIssues:item.textIssues};root.add(object);
   }
   root.updateMatrixWorld(true);root.traverse(object=>{if(object.geometry)object.userData.cadInitialWorld=object.matrixWorld.clone();});return root;
 }

@@ -73,12 +73,28 @@ export interface NativeGeometryProperties {
   operations: string[];
   reason: string | null;
 }
+export interface EditorPropertyOption {
+  value: string | number;
+  label: string;
+}
 export interface EditorProperty {
   key: string;
   label: string;
   value: string | number | boolean;
   editable: boolean;
-  kind: 'text' | 'number' | 'color' | 'boolean';
+  kind: 'text' | 'number' | 'color' | 'boolean' | 'select';
+  options?: EditorPropertyOption[];
+  group?: 'general' | 'text';
+  supported?: boolean;
+  reason?: string;
+}
+export interface EditorTextCapability {
+  mode: 'authored' | 'text' | 'mtext' | 'unsupported';
+  format: 'plain' | 'rich' | 'unsupported';
+  canResize: boolean;
+  resizing: boolean;
+  editableContents: boolean;
+  issues: string[];
 }
 
 export interface EditorSnapshot {
@@ -99,6 +115,7 @@ export interface EditorSnapshot {
   commandPrompt: Record<string, unknown> | null;
   nativeGeometry: NativeGeometryProperties;
   properties: EditorProperty[];
+  text: EditorTextCapability | null;
 }
 
 export interface ThreeEditorOptions {
@@ -130,7 +147,8 @@ export interface ThreeEditorHandle {
   oneShotSnap: (mode: SnapMode | 'none') => void;
   setNavigation: (mode: 'pan' | 'orbit') => void;
   setStyle: (style: Record<string, unknown>) => void;
-  setSelectionProperty: (key: string, value: string | number | boolean) => void;
+  setSelectionProperty: (key: string, value: string | number | boolean) => Promise<void>;
+  setTextBoundsEditMode: (enabled: boolean) => void;
   setSelectionVisible: (visible: boolean) => void;
   zoomSelection: () => void;
   applyNativeGeometry: (change: Record<string, unknown>, preview?: boolean) => void;
@@ -193,5 +211,6 @@ export function createEmptyEditorSnapshot(): EditorSnapshot {
     commandPrompt: null,
     nativeGeometry: { geometry: null, operations: [], reason: null },
     properties: [],
+    text: null,
   };
 }

@@ -130,6 +130,10 @@ def rich_characters(text, base):
         if command in '\\{}':out.append((command,dict(style)));continue
         if command=='P':out.append(('\n',dict(style)));continue
         if command=='~':out.append(('\u00a0',dict(style)));continue
+        if command=='U' and i<len(text) and text[i]=='+':
+            code=text[i+1:i+5]
+            if len(code)==4 and all(c in '0123456789abcdefABCDEF' for c in code):
+                out.append((chr(int(code,16)),dict(style)));i+=5;continue
         if command in 'LlOoKk':issues.add('TEXT_DECORATION_NOT_RENDERED');continue
         end=text.find(';',i)
         if end<0:issues.add('UNKNOWN_TEXT_COMMAND');continue
@@ -226,9 +230,22 @@ def layout(geometry, native_style=None):
                 boxes.append([char['x']+bounds[0]*factor*char['widthFactor'],char['y']+bounds[1]*factor,
                               char['x']+bounds[2]*factor*char['widthFactor'],char['y']+bounds[3]*factor])
     ink=[min(b[0] for b in boxes),min(b[1] for b in boxes),max(b[2] for b in boxes),max(b[3] for b in boxes)] if boxes else [0.,0.,0.,0.]
-    return {'lines':lines,'width':actual_width,'inkBounds':ink,'inkWidth':ink[2]-ink[0],'height':total_height,'lineHeight':line_height,
+    return {'lines':lines,'plainText':''.join(char for char,_ in chars).replace('\r',''),'width':actual_width,'inkBounds':ink,'inkWidth':ink[2]-ink[0],'height':total_height,'lineHeight':line_height,
             'fontStatus':'substituted' if 'FONT_SUBSTITUTED' in issues else 'resolved-system-font',
             'issues':sorted(issues),'status':'font-metrics-positioned; advanced shaping not implemented'}
+
+
+def display_text(layout_result):
+    """Visible text derived from the laid-out glyphs; never the raw MTEXT controls."""
+    # Soft wraps are layout, not hard paragraph breaks in editable contents.
+    return layout_result.get('plainText','\n'.join(''.join(char['char'] for char in line) for line in layout_result.get('lines',[])))
+
+
+def text_format(geometry,layout_result):
+    """Capability hint for the editor, not a claim that every control is editable."""
+    if geometry.get('kind')!='MTEXT':return 'plain' if not layout_result.get('issues') else 'unsupported'
+    blocking={'UNKNOWN_TEXT_COMMAND','TEXT_PARAGRAPH_FEATURE_UNSUPPORTED','INVALID_TEXT_FORMAT','TEXT_COLUMNS_NOT_RENDERED'}
+    return 'unsupported' if blocking.intersection(layout_result.get('issues',[])) else 'rich'
 
 
 def text_matrix(entity):

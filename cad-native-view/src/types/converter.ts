@@ -67,7 +67,23 @@ export interface NativeArtifact {
   url: string;
 }
 
+export interface NativeJobProgress {
+  phase: 'downloading' | 'parsing' | 'parsed' | 'compiling' | 'writing' | 'publishing';
+  stage: string;
+  completed: number;
+  total: number | null;
+  percent: number | null;
+  unit?: string;
+  resumable: boolean;
+  updatedAt: string;
+  resumedFrom?: { phase: string; completed: number };
+}
+
 export interface NativeJob {
+  progress?: NativeJobProgress;
+  progressRevision?: number;
+  resumeCount?: number;
+  resumePending?: boolean;
   generation?: number;
   revision?: number;
   id: string;

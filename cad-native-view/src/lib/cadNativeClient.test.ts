@@ -1,17 +1,16 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { CadNativeClient, inferSourceFormat } from './cadNativeClient';
+import type { JobEvent } from './jobEvents';
 import type {
   NativeDocument,
   NativeFidelityReport,
   NativeJob,
   NativeMetrics,
 } from '../types/converter';
-const eventListeners = vi.hoisted(
-  () => new Set<(event: { type: string; jobId?: string }) => void>(),
-);
+const eventListeners = vi.hoisted(() => new Set<(event: JobEvent) => void>());
 vi.mock('./jobEvents', () => ({
   jobEvents: () => ({
-    subscribe: (listener: (event: { type: string; jobId?: string }) => void) => {
+    subscribe: (listener: (event: JobEvent) => void) => {
       eventListeners.add(listener);
       queueMicrotask(() => listener({ type: 'ready' }));
       return () => eventListeners.delete(listener);
@@ -279,5 +278,72 @@ describe('CadNativeClient direct converter contract', () => {
       code: 'EMPTY_FILE',
     });
     expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('uses socket progress without fetching each tick and ignores stale generations', async () => {
+    const fetchMock = vi
+      .fn<typeof fetch>()
+      .mockResolvedValue(json({ ...job('running'), generation: 2, progressRevision: 1 }));
+    vi.stubGlobal('fetch', fetchMock);
+    const controller = new AbortController(),
+      onProgress = vi.fn();
+    const promise = new CadNativeClient('/cad-api').waitForJob(
+      { ...job('queued'), generation: 2 },
+      { signal: controller.signal, onProgress },
+    );
+    const assertion = expect(promise).rejects.toMatchObject({ name: 'AbortError' });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    const progress = {
+      phase: 'compiling' as const,
+      stage: 'display',
+      completed: 100,
+      total: 200,
+      percent: 50,
+      resumable: true,
+      updatedAt: '2026-10-27T00:00:00Z',
+    };
+    for (const listener of eventListeners)
+      listener({
+        type: 'job.updated',
+        jobId,
+        status: 'running',
+        generation: 2,
+        progressRevision: 2,
+        progress,
+      });
+    const count = onProgress.mock.calls.length;
+    for (const listener of eventListeners)
+      listener({
+        type: 'job.updated',
+        jobId,
+        status: 'running',
+        generation: 1,
+        progressRevision: 99,
+        progress,
+      });
+    expect(onProgress.mock.calls).toHaveLength(count);
+    expect(onProgress.mock.calls.at(-1)?.[0].job.progress.completed).toBe(100);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    controller.abort();
+    await assertion;
+  });
+
+  it.each([{generation:1,revision:9},{generation:2,revision:1}])('ignores an old HTTP terminal snapshot after a newer event: %j', async (stale) => {
+    let release!: (response: Response) => void;
+    const fetchMock = vi.fn<typeof fetch>()
+      .mockImplementationOnce(() => new Promise<Response>(resolve => { release = resolve; }))
+      .mockResolvedValue(json({ ...job('succeeded'), generation: 2,revision:3,progressRevision:1 }));
+    vi.stubGlobal('fetch',fetchMock);
+    const onProgress=vi.fn();let settled=false;
+    const promise=new CadNativeClient('/cad-api').waitForJob(jobId,{onProgress}).then(value=>{settled=true;return value;});
+    await new Promise(resolve=>setTimeout(resolve,0));
+    for(const listener of eventListeners)listener({type:'job.updated',jobId,status:'running',generation:2,revision:2,progressRevision:1,
+      progress:{phase:'compiling',stage:'display',completed:1,total:2,percent:50,resumable:true,updatedAt:'2026-10-27T00:00:00Z'}});
+    release(json({...job('succeeded'),...stale}));
+    await new Promise(resolve=>setTimeout(resolve,0));
+    expect(settled).toBe(false);
+    for(const listener of eventListeners)listener({type:'job.updated',jobId,status:'succeeded',generation:2});
+    expect((await promise).generation).toBe(2);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 });

@@ -23,6 +23,148 @@
         "name": "cad_session",
         "description": "__Host-cad_session when secure cookies are enabled; sign in first."
       }
+    },
+    "schemas": {
+      "JobProgress": {
+        "type": "object",
+        "required": [
+          "phase",
+          "stage",
+          "completed",
+          "total",
+          "percent",
+          "resumable",
+          "updatedAt"
+        ],
+        "properties": {
+          "phase": {
+            "type": "string",
+            "enum": [
+              "downloading",
+              "parsing",
+              "parsed",
+              "compiling",
+              "writing",
+              "publishing"
+            ]
+          },
+          "stage": {
+            "type": "string"
+          },
+          "completed": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "total": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 1
+          },
+          "percent": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "minimum": 0,
+            "maximum": 100
+          },
+          "unit": {
+            "type": "string",
+            "enum": [
+              "bytes",
+              "entities",
+              "tiles",
+              "artifacts"
+            ]
+          },
+          "resumable": {
+            "type": "boolean"
+          },
+          "updatedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "resumedFrom": {
+            "type": "object",
+            "properties": {
+              "phase": {
+                "type": "string"
+              },
+              "completed": {
+                "type": "integer",
+                "minimum": 0
+              }
+            }
+          }
+        }
+      },
+      "CheckpointedJob": {
+        "type": "object",
+        "required": [
+          "id",
+          "status"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "queued",
+              "running",
+              "succeeded",
+              "failed"
+            ]
+          },
+          "generation": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "revision": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "progressRevision": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "resumeCount": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "resumePending": {
+            "type": "boolean"
+          },
+          "progress": {
+            "$ref": "#/components/schemas/JobProgress"
+          },
+          "sourceVersionId": {
+            "type": "string"
+          },
+          "sourceSha256": {
+            "type": "string"
+          },
+          "formatForm": {
+            "type": "string"
+          },
+          "formatTo": {
+            "type": "string"
+          },
+          "artifacts": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            }
+          },
+          "error": {
+            "type": "object"
+          }
+        },
+        "additionalProperties": true
+      }
     }
   },
   "paths": {
@@ -1199,8 +1341,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object",
-                  "additionalProperties": true
+                  "$ref": "#/components/schemas/CheckpointedJob"
                 }
               }
             }
@@ -1238,6 +1379,11 @@
               "pattern": "^[0-9a-f]{32}$"
             }
           }
+        ],
+        "x-client-refresh": [
+          "websocket-ready",
+          "reconnect",
+          "terminal-event"
         ]
       }
     },

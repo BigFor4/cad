@@ -11,6 +11,8 @@ import { ja } from './ja';
 import { zh } from './zh';
 import { accountTranslations } from './account';
 import { libraryTranslations } from './library';
+import { jobTranslations } from './jobs';
+import { textRuntimeTranslations } from './textRuntime';
 
 export const locales = [
   { code: 'vi', label: 'Vietnamese', nativeLabel: 'Tiếng Việt' },
@@ -62,6 +64,8 @@ void i18n.use(initReactI18next).init({
           ...translation,
           ...accountTranslations[code as LocaleCode],
           ...libraryTranslations[code],
+          ...jobTranslations[code],
+          ...textRuntimeTranslations[code],
         },
       },
     ]),

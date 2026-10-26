@@ -1,4 +1,5 @@
 import type * as Three from 'three';
+import i18n from '../i18n';
 
 import type {
   EditorDraftingSettings,
@@ -25,6 +26,8 @@ interface Signal {
   dispatch: (...args: unknown[]) => void;
 }
 interface LegacyEditor {
+  translate?: (key: string) => string;
+  refreshTextTranslations?: () => void;
   scene: Three.Scene;
   sceneHelpers: Three.Scene;
   camera: Three.PerspectiveCamera;
@@ -77,6 +80,38 @@ interface LegacyEditor {
   applyNativeGeometryChange?: (change: Record<string, unknown>) => boolean;
   resolveImportedText?: (object: DrawingObject) => Promise<Record<string, unknown> | null>;
   restoreDrawingVisibilityContext?: (context: unknown) => void;
+  textBoundsEditMode?: boolean;
+  setTextBoundsEditMode?: (enabled: boolean) => void;
+  isAuthoredText?: (object: DrawingObject) => boolean;
+  isTextDrawingObject?: (object: DrawingObject) => boolean;
+  isEditableTextDrawingObject?: (object: DrawingObject) => boolean;
+  authoredTextProperties?: (object: DrawingObject) => {
+    entityType?: string;
+    properties: AuthoredTextRow[];
+  };
+  prepareAuthoredTextProperties?: (object: DrawingObject) => Promise<unknown>;
+  applyAuthoredTextProperty?: (
+    object: DrawingObject,
+    key: string,
+    value: string | number | boolean,
+  ) => Promise<boolean>;
+  applyImportedTextProperty?: (
+    object: DrawingObject,
+    key: string,
+    value: string | number | boolean,
+  ) => Promise<boolean>;
+  applyImportedTextContents?: (object: DrawingObject, value: string) => Promise<boolean>;
+}
+interface AuthoredTextRow {
+  label: string;
+  nativeKey?: string;
+  value: unknown;
+  nativeValue?: unknown;
+  editor?: string | null;
+  options?: { value: unknown; label: string }[];
+  editable?: boolean;
+  supported?: boolean;
+  reason?: string;
 }
 interface NativeEntity {
   id: string;
@@ -262,6 +297,9 @@ export async function createThreeEditor(
     });
   }
   const editor = new Editor();
+  editor.translate = (key) => i18n.t(key);
+  const refreshTextLanguage = () => editor.refreshTextTranslations?.();
+  i18n.on('languageChanged', refreshTextLanguage);
   const drafting = createEmptyEditorSnapshot().drafting;
   editor.config.setKey('project/renderer/shadows', false);
   editor.objectSnapMode = true;
@@ -491,6 +529,238 @@ export async function createThreeEditor(
         : command,
     );
   }
+  const preparedTextProperties = new WeakSet<DrawingObject>();
+  function isTextObject(object: DrawingObject) {
+    return (
+      editor.isTextDrawingObject?.(object) ??
+      Boolean(object.userData.text !== undefined || object.userData.cadText)
+    );
+  }
+  function isAuthoredTextObject(object: DrawingObject) {
+    return (
+      editor.isAuthoredText?.(object) ??
+      Boolean(
+        object.userData.drawType === 'text' &&
+          typeof object.userData.text === 'string' &&
+          !object.userData.nativeTextSourceHandle &&
+          !object.userData.dwgNativeSourceHandle &&
+          !object.userData.handle,
+      )
+    );
+  }
+  function ensureTextProperties(object: DrawingObject) {
+    if (!isAuthoredTextObject(object) || preparedTextProperties.has(object)) return;
+    preparedTextProperties.add(object);
+    const prepare = editor.prepareAuthoredTextProperties;
+    if (!prepare) return;
+    void prepare
+      .call(editor, object)
+      .then(() => scheduleSnapshot())
+      .catch(() => preparedTextProperties.delete(object));
+  }
+  function importedTextData(object: DrawingObject) {
+    const cad = object.userData.cadText as Record<string, unknown> | undefined;
+    const geometry = (cad?.geometry || {}) as Record<string, unknown>;
+    const layout = cad?.layout as { lines?: { char?: string }[][] } | undefined;
+    const layoutText = layout?.lines
+      ?.map((line) => line.map((character) => character.char || '').join(''))
+      .join('\n');
+    const displayText =
+      typeof cad?.displayText === 'string'
+        ? cad.displayText
+        : typeof layoutText === 'string'
+          ? layoutText
+          : String(geometry.text || '');
+    const format: 'plain' | 'rich' | 'unsupported' =
+      cad?.textFormat === 'plain' || cad?.textFormat === 'rich' || cad?.textFormat === 'unsupported'
+        ? cad.textFormat
+        : String(geometry.kind).toUpperCase() === 'MTEXT'
+          ? 'rich'
+          : 'plain';
+    return {
+      cad,
+      geometry,
+      displayText,
+      format,
+      issues: Array.isArray(cad?.textIssues)
+        ? cad.textIssues.filter((issue): issue is string => typeof issue === 'string')
+        : [],
+      type: String(object.userData.entityType || geometry.kind || '').toUpperCase(),
+    };
+  }
+  function textRows(object: DrawingObject): EditorProperty[] {
+    if (!isTextObject(object)) return [];
+    const authored = isAuthoredTextObject(object);
+    const imported = importedTextData(object);
+    const rows: EditorProperty[] = [];
+    const push = (property: EditorProperty) => {
+      if (!rows.some((row) => row.key === property.key)) rows.push(property);
+    };
+    if (authored) {
+      ensureTextProperties(object);
+      const generated = editor.authoredTextProperties?.(object)?.properties || [];
+      for (const row of generated) {
+        const key = String(row.nativeKey || '');
+        if (!key || key === 'rotation') continue;
+        const kind =
+          row.editor === 'select'
+            ? 'select'
+            : row.editor === 'number'
+              ? 'number'
+              : ('text' as EditorProperty['kind']);
+        push({
+          key,
+          label: row.label,
+          value:
+            (row.nativeValue as string | number | boolean | undefined) ??
+            (row.value as string | number | boolean),
+          editable: Boolean(row.editable !== false && row.supported !== false && row.editor),
+          kind,
+          group: 'text',
+          options: row.options?.map((option) => ({
+            value: option.value as string | number,
+            label: option.label,
+          })),
+          supported: row.supported !== false,
+          reason:
+            row.supported === false || !row.editor ? 'properties.unsupportedTextProperty' : undefined,
+        });
+      }
+      push({
+        key: 'fontWeight',
+        label: 'Bold',
+        value: String(object.userData.fontWeight || 'normal'),
+        editable: true,
+        kind: 'select',
+        group: 'text',
+        options: [
+          { value: 'normal', label: 'Normal' },
+          { value: 'bold', label: 'Bold' },
+        ],
+        supported: true,
+      });
+      push({
+        key: 'fontStyle',
+        label: 'Italic',
+        value: String(object.userData.fontStyle || 'normal'),
+        editable: true,
+        kind: 'select',
+        group: 'text',
+        options: [
+          { value: 'normal', label: 'Normal' },
+          { value: 'italic', label: 'Italic' },
+        ],
+        supported: true,
+      });
+      push({
+        key: 'fontUnderline',
+        label: 'Underline',
+        value: Boolean(object.userData.fontUnderline),
+        editable: true,
+        kind: 'boolean',
+        group: 'text',
+        supported: true,
+      });
+      return rows;
+    }
+
+    const mtext = imported.type === 'MTEXT';
+    const nativeEditable = mtext && imported.format !== 'unsupported';
+    push({
+      key: 'contents',
+      label: 'Contents',
+      value: imported.displayText,
+      editable: nativeEditable,
+      kind: 'text',
+      group: 'text',
+      supported: imported.format !== 'unsupported',
+      reason:
+        imported.format === 'unsupported'
+          ? 'properties.textFormatUnsupported'
+          : mtext
+            ? undefined
+            : 'properties.singleLineTextUseEditor',
+    });
+    push({
+      key: 'styleName',
+      label: 'Style',
+      value: String(
+        (object.userData.textStyle as Record<string, unknown> | undefined)?.fontName ||
+          imported.geometry.fontName ||
+          'Arial',
+      ),
+      editable: nativeEditable,
+      kind: 'text',
+      group: 'text',
+      supported: true,
+      reason: nativeEditable ? undefined : 'properties.singleLineTextUseEditor',
+    });
+    push({
+      key: 'attachment',
+      label: 'Justify',
+      value: Number(imported.geometry.attachment) || 1,
+      editable: mtext,
+      kind: 'select',
+      group: 'text',
+      options: Array.from({ length: 9 }, (_, index) => ({
+        value: index + 1,
+        label: `justify.${index + 1}`,
+      })),
+      supported: mtext,
+      reason: mtext ? undefined : 'properties.singleLineTextAttachment',
+    });
+    push({
+      key: 'textHeight',
+      label: 'Text height',
+      value: Number(imported.geometry.height) || 2,
+      editable: nativeEditable,
+      kind: 'number',
+      group: 'text',
+      supported: true,
+      reason: nativeEditable ? undefined : 'properties.singleLineTextUseEditor',
+    });
+    for (const key of ['lineSpacingFactor', 'lineSpacingDistance', 'width'] as const) {
+      const value =
+        key === 'lineSpacingFactor'
+          ? Number(imported.geometry.lineSpacingFactor) || 1
+          : key === 'lineSpacingDistance'
+            ? (Number(imported.geometry.height) || 2) *
+              (Number(imported.geometry.lineSpacingFactor) || 1)
+            : Number(imported.geometry.rectangleWidth) || 0;
+      push({
+        key,
+        label: key === 'width' ? 'Defined width' : key,
+        value,
+        editable: mtext,
+        kind: 'number',
+        group: 'text',
+        supported: mtext,
+        reason: mtext ? undefined : 'properties.singleLineTextUnsupported',
+      });
+    }
+    return rows;
+  }
+  function textCapability() {
+    const targets = selectedObjects();
+    if (targets.length !== 1) return null;
+    const object = targets[0];
+    if (!isTextObject(object)) return null;
+    const authored = isAuthoredTextObject(object);
+    const imported = importedTextData(object);
+    const mode = authored ? 'authored' : imported.type === 'MTEXT' ? 'mtext' : 'text';
+    const editable = editor.isEditableTextDrawingObject?.(object) ?? Boolean(object.userData.handle);
+    const resizing = Boolean(editor.textBoundsEditMode);
+    return {
+      mode,
+      format: authored ? 'rich' : imported.format,
+      canResize:
+        editable && !largeDisplay && !textInputActive && (authored || mode === 'mtext'),
+      resizing,
+      editableContents:
+        authored || (mode === 'mtext' && imported.format !== 'unsupported'),
+      issues: imported.issues,
+    } as const;
+  }
   function selectionProperties(): EditorProperty[] {
     const targets = selectedObjects();
     const object = targets[0];
@@ -587,60 +857,7 @@ export async function createThreeEditor(
         kind: 'number',
       },
     ];
-    if (targets.length === 1 && (object.userData.cadText || object.userData.text !== undefined)) {
-      const text = object.userData.cadText?.geometry;
-      properties.push(
-        {
-          key: 'text',
-          label: 'Contents',
-          value: String(object.userData.text ?? text?.text ?? ''),
-          editable: true,
-          kind: 'text',
-        },
-        {
-          key: 'textSize',
-          label: 'Text height',
-          value: Number(object.userData.textSize ?? text?.height ?? 2),
-          editable: true,
-          kind: 'number',
-        },
-        {
-          key: 'fontFamily',
-          label: 'Font family',
-          value: String(object.userData.fontFamily || 'Arial'),
-          editable: true,
-          kind: 'text',
-        },
-        {
-          key: 'textAlign',
-          label: 'Text alignment',
-          value: String(object.userData.textAlign || 'left'),
-          editable: true,
-          kind: 'text',
-        },
-        {
-          key: 'fontWeight',
-          label: 'Bold',
-          value: String(object.userData.fontWeight || 'normal'),
-          editable: true,
-          kind: 'text',
-        },
-        {
-          key: 'fontStyle',
-          label: 'Italic',
-          value: String(object.userData.fontStyle || 'normal'),
-          editable: true,
-          kind: 'text',
-        },
-        {
-          key: 'fontUnderline',
-          label: 'Underline',
-          value: Boolean(object.userData.fontUnderline),
-          editable: true,
-          kind: 'boolean',
-        },
-      );
-    }
+    if (targets.length === 1) properties.push(...textRows(object));
     return properties;
   }
   function nativeDescriptor(entity: NativeEntity | undefined, object: DrawingObject) {
@@ -831,8 +1048,16 @@ export async function createThreeEditor(
         ...(editor.getNativeGeometryCapabilities?.() || { operations: [], reason: null }),
       },
       properties: selectionProperties(),
+      text: textCapability(),
     });
   }
+  const escapeTextResize = (event: globalThis.KeyboardEvent) => {
+    if (event.key !== 'Escape' || !editor.textBoundsEditMode) return;
+    editor.setTextBoundsEditMode?.(false);
+    scheduleSnapshot();
+  };
+  document.addEventListener('keydown', escapeTextResize, true);
+  subscriptions.push(() => document.removeEventListener('keydown', escapeTextResize, true));
   function scheduleSnapshot() {
     if (scheduledFrame !== null || disposed) return;
     scheduledFrame = requestAnimationFrame(() => {
@@ -845,11 +1070,19 @@ export async function createThreeEditor(
     subscriptions.push(() => editor.signals[name]?.remove(handler));
   }
   subscribe('objectSelected', (value) => {
-    selection = value ? [value as DrawingObject] : [];
+    const next = value as DrawingObject | null;
+    if (editor.textBoundsEditMode && next !== selection[0]) editor.setTextBoundsEditMode?.(false);
+    selection = next ? [next] : [];
     scheduleSnapshot();
   });
   subscribe('selectionSetChanged', (value) => {
-    selection = Array.isArray(value) ? (value as DrawingObject[]) : [];
+    const next = Array.isArray(value) ? (value as DrawingObject[]) : [];
+    if (
+      editor.textBoundsEditMode &&
+      (next.length !== 1 || next[0] !== selection[0])
+    )
+      editor.setTextBoundsEditMode?.(false);
+    selection = next;
     scheduleSnapshot();
     if (selection.length && pendingCommand === 'HIDE') {
       pendingCommand = '';
@@ -1672,6 +1905,15 @@ export async function createThreeEditor(
       )
         return false;
       const upper = action.toUpperCase();
+      if (upper === 'RESIZE_TEXT') {
+        if (largeDisplay) return false;
+        try {
+          handle.setTextBoundsEditMode(!editor.textBoundsEditMode);
+        } catch (error) {
+          options.onMessage?.(error instanceof Error ? error.message : String(error));
+        }
+        return true;
+      }
       if (upper === 'CUT') {
         editor.signals.clipboardCutRequested.dispatch();
         return true;
@@ -1857,8 +2099,14 @@ export async function createThreeEditor(
       }
       editor.setDrawingStyle(style);
       scheduleSnapshot();
+    },    setTextBoundsEditMode(enabled) {
+      if (largeDisplay) return;
+      if (enabled && !textCapability()?.canResize)
+        throw new Error('Resize is available only for one editable text box.');
+      editor.setTextBoundsEditMode?.(enabled);
+      scheduleSnapshot();
     },
-    setSelectionProperty(key, value) {
+    async setSelectionProperty(key, value) {
       if (largeDisplay) return;
       const targets = selectedObjects();
       if (!targets.length) throw new Error('Select an object first.');
@@ -1866,6 +2114,63 @@ export async function createThreeEditor(
         for (let node: Three.Object3D | null = object; node; node = node.parent)
           if (node.userData.locked || node.userData.layerLocked)
             throw new Error('The entity or its layer is locked.');
+      if (targets.length === 1 && isTextObject(targets[0])) {
+        const object = targets[0];
+        const authored = isAuthoredTextObject(object);
+        const imported = importedTextData(object);
+        const authoredKeys = new Set([
+          'contents',
+          'styleName',
+          'attachment',
+          'textHeight',
+          'lineSpacingFactor',
+          'lineSpacingDistance',
+          'width',
+          'fontWeight',
+          'fontStyle',
+          'fontUnderline',
+        ]);
+        const importedKeys = new Set([
+          'contents',
+          'styleName',
+          'attachment',
+          'textHeight',
+          'lineSpacingFactor',
+          'lineSpacingDistance',
+          'width',
+        ]);
+        if (authored && authoredKeys.has(key)) {
+          if (key === 'textHeight' && !(Number(value) > 0))
+            throw new RangeError('Text height must be greater than zero.');
+          const apply = editor.applyAuthoredTextProperty;
+          if (!apply) throw new Error('Authored text editing is unavailable.');
+          const applied = await apply.call(editor, object, key, value);
+          if (!applied) throw new Error('The text changed while applying this property.');
+          preparedTextProperties.delete(object);
+          scheduleSnapshot();
+          return;
+        }
+        if (!authored && importedKeys.has(key)) {
+          if (key === 'textHeight' && !(Number(value) > 0))
+            throw new RangeError('Text height must be greater than zero.');
+          if (key !== 'contents' && imported.type !== 'MTEXT')
+            throw new Error('Single-line native text does not support this layout property.');
+          if (key === 'contents') {
+            if (!editor.applyImportedTextContents)
+              throw new Error('Native text editing is unavailable.');
+            const applied = await editor.applyImportedTextContents(object, String(value));
+            if (!applied) throw new Error('The text changed while applying this property.');
+          } else {
+            if (!editor.applyImportedTextProperty)
+              throw new Error('Native text editing is unavailable.');
+            const applied = await editor.applyImportedTextProperty(object, key, value);
+            if (!applied) throw new Error('The text changed while applying this property.');
+          }
+          preparedTextProperties.delete(object);
+          scheduleSnapshot();
+          return;
+        }
+      }
       const changes: unknown[] = [];
       if (key === 'name' && targets.length !== 1)
         throw new Error('Rename a single selected object at a time.');
@@ -2009,6 +2314,7 @@ export async function createThreeEditor(
       return registry.DRAWING_COMMAND_GUIDE.map((item) => ({ ...item }));
     },
     dispose() {
+      i18n.off('languageChanged', refreshTextLanguage);
       tileController.abort();
       if (tileTimer) clearTimeout(tileTimer);
       loadedTiles.clear();

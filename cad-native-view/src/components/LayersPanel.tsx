@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { useTranslation } from '../i18n';
 import type { EditorLayerNode, EditorSnapshot, ThreeEditorHandle } from '../types/editor';
 import { Icon } from './Icon';
+import { PanelResizeHandle } from './PanelResizeHandle';
 
 function LayerTree({
   nodes,
@@ -86,11 +87,21 @@ export function LayersPanel({
   editor,
   disabled,
   onClose,
+  width,
+  minWidth,
+  maxWidth,
+  onWidthChange,
+  onWidthReset,
 }: {
   snapshot: EditorSnapshot;
   editor: ThreeEditorHandle | null;
   disabled: boolean;
   onClose: () => void;
+  width: number;
+  minWidth: number;
+  maxWidth: number;
+  onWidthChange: (width: number) => void;
+  onWidthReset: () => void;
 }) {
   const { t, i18n } = useTranslation();
   const [query, setQuery] = useState('');
@@ -103,7 +114,11 @@ export function LayersPanel({
   const visibleCount = snapshot.layers.filter((layer) => layer.visible).length;
 
   return (
-    <aside className="layers-panel side-panel" aria-label={t('common.layers')}>
+    <aside
+      className="layers-panel side-panel"
+      aria-label={t('common.layers')}
+      style={{ width }}
+    >
       <div className="panel-heading">
         <span>
           <Icon name="layers" /> {t('common.layers')}
@@ -231,6 +246,15 @@ export function LayersPanel({
       <div className="panel-footnote">
         <span className="tiny-dot" /> {t('layers.preserveEmpty')}
       </div>
+      <PanelResizeHandle
+        side="left"
+        width={width}
+        min={minWidth}
+        max={maxWidth}
+        label={t('common.layers')}
+        onChange={onWidthChange}
+        onReset={onWidthReset}
+      />
     </aside>
   );
 }

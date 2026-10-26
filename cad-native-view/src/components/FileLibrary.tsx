@@ -63,7 +63,8 @@ export function FileLibrary({
     };
     const debounce = setTimeout(() => void load(), 200);
     let refresh: ReturnType<typeof setTimeout>;
-    const unsubscribe = jobEvents().subscribe(() => {
+    const unsubscribe = jobEvents().subscribe((event) => {
+      if (event.type === 'job.updated' && event.progress && event.status === 'running') return;
       clearTimeout(refresh);
       refresh = setTimeout(() => void load(), 150);
     });

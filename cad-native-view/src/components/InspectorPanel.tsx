@@ -1,8 +1,9 @@
-import { useState, type ChangeEvent, type FocusEvent, type KeyboardEvent } from 'react';
+import { useRef, useState, type ChangeEvent, type FocusEvent, type KeyboardEvent } from 'react';
 import type { DrawingDocument } from '../state/workspace';
 import type { EditorProperty, EditorSnapshot, ThreeEditorHandle } from '../types/editor';
 import { useTranslation } from '../i18n';
 import { Icon } from './Icon';
+import { PanelResizeHandle } from './PanelResizeHandle';
 
 interface NativeGeometryDraft {
   operation: string;
@@ -65,6 +66,11 @@ export function InspectorPanel({
   disabled,
   onReport,
   onClose,
+  width,
+  minWidth,
+  maxWidth,
+  onWidthChange,
+  onWidthReset,
 }: {
   snapshot: EditorSnapshot;
   document: DrawingDocument | null;
@@ -72,6 +78,11 @@ export function InspectorPanel({
   disabled: boolean;
   onReport: () => void;
   onClose: () => void;
+  width: number;
+  minWidth: number;
+  maxWidth: number;
+  onWidthChange: (width: number) => void;
+  onWidthReset: () => void;
 }) {
   const { t, i18n } = useTranslation();
   const geometry = snapshot.nativeGeometry.geometry;
@@ -81,6 +92,8 @@ export function InspectorPanel({
   );
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   const [editError, setEditError] = useState('');
+  const [pendingProperty, setPendingProperty] = useState('');
+  const propertyUpdate=useRef(false);
   const [geometryDraft, setGeometryDraft] = useState(() =>
     createGeometryDraft(geometry, supportedOperations),
   );
@@ -88,10 +101,12 @@ export function InspectorPanel({
   const formatNumber = (value: number) =>
     new Intl.NumberFormat(i18n.resolvedLanguage || i18n.language).format(value);
 
-  function updateProperty(property: EditorProperty, value: string | number | boolean) {
-    if (!editor) return;
+  async function updateProperty(property: EditorProperty, value: string | number | boolean) {
+    if (!editor || propertyUpdate.current) return;
+    propertyUpdate.current=true;
+    setPendingProperty(property.key);
     try {
-      editor.setSelectionProperty(property.key, value);
+      await editor.setSelectionProperty(property.key, value);
       setDrafts((current) => {
         const next = { ...current };
         delete next[property.key];
@@ -100,6 +115,9 @@ export function InspectorPanel({
       setEditError('');
     } catch (error) {
       setEditError(error instanceof Error ? error.message : String(error));
+    } finally {
+      propertyUpdate.current=false;
+      setPendingProperty('');
     }
   }
 
@@ -143,22 +161,57 @@ export function InspectorPanel({
       fontWeight: 'properties.bold',
       fontStyle: 'properties.italic',
       fontUnderline: 'properties.fontUnderline',
+      contents: 'properties.contents',
+      styleName: 'properties.styleName',
+      attachment: 'properties.justify',
+      textHeight: 'properties.textSize',
+      lineSpacingFactor: 'properties.lineSpacingFactor',
+      lineSpacingDistance: 'properties.lineSpacingDistance',
+      width: 'properties.definedWidth',
+      definedHeight: 'properties.definedHeight',
+      annotative: 'properties.annotative',
+      direction: 'properties.direction',
+      lineSpacingStyle: 'properties.lineSpacingStyle',
+      backgroundMask: 'properties.backgroundMask',
+      columnType: 'properties.columns',
+      textFrame: 'properties.textFrame',
+      text: 'properties.contents',
+      textSize: 'properties.textSize',
+      fontFamily: 'properties.fontFamily',
+      textAlign: 'properties.textAlign',
     };
     return t(sharedKeys[property.key] || `properties.${property.key}`, {
       defaultValue: property.label,
     });
   }
 
+  function optionLabel(property: EditorProperty, value: string | number, fallback: string) {
+    if (property.key === 'attachment') {
+      const vertical = ['top', 'middle', 'bottom'][Math.floor((Number(value) - 1) / 3)];
+      const horizontal = ['Left', 'Center', 'Right'][(Number(value) - 1) % 3];
+      const key = `properties.justify${String(vertical)[0].toUpperCase()}${vertical.slice(1)}${horizontal}`;
+      return t(key, { defaultValue: fallback });
+    }
+    if (property.key === 'fontWeight')
+      return t(value === 'bold' ? 'properties.bold' : 'properties.normal', { defaultValue: fallback });
+    if (property.key === 'fontStyle')
+      return t(value === 'italic' ? 'properties.italic' : 'properties.normal', {
+        defaultValue: fallback,
+      });
+    return fallback;
+  }
+
   function propertyInput(property: EditorProperty) {
     const rawValue = drafts[property.key] ?? String(property.value);
+    const busy = pendingProperty === property.key;
     if (property.kind === 'boolean') {
       return (
         <input
           type="checkbox"
           aria-label={propertyLabel(property)}
           checked={Boolean(property.value)}
-          disabled={disabled || !property.editable}
-          onChange={(event) => updateProperty(property, event.target.checked)}
+          disabled={disabled || Boolean(pendingProperty) || !property.editable}
+          onChange={(event) => void updateProperty(property, event.target.checked)}
         />
       );
     }
@@ -167,15 +220,17 @@ export function InspectorPanel({
     const common = {
       'aria-label': propertyLabel(property),
       value: rawValue === '*VARIES*' ? '' : rawValue,
-      onChange: (event: ChangeEvent<HTMLInputElement | HTMLSelectElement>) =>
+      'aria-busy': busy || undefined,
+      disabled: Boolean(pendingProperty),
+      onChange: (event: ChangeEvent<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>) =>
         setDrafts((current) => ({ ...current, [property.key]: event.target.value })),
-      onBlur: (event: FocusEvent<HTMLInputElement | HTMLSelectElement>) => {
+      onBlur: (event: FocusEvent<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>) => {
         const value = event.currentTarget.value;
         if (value !== '' && value !== String(property.value)) {
-          updateProperty(property, property.kind === 'number' ? Number(value) : value);
+          void updateProperty(property, property.kind === 'number' ? Number(value) : value);
         }
       },
-      onKeyDown: (event: KeyboardEvent<HTMLInputElement | HTMLSelectElement>) => {
+      onKeyDown: (event: KeyboardEvent<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>) => {
         event.stopPropagation();
         if (event.key === 'Enter') event.currentTarget.blur();
       },
@@ -187,9 +242,30 @@ export function InspectorPanel({
           type="color"
           aria-label={propertyLabel(property)}
           value={rawValue === '*VARIES*' ? '#ffffff' : rawValue}
-          onChange={(event) => updateProperty(property, event.target.value)}
+          disabled={busy}
+          onChange={(event) => void updateProperty(property, event.target.value)}
           onKeyDown={(event) => event.stopPropagation()}
         />
+      );
+    }
+    if (property.kind === 'select' && property.options?.length) {
+      return (
+        <select
+          {...common}
+          onChange={(event) => {
+            const option = property.options?.find(
+              (item) => String(item.value) === event.target.value,
+            );
+            setDrafts((current) => ({ ...current, [property.key]: event.target.value }));
+            void updateProperty(property, option?.value ?? event.target.value);
+          }}
+        >
+          {property.options.map((option) => (
+            <option key={String(option.value)} value={String(option.value)}>
+              {optionLabel(property, option.value, option.label)}
+            </option>
+          ))}
+        </select>
       );
     }
     if (property.key === 'textAlign') {
@@ -215,6 +291,19 @@ export function InspectorPanel({
         </select>
       );
     }
+    if (property.key === 'contents') {
+      return (
+        <textarea
+          {...common}
+          rows={3}
+          onKeyDown={(event) => {
+            event.stopPropagation();
+            if (event.key === 'Enter' && (event.ctrlKey || event.metaKey))
+              event.currentTarget.blur();
+          }}
+        />
+      );
+    }
     return (
       <input
         type={property.kind === 'number' ? 'number' : 'text'}
@@ -224,8 +313,36 @@ export function InspectorPanel({
     );
   }
 
+  function propertyList(items: EditorProperty[]) {
+    return (
+      <dl className="property-list">
+        {items.map((property) => (
+          <div key={property.key}>
+            <dt>{propertyLabel(property)}</dt>
+            <dd
+              className={property.key === 'handle' ? 'mono' : undefined}
+              title={property.reason ? t(property.reason) : undefined}
+            >
+              {propertyInput(property)}
+              {property.reason && (
+                <small className="property-reason">{t(property.reason)}</small>
+              )}
+            </dd>
+          </div>
+        ))}
+      </dl>
+    );
+  }
+
+  const generalProperties = snapshot.properties.filter((property) => property.group !== 'text');
+  const textProperties = snapshot.properties.filter((property) => property.group === 'text');
+
   return (
-    <aside className="inspector-panel side-panel" aria-label={t('workspace.propertiesPanel')}>
+    <aside
+      className="inspector-panel side-panel"
+      aria-label={t('workspace.propertiesPanel')}
+      style={{ width }}
+    >
       <div className="panel-heading">
         <span>
           <Icon name="properties" /> {t('properties.title')}
@@ -283,16 +400,21 @@ export function InspectorPanel({
             {snapshot.selection.length > 1 && (
               <p className="muted">{t('properties.multiEditHint')}</p>
             )}
-            <dl className="property-list">
-              {snapshot.properties.map((property) => (
-                <div key={property.key}>
-                  <dt>{propertyLabel(property)}</dt>
-                  <dd className={property.key === 'handle' ? 'mono' : undefined}>
-                    {propertyInput(property)}
-                  </dd>
+            {propertyList(generalProperties)}
+            {textProperties.length > 0 && (
+              <>
+                <div className="eyebrow property-section-title">
+                  {t('properties.textSection')}
                 </div>
-              ))}
-            </dl>
+                {propertyList(textProperties)}
+                {snapshot.text?.format === 'unsupported' && (
+                  <p className="muted property-note">{t('properties.textFormatUnsupported')}</p>
+                )}
+                {snapshot.text && snapshot.text.mode === 'text' && (
+                  <p className="muted property-note">{t('properties.singleLineTextUseEditor')}</p>
+                )}
+              </>
+            )}
             {editError && (
               <p className="native-geometry-error" role="alert">
                 {editError}
@@ -511,6 +633,15 @@ export function InspectorPanel({
           </div>
         )}
       </div>
+      <PanelResizeHandle
+        side="right"
+        width={width}
+        min={minWidth}
+        max={maxWidth}
+        label={t('properties.title')}
+        onChange={onWidthChange}
+        onReset={onWidthReset}
+      />
     </aside>
   );
 }

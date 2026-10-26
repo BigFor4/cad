@@ -156,6 +156,18 @@ function OpenContextMenu({
               <Icon name="fit" size={15} />
               <span>{t('menu.scale')}</span>
             </button>
+            {snapshot.text?.canResize && (
+              <button
+                role="menuitemcheckbox"
+                aria-checked={snapshot.text.resizing}
+                onClick={() => action('RESIZE_TEXT')}
+              >
+                <Icon name="properties" size={15} />
+                <span>
+                  {t(snapshot.text.resizing ? 'menu.resizeTextActive' : 'menu.resizeText')}
+                </span>
+              </button>
+            )}
             <div
               className="cad-menu-parent"
               onMouseEnter={(event) => openSubmenu('mirror', event.currentTarget)}
