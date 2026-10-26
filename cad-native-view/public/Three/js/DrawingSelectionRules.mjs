@@ -1,3 +1,9 @@
+// Lock only after meaningful horizontal motion; vertical jitter cannot choose a mode.
+export function lockSelectionMode(start, point, lockedMode = null, threshold = 4) {
+  if (lockedMode) return lockedMode
+  const dx = point.x - start.x
+  return Math.abs(dx) >= threshold ? dx < 0 ? 'crossing' : 'window' : null
+}
 export function updateSelection(current, hits, operation = 'add') {
   const hitSet = new Set(hits)
   return operation === 'remove' ? current.filter(id => !hitSet.has(id)) : [...new Set([...current, ...hits])]

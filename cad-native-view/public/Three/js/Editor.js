@@ -68,6 +68,7 @@ function Editor() {
 		drawingArcValueRequested: new Signal(),
 		trimResultChanged: new Signal(),
 		modifyPromptChanged: new Signal(),
+		snapPreparationChanged: new Signal(),
 		cadCommandChanged: new Signal(),
 		drawingEditModeChanged: new Signal(),
 		drawingEditSaveRequested: new Signal(),

@@ -18,7 +18,28 @@ export async function loadDrawingOutlineFont (data) {
 // DWG export keeps editable text; neither scene nor render geometry is changed.
 export async function createDrawingPdfTextMeshes (object) {
   const data = object.userData, colors = new Map()
-  const height = Number(data.dxfTextHeight || data.textSize) || 2
+  // Native edits already have exact vector contours, including cap-height
+  // normalization, wrapping, justification and masks. Rebuilding from the
+  // em-based run metadata changes their size and baseline in the PDF.
+  if (data.nativeTextSourceHandle) {
+    const vectors = []
+    object.updateWorldMatrix(true, true)
+    const visit = child => {
+      if (child.visible === false || child.userData?.textBoxFrame) return
+      if (child.geometry && !child.material?.map && (child.userData?.textFrameGlyph || ['text', 'background'].includes(child.userData?.odaDrawingRole))) {
+        const mesh = child.clone(false)
+        mesh.geometry = child.geometry.clone()
+        mesh.material = child.material.clone()
+        mesh.matrixAutoUpdate = false
+        mesh.matrixWorld.copy(child.matrixWorld)
+        vectors.push(mesh)
+      }
+      for (const nested of child.children) visit(nested)
+    }
+    for (const child of object.children) visit(child)
+    if (vectors.length) return vectors
+  }
+  const height = Number(data.isMeasureLabel ? data.textSize : data.dxfTextHeight || data.textSize) || 2
   const lines = data.dxfTextLines?.length ? data.dxfTextLines : String(data.text).split('\n').map((text, index) => ({ text, height, point: { x: 0, y: 0, z: -index * height * 1.25 }, align: data.textAlign || 'center' }))
   for (const line of lines) {
     const runStyle = { ...data, ...line }
@@ -32,6 +53,8 @@ export async function createDrawingPdfTextMeshes (object) {
     const xScale = advance > 0 ? width / advance : 1
     const align = line.align || 'left', offset = align === 'center' ? -width / 2 : align === 'right' ? -width : 0
     const anchor = line.point || { x: 0, y: 0, z: 0 }
+    const glyphBounds = data.isMeasureLabel ? font.getPath(line.text,0,0,size).getBoundingBox() : null
+    const centerZ = glyphBounds ? -(glyphBounds.y1+glyphBounds.y2)/2 : 0
     const shape = new ShapePath()
     for (const command of font.getPath(line.text, 0, 0, size).commands) {
       const x = command.x * xScale + offset, y = -command.y
@@ -45,7 +68,7 @@ export async function createDrawingPdfTextMeshes (object) {
     const position = geometry.attributes.position, indices = geometry.index
     for (let i = 0; i < (indices?.count ?? position.count); i++) {
       const j = indices ? indices.getX(i) : i
-      vertices.push(anchor.x - position.getX(j), anchor.y || 0, anchor.z + position.getY(j))
+      vertices.push(anchor.x - position.getX(j), anchor.y || 0, anchor.z + position.getY(j) - centerZ)
     }
     geometry.dispose()
     if (runStyle.fontUnderline && width > 0) {
@@ -64,6 +87,8 @@ export async function createDrawingPdfTextMeshes (object) {
     let angle = Number(object.material?.rotation) || 0
     const segment = data.measureSegment
     if (segment?.start && segment?.finish) angle = Math.atan2(segment.finish.z - segment.start.z, segment.start.x - segment.finish.x)
+    if(angle>Math.PI/2)angle-=Math.PI
+    if(angle< -Math.PI/2)angle+=Math.PI
     mesh.matrixWorld.copy(new Matrix4().compose(position, new Quaternion().setFromAxisAngle(new Vector3(0, 1, 0), angle), new Vector3(1, 1, 1)))
   }
   return mesh

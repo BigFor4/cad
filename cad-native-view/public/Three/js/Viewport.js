@@ -1,3 +1,4 @@
+import {drawingLocalBounds,drawingBoxCorners} from './DrawingSelectionBounds.mjs';
 import {segmentCircleIntersections,circleIntersections} from './DrawingCircularSnap.mjs';
 import { getTransformPrompt } from './DrawingCommandRegistry.mjs';
 import { createEntityEditSession } from './DrawingEntityEditSession.mjs';
@@ -27,10 +28,13 @@ import { normalizeRichText, layoutRichText } from './DrawingRichText.mjs';
 import { createDrawingDimensionInput, getDimensionEndpoint } from './DrawingDimensionInput.mjs';
 import { getApartmentSymbolSegments, getArrowPoints, getDimensionOffset, getEditedGeometryPoints, getLeaderPoints, getMeasureSegmentLengths, getPointMarkerPoints, getRevisionCloudPoints } from './DrawingEditGeometry.mjs';
 import { getZoomAdjustedWorldUnitsPerPixel } from './DrawingHandleScale.mjs';
-import { getTextBoxResizeEndpointIfResized } from './DrawingTextEditGeometry.mjs';
+import {prepareAuthoredTextProperties, authoredTextAttachment} from './DrawingAuthoredTextProperties.mjs';
+import { prepareTextFrameRenderer, hasTextFrameRenderer, renderTextFrame } from './DrawingTextFrameRenderer.mjs';
+import { getTextBoxResizeEndpointIfResized, resizeTextBoxBounds, textFrameAnchor } from './DrawingTextEditGeometry.mjs';
+import { hasOpaqueTextPixel } from './DrawingTextPick.mjs';
 import { createDrawingViewContext, projectDrawingWorld } from './DrawingViewportCoordinates.mjs';
 import { resolveDrawingPoint } from './DrawingPointResolver.mjs';
-import { createDrawingSnapIndex, drawingSegmentWorldFraction, inferTessellatedCircle } from './DrawingSnapIndex.mjs';
+import { createDrawingSnapIndex, createDrawingSnapIndexProgressive, drawingSegmentWorldFraction, separateTessellatedCircles } from './DrawingSnapIndex.mjs';
 import { parseDrawingWorldCoordinate, drawingCadAngle } from './DrawingCoordinate.mjs';
 import { getClipboardPasteOffset } from './DrawingClipboard.mjs';
 import { detachDrawingClipboardVisuals } from './DrawingClipboardVisuals.mjs';
@@ -46,7 +50,7 @@ import { SetDrawingTextCommand } from './commands/SetDrawingTextCommand.js';
 import { SetValueCommand } from './commands/SetValueCommand.js';
 import { getPolygonCentroid, measurePolygonArea } from './DrawingArea.mjs';
 import { preferSnapCandidate, getPerpendicularSnapPoint, getTrackingSnapPoints } from './DrawingSnap.mjs';
-import { updateSelection, matchesSelectionShape, matchesSelectionPolygon } from './DrawingSelectionRules.mjs';
+import { updateSelection, matchesSelectionShape, matchesSelectionPolygon, lockSelectionMode } from './DrawingSelectionRules.mjs';
 import { resolveImportedTextDescriptor, applyImportedTextProxyTransform } from './DrawingImportedText.mjs';
 import { SetDrawingVisibilityCommand } from './commands/SetDrawingVisibilityCommand.js';
 import { createTransformSession } from './DrawingTransformSession.mjs';
@@ -56,7 +60,7 @@ import { getNearestSegmentSide, offsetCircleRadius, offsetPolyline } from './Dra
 import { getMeshBoundarySegments, getMeshGroupBoundarySegments } from './DrawingSelectionGeometry.mjs';
 import { getDrawingLinePositions } from './DrawingLineGeometry.mjs';
 import { createDrawingRenderScheduler } from './DrawingRenderScheduler.mjs';
-import { scheduleDrawingTask } from './DrawingYield.mjs';
+import { scheduleDrawingTask, yieldDrawingTask } from './DrawingYield.mjs';
 
 import { dispatchDrawingEditChanges, isBulkDrawingEditSnapshot, shouldCloneDrawingEditGeometry, rebaseDrawingTransformSnapshot } from './DrawingEditSnapshot.mjs';
 import { AddObjectCommand } from './commands/AddObjectCommand.js';
@@ -142,7 +146,8 @@ function Viewport( editor ) {
 	const selectionCenterMarker = document.createElement( 'div' );
 	selectionCenterMarker.className = 'oda-selection-center';
 	selectionCenterMarker.setAttribute( 'aria-label', 'Selection center' );
-	selectionCenterMarker.style.cssText = 'position:absolute;width:8px;height:8px;border:1px solid #d9f7ff;background:#3bb7f1;box-shadow:0 0 0 1px #153a50;pointer-events:none;z-index:10;display:none;transform:translate(-50%,-50%)';
+	selectionCenterMarker.style.cssText = 'position:absolute;width:10px;height:10px;border:1px solid #d9f7ff;background:#3bb7f1;box-shadow:0 0 0 1px #153a50;pointer-events:none;z-index:10;display:none;transform:translate(-50%,-50%)';
+	selectionCenterMarker.innerHTML = `<svg viewBox="0 0 14 14" width="10" height="10" fill="none" stroke="currentColor" stroke-width="1.6">${SNAP_GLYPHS.geometricCenter}</svg>`;
 	container.dom.appendChild( selectionCenterMarker );
 	const selectionSnapGripLayer = document.createElement( 'div' );
 	selectionSnapGripLayer.className = 'oda-selection-snap-grips';
@@ -173,6 +178,15 @@ function Viewport( editor ) {
 		selectionCenterAnchor = roots[ 0 ] || null;
 		const handles = new Set( roots.map(o=>o.userData?.drawingDescriptor?.source?.handle || o.uuid) ), descriptor = roots[0]?.userData?.drawingDescriptor, g=descriptor?.geometry;
 		if(handles.size===1 && g && ['line','circle'].includes(g.kind)) { const p=g.kind==='circle'?g.center:{x:(g.start.x+g.end.x)/2,y:(g.start.y+g.end.y)/2,z:((g.start.z||0)+(g.end.z||0))/2};selectionCenterLocal=selectionCenterAnchor.worldToLocal(descriptorPointToWorld(selectionCenterAnchor,p));return; }
+		const textBoxPoints = roots.length === 1 && isTextDrawingObject( selectionCenterAnchor ) && selectionCenterAnchor.userData.editData?.type === 'textBox'
+			? selectionCenterAnchor.userData.editData.points
+			: null;
+		if ( textBoxPoints?.length >= 2 ) {
+			selectionWorldBounds.makeEmpty();
+			for ( const point of drawingBoxCorners( textBoxPoints[ 0 ], textBoxPoints[ 1 ] ) ) selectionWorldBounds.expandByPoint( selectionCenterAnchor.localToWorld( point ) );
+			selectionCenterLocal = textBoxPoints[ 0 ].clone().add( textBoxPoints[ 1 ] ).multiplyScalar( 0.5 );
+			return;
+		}
 		selectionCenterLocal = ! bounds.isEmpty() && selectionCenterAnchor ? selectionCenterAnchor.worldToLocal( bounds.getCenter( new THREE.Vector3() ) ) : null;
 	}
 
@@ -197,7 +211,7 @@ function Viewport( editor ) {
 			transformBaseMarker.style.left = `${ basePixel.x - rect.left }px`;
 			transformBaseMarker.style.top = `${ basePixel.y - rect.top }px`;
 		}
-		if ( ! selectionCenterLocal || ! selectionCenterAnchor?.parent || ! selectedObjects.length ) { selectionCenterMarker.style.display = 'none'; return; }
+		if ( textInput || ! selectionCenterLocal || ! selectionCenterAnchor?.parent || ! selectedObjects.length ) { selectionCenterMarker.style.display = 'none'; return; }
 		selectionCenterAnchor.updateWorldMatrix( true, false );
 		const point = selectionCenterLocal.clone().applyMatrix4( selectionCenterAnchor.matrixWorld ).project( camera );
 		const rect = container.dom.getBoundingClientRect();
@@ -205,7 +219,9 @@ function Viewport( editor ) {
 		selectionCenterMarker.style.left = `${ ( point.x + 1 ) * rect.width / 2 }px`;
 		selectionCenterMarker.style.top = `${ ( 1 - point.y ) * rect.height / 2 }px`;
 		selectionCenterMarker.dataset.active = cadTransform?.grip ? cadTransform.mode : '';
-		selectionCenterMarker.style.background = cadTransform?.grip ? '#ff7a00' : '#3bb7f1';
+		selectionCenterMarker.style.background = 'transparent';
+		selectionCenterMarker.style.border = '0'; selectionCenterMarker.style.boxShadow = 'none';
+		selectionCenterMarker.style.color = cadTransform?.grip ? '#ff7a00' : '#bfe9ff';
 	}
 	const selectionHighlight = new THREE.Group();
 	selectionHighlight.name = 'Selection highlight';
@@ -352,7 +368,9 @@ function Viewport( editor ) {
 	let objectSnapOverlayPointIndex = null, objectSnapOverlaySegmentIndex = null, objectSnapOverlayCircleIndex = null, objectSnapOverlayExtensionIndex = null;
 	let objectSnapOverlayCircleIndexEntries = [], objectSnapOverlayExtensionIndexEntries = [];
 	let objectSnapOverlayDirty = false, skipNextSceneGraphSnapInvalidation = false;
-	let objectSnapBuildPending = false;
+	let objectSnapBuildPending = false, snapBuildController = null, viewportDisposed = false;
+	const snapReadyWaiters=[];
+	editor.whenSnapReady = () => { if(viewportDisposed)return Promise.resolve(false);if(editor.objectSnapIndexReady)return Promise.resolve(true);scheduleObjectSnapRebuild();return new Promise(resolve=>snapReadyWaiters.push(resolve)); };
 	let preparedSnapDataCache = null;
 	let snapTrackingPoint = null;
 	let snapCycleIndex = 0;
@@ -518,6 +536,7 @@ function Viewport( editor ) {
 		snapTrackingGuide.style.display = 'none';
 		clearPassiveSnapPreview();
 		if ( resetTracking ) {
+			clearTransformPreviewFrame(); transformPreviewPointer = null;
 			snapTrackingPoint = null;
 			lastSnapCursor = null;
 			snapCycleIndex = 0;
@@ -534,7 +553,29 @@ function Viewport( editor ) {
 	let richTextEditor = null;
 	let textEditorObject = null;
 	let textEditButton = null;
-	let textWidthGrip = null;
+	let textWidthGrip = null, textBoundsFrame = null;
+	editor.textBoundsEditMode = false;
+	editor.setTextBoundsEditMode = enabled => {
+		editor.textBoundsEditMode = Boolean(enabled);
+		if(!enabled && activeEdit?.textBoxResize)cancelTextWidthHandle();
+		if(enabled)editor.cancelCadTransform?.();
+		const object = editor.selected;
+		if ( object && isTextDrawingObject( object ) ) setTextBoxFrameVisibility( object, drawingEditMode || editor.textBoundsEditMode );
+		syncTextEditButton();
+		render();
+	};
+	editor.prepareTextBoundsResize = async () => {
+		let object=editor.selected;
+		if(!isEditableTextDrawingObject(object))return null;
+		if(object.userData.editData?.points?.length>=2){await prepareTextFrameRenderer(object);return object;}
+		if((object.userData.odaEditorCreated || object.userData.drawType==='text') && typeof object.userData.text==='string'){const points=getTextEditBoundsPoints(object);if(points){object.userData.editData={type:'textBox',points:points.map(point=>point.clone())};return object;}}
+		const descriptor=await editor.resolveImportedText?.(object);
+		if(!descriptor)throw new Error('Native text data is unavailable for resizing its box.');
+		if(editor.selected!==object)return null;
+		object=await editor.prepareNativeTextPropertyEditor(object,descriptor);
+		if(object)await prepareTextFrameRenderer(object);
+		return object;
+	};
 	let textCornerGripLayer = null;
 	let textInputSaveAction = null;
 	let textInputCancelAction = null;
@@ -709,7 +750,9 @@ function Viewport( editor ) {
 				const g = descriptor.geometry;
 				const add = ( label, operation, index, readPoint ) => {
 					const button = document.createElement( 'button' ); button.type = 'button'; button.className = 'oda-native-grip'; button.setAttribute( 'aria-label', label ); button.title = label;
-					button.style.cssText = 'position:absolute;width:9px;height:9px;padding:0;border:1px solid #d9f7ff;background:#3bb7f1;transform:translate(-50%,-50%);z-index:1004;cursor:crosshair';
+					button.style.cssText = 'position:absolute;width:12px;height:12px;padding:0;border:0;color:#bfe9ff;background:transparent;transform:translate(-50%,-50%);z-index:1004;cursor:crosshair';
+					const glyph = operation==='move' ? (descriptor.geometry.kind==='circle' ? 'geometricCenter' : 'midpoint') : 'endpoint';
+					button.innerHTML = `<svg viewBox="0 0 14 14" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round">${SNAP_GLYPHS[glyph]}</svg>`;
 					for ( const eventName of [ 'mousedown', 'pointerdown', 'mouseup', 'pointerup' ] ) button.addEventListener( eventName, event => event.stopPropagation() );
 					button.addEventListener( 'click', event => {
 						event.stopPropagation(); editor.cancelNativeGeometryEdit();
@@ -821,15 +864,24 @@ function Viewport( editor ) {
 		for ( let current = object; current && current !== scene; current = current.parent ) if ( current === target ) return true;
 		return false;
 	};
-	const isCurrentTransformSource = object => cadTransform?.phase === 'value' && cadTransform.session?.targets.some( target => isDescendantOfTarget( object, target ) );
+	const isExcludedSnapSource = object => {
+		const isTransformSource = cadTransform?.phase === 'value' &&
+			cadTransform.session?.targets.some( target => isDescendantOfTarget( object, target ) );
+		const activeSourceId = activeEdit?.object && snapSourceIdForObject( activeEdit.object );
+		const isBeingEdited = activeEdit?.object && (
+			isDescendantOfTarget( object, activeEdit.object ) ||
+			activeSourceId && snapSourceIdForObject( object ) === activeSourceId
+		);
+		return Boolean( isTransformSource || isBeingEdited );
+	};
 	const snapSourceIdForObject = object => {
 		const source = object?.userData?.drawingDescriptor?.source;
-		const handle = source?.handle ?? object?.userData?.handle ?? object?.userData?.extras?.handle ?? object?.userData?.drawingEntityId ?? object?.uuid;
+		const handle = source?.handle ?? object?.userData?.handle ?? object?.userData?.extras?.handle ?? object?.userData?.nativeTextSourceHandle ?? object?.userData?.dwgNativeSourceHandle ?? object?.userData?.drawingEntityId ?? object?.uuid;
 		return handle === undefined ? null : drawingSnapSourceId( handle, source?.instancePath ?? object?.userData?.instancePath ?? [] );
 	};
 	const isMoveSourceSnap = candidate => [ 'endpoint', 'midpoint', 'center', 'geometricCenter', 'quadrant' ].includes( candidate?.type );
 	function selectedSourceSnapCandidates( targets = transformTargets() ) {
-		if ( ! cadTransform && targets.length && targets.every( isEditableTextDrawingObject ) ) return [];
+		if ( targets.length && targets.every( isEditableTextDrawingObject ) ) return [];
 		if ( ! targets.length || targets.length > 32 || ! editor.objectSnapIndexReady || objectSnapPointsDirty ) return [];
 		const key = `${ geometryRevision }:${ targets.map( object => object.uuid ).join( ',' ) }`;
 		if ( key === selectionSnapGripCandidateKey ) return selectionSnapGripCandidates;
@@ -853,18 +905,24 @@ function Viewport( editor ) {
 		return selectionSnapGripCandidates;
 	}
 	function syncSelectionSnapGrips() {
-		const eligible = drawingMode === 'select' && ! cadTransform && ! nativeGeometryGrip && ! drawingEditMode;
+		const eligible = drawingMode === 'select' && ! textInput && ! nativeGeometryGrip && ! drawingEditMode;
 		const candidates = eligible ? selectedSourceSnapCandidates() : [];
 		const activeIds = new Set();
 		const occupiedPixels = new Set();
 		const view = drawingView();
 		const rect = container.dom.getBoundingClientRect();
-		const viewKey = `${ geometryRevision }:${ cameraRevision }:${ viewportRevision }:${ eligible ? 'select' : 'hidden' }:${ candidates.map( candidate => candidate.id ).join( ',' ) }`;
+		// Prepared candidates keep source-local coordinates. Project only selected
+		// points through the live matrices; never rebuild the drawing index per move.
+		const sources = [ ...new Set( candidates.map( candidate => candidate.sourceObject ).filter( Boolean ) ) ];
+		for ( const source of sources ) source.updateWorldMatrix( true, false );
+		const transformKey = sources.map( source => source.matrixWorld.elements.join( ',' ) ).join( ';' );
+		const viewKey = `${ geometryRevision }:${ cameraRevision }:${ viewportRevision }:${ eligible ? 'select' : 'hidden' }:${ transformKey }:${ candidates.map( candidate => candidate.id ).join( ',' ) }`;
 		if ( viewKey === selectionSnapGripViewKey && selectionSnapGripMarkers.size === selectionSnapGripVisibleCount ) return;
 		selectionSnapGripViewKey = viewKey;
 		for ( const candidate of candidates ) {
 			const id = candidate.id || `${ candidate.type }:${ candidate.point.x },${ candidate.point.y },${ candidate.point.z }`;
-			const projected = projectDrawingWorld( candidate.point, view );
+			const point = candidate.localPoint && candidate.sourceObject ? candidate.sourceObject.localToWorld( candidate.localPoint.clone() ) : candidate.point;
+			const projected = projectDrawingWorld( point, view );
 			if ( ! projected ) continue;
 			const pixelKey = `${ candidate.type }:${ Math.round( projected.x ) }:${ Math.round( projected.y ) }`;
 			if ( occupiedPixels.has( pixelKey ) ) continue;
@@ -881,6 +939,7 @@ function Viewport( editor ) {
 				selectionSnapGripMarkers.set( id, marker );
 			}
 			marker.dataset.snapType = candidate.type;
+			marker.dataset.sourceId = candidate.sourceId || '';
 			marker.title = `Move from ${ SNAP_LABELS[ candidate.type ] || candidate.type }`;
 			marker.setAttribute( 'aria-label', `Move from ${ SNAP_LABELS[ candidate.type ] || candidate.type }` );
 			marker.style.display = 'grid';
@@ -1126,6 +1185,8 @@ function Viewport( editor ) {
 	}
 
 	function getDrawingPoint( event, freehand = false ) {
+		if(!event)return null;
+		if(!freehand && (editor.objectSnapMode||oneShotSnap) && !editor.objectSnapIndexReady && ['mousedown','mouseup','pointerdown'].includes(event.type)){scheduleObjectSnapRebuild();transformPrompt('Preparing snap data · choose the point when ready');return null;}
 		updateAspectRatio();
 		const view = drawingView();
 		const accepted = resolveDrawingPoint( { x: event.clientX, y: event.clientY }, {
@@ -1142,7 +1203,7 @@ function Viewport( editor ) {
 		return accepted?.world || null;
 	}
 
-	function rebuildObjectSnapPoints() {
+	function * rebuildObjectSnapPoints() {
 		objectSnapOverlayBySource = new Map();
 		objectSnapOverlayPoints = []; objectSnapOverlaySegments = []; objectSnapOverlayCircles = [];
 		objectSnapOverlayPointIndex = null; objectSnapOverlaySegmentIndex = null; objectSnapOverlayCircleIndex = null; objectSnapOverlayExtensionIndex = null;
@@ -1195,8 +1256,10 @@ function Viewport( editor ) {
 			addPoint( center, 'center' );
 			for ( const axis of [ axisX, axisZ, axisX.clone().negate(), axisZ.clone().negate() ] ) addPoint( center.clone().add( axis ), 'quadrant' );
 		};
+		const preparedSourceIds = new Set( preparedSnapDataCache?.map( entity => entity.sourceId ) || [] );
 		if ( preparedSnapDataCache ) {
 			for ( const entity of preparedSnapDataCache ) {
+				yield;
 				const object = entity.sourceObject;
 				if ( ! object || ! isSelectionSourceVisible( object ) ) continue;
 				if ( nativeGeometryGrip && object.userData?.drawingDescriptor?.source?.handle === nativeGeometryGrip.source.userData.drawingDescriptor.source.handle ) continue;
@@ -1213,24 +1276,30 @@ function Viewport( editor ) {
 					addCircleData( center, axisX.length(), axisZ.length(), axisX, axisZ, circle.start, circle.sweep );
 				}
 			}
-		} else scene.traverse( object => {
-			// Overview batches and read-only display tiles are not analytic CAD
-			// snap sources. Scanning their tessellation creates millions of false
-			// endpoints and can exhaust memory before the drawing is displayed.
-			if ( object.userData?.cadRole === 'helper' || object.userData?.cadDisplayOnly ) return;
+		}
+		{
+		const sources=[];scene.traverse(object=>sources.push(object));
+		for(const object of sources) {
+			yield;
 			const source = object.userData?.drawingDescriptor?.source;
 			const handle = source?.handle ?? object.userData?.handle ?? object.userData?.extras?.handle ?? object.userData?.drawingEntityId ?? object.uuid;
 			const instancePath = source?.instancePath ?? object.userData?.instancePath ?? [];
 			currentSnapSourceId = drawingSnapSourceId(handle, instancePath);
+			if ( preparedSourceIds.has( currentSnapSourceId ) ) continue;
 			currentSnapSourceObject = object;
-			if ( ! isSelectionSourceVisible( object ) || object.userData?.odaMergedRender ) return;
-			if ( nativeGeometryGrip && object.userData?.drawingDescriptor?.source?.handle === nativeGeometryGrip.source.userData.drawingDescriptor.source.handle ) return;
+			if ( ! isSelectionSourceVisible( object ) || object.userData?.odaMergedRender ) continue;
+			if ( nativeGeometryGrip && object.userData?.drawingDescriptor?.source?.handle === nativeGeometryGrip.source.userData.drawingDescriptor.source.handle ) continue;
 			const nativeSnaps = nativeGeometrySnapData( object );
 			if ( nativeSnaps ) {
 				for ( const candidate of nativeSnaps.points ) addPoint( candidate.point, candidate.type, candidate.id );
 				for ( const segment of nativeSnaps.segments ) addSegment( segment.start, segment.end );
 				for ( const circle of nativeCircularSnapData( object ) ) addCircleData( circle.center, circle.radiusX, circle.radiusZ, circle.axisX, circle.axisZ, circle.start, circle.sweep );
-				return;
+				continue;
+			}
+			if ( isEditableTextDrawingObject(object) && !object.userData.editData?.points?.length ) {
+				const bounds = getTextEditBoundsPoints(object);
+				if(bounds){const corners=drawingBoxCorners(...bounds).map(point=>object.localToWorld(point));corners.forEach(point=>addPoint(point,'endpoint'));addPoint(corners[0].clone().lerp(corners[2],0.5),'geometricCenter');addSegments([...corners,corners[0]]);}
+				continue;
 			}
 			const editData = object.userData?.editData;
 			if ( editData?.points?.length ) {
@@ -1248,9 +1317,8 @@ function Viewport( editor ) {
 					addPoint( center, 'geometricCenter' );
 					// Native ellipse snaps require its local axes, not its world bbox.
 					addPoint( center, 'center' );
-				} else if ( editData.type === 'box' && points.length >= 2 ) {
-					const [ first, second ] = points;
-					const corners = [ new THREE.Vector3( first.x, first.y, first.z ), new THREE.Vector3( second.x, first.y, first.z ), second.clone(), new THREE.Vector3( first.x, first.y, second.z ) ];
+				} else if ( [ 'box', 'textBox' ].includes( editData.type ) && points.length >= 2 ) {
+					const corners = drawingBoxCorners( ...editData.points ).map( point => object.localToWorld( point ) );
 					corners.forEach( corner => addPoint( corner, 'endpoint' ) );
 					addPoint( corners.reduce( ( center, corner ) => center.add( corner ), new THREE.Vector3() ).multiplyScalar( 0.25 ), 'geometricCenter' );
 					addSegments( [ corners[ 0 ], corners[ 1 ], corners[ 2 ], corners[ 3 ], corners[ 0 ] ] );
@@ -1264,13 +1332,19 @@ function Viewport( editor ) {
 				}
 				const insertion = object.userData?.insertionPoint;
 				if ( insertion ) addPoint( object.localToWorld( new THREE.Vector3( insertion.x || 0, insertion.y || 0, insertion.z || 0 ) ), 'insertion' );
-				return;
+				continue;
+			}
+			if ( object.isMesh && !isTextDrawingObject(object) && object.geometry?.getAttribute('position') ) {
+				const boundary = getMeshBoundarySegments(object.geometry);
+				if(boundary){object.updateWorldMatrix(true,false);const points=[];for(let i=0;i+2<boundary.length;i+=3)points.push(object.localToWorld(new THREE.Vector3(boundary[i],boundary[i+1],boundary[i+2])));for(const point of points)addPoint(point,'endpoint');addSegments(points,true);}
+				continue;
 			}
 			if ( object.isLine || object.isLineSegments || object.isPoints ) {
 				const attribute = object.geometry?.getAttribute( 'position' );
-				if ( ! attribute ) return;
+				if ( ! attribute ) continue;
 				object.updateWorldMatrix( true, false );
-				const points = Array.from( { length: attribute.count }, ( _, index ) => object.localToWorld( new THREE.Vector3().fromBufferAttribute( attribute, index ) ) );
+				const indices=object.geometry.index;
+				const points = Array.from( { length: indices?.count ?? attribute.count }, ( _, index ) => object.localToWorld( new THREE.Vector3().fromBufferAttribute( attribute, indices ? indices.getX(index) : index ) ) );
 				if ( object.isLineSegments || object.isLineLoop && points.length >= 16 ) {
 					let circleSegments = points;
 					if ( object.isLineLoop ) {
@@ -1278,12 +1352,21 @@ function Viewport( editor ) {
 						if ( ring.length > 2 && ring[ 0 ].distanceToSquared( ring[ ring.length - 1 ] ) < 1e-12 ) ring.pop();
 						circleSegments = ring.flatMap( ( point, index ) => [ point, ring[ ( index + 1 ) % ring.length ] ] );
 					}
-					const inferredCircle = inferTessellatedCircle( circleSegments );
-					if ( inferredCircle ) {
-						const axisX = new THREE.Vector3( inferredCircle.radius, 0, 0 );
-						const axisZ = new THREE.Vector3( 0, 0, inferredCircle.radius );
-						addCircle( inferredCircle.center, inferredCircle.radius, inferredCircle.radius, axisX, axisZ );
-						return;
+					const {circles,arcs,segments}=separateTessellatedCircles(circleSegments);
+					for(const circle of circles)addCircle(circle.center,circle.radius);
+					for(const arc of arcs){
+						const pointAt=angle=>arc.center.clone().add(new THREE.Vector3(Math.cos(angle)*arc.radius,0,Math.sin(angle)*arc.radius));
+						addCircleData(arc.center,arc.radius,arc.radius,new THREE.Vector3(arc.radius,0,0),new THREE.Vector3(0,0,arc.radius),arc.start,arc.sweep);
+						addPoint(arc.center,'center');addPoint(pointAt(arc.start),'endpoint');addPoint(pointAt(arc.start+arc.sweep),'endpoint');addPoint(pointAt(arc.start+arc.sweep/2),'midpoint');
+						for(let index=0;index<4;index++){
+							const angle=index*Math.PI/2,distance=((arc.sweep>0?angle-arc.start:arc.start-angle)%(Math.PI*2)+Math.PI*2)%(Math.PI*2);
+							if(distance<=Math.abs(arc.sweep)+1e-8)addPoint(pointAt(angle),'quadrant');
+						}
+					}
+					if(circles.length || arcs.length){
+						for(const point of segments)addPoint(point,'endpoint');
+						addSegments(segments,true);
+						continue;
 					}
 				}
 				if ( object.isLineSegments ) {
@@ -1297,16 +1380,19 @@ function Viewport( editor ) {
 				const insertion = object.userData?.insertionPoint;
 				if ( insertion ) addPoint( object.localToWorld( new THREE.Vector3( insertion.x || 0, insertion.y || 0, insertion.z || 0 ) ), 'insertion' );
 			}
-		} );
-		objectSnapCircleIndexEntries = objectSnapCircles.map( circle => {
-			const extent = new THREE.Vector3( Math.abs( circle.axisX.x ) + Math.abs( circle.axisZ.x ), Math.abs( circle.axisX.y ) + Math.abs( circle.axisZ.y ), Math.abs( circle.axisX.z ) + Math.abs( circle.axisZ.z ) );
-			return { start: circle.center.clone().sub( extent ), end: circle.center.clone().add( extent ), circle };
-		} );
-		objectSnapCircleIndex = createDrawingSnapIndex( objectSnapCircleIndexEntries );
-		objectSnapPointIndex = createDrawingSnapIndex( objectSnapPoints );
-		objectSnapSegmentIndex = createDrawingSnapIndex( objectSnapSegments );
-		objectSnapExtensionIndexEntries = objectSnapSegments.map( segment => ( { start: segment.start.clone().lerp( segment.end, -20 ), end: segment.start.clone().lerp( segment.end, 21 ), segment } ) );
-		objectSnapExtensionIndex = createDrawingSnapIndex( objectSnapExtensionIndexEntries );
+		}
+		}
+		objectSnapCircleIndexEntries = [];
+		for ( const circle of objectSnapCircles ) {
+			const extent = new THREE.Vector3( Math.abs(circle.axisX.x)+Math.abs(circle.axisZ.x),Math.abs(circle.axisX.y)+Math.abs(circle.axisZ.y),Math.abs(circle.axisX.z)+Math.abs(circle.axisZ.z) );
+			objectSnapCircleIndexEntries.push({start:circle.center.clone().sub(extent),end:circle.center.clone().add(extent),circle});yield;
+		}
+		objectSnapCircleIndex = yield {entries:objectSnapCircleIndexEntries};
+		objectSnapPointIndex = yield {entries:objectSnapPoints};
+		objectSnapSegmentIndex = yield {entries:objectSnapSegments};
+		objectSnapExtensionIndexEntries = [];
+		for(const segment of objectSnapSegments){objectSnapExtensionIndexEntries.push({start:segment.start.clone().lerp(segment.end,-20),end:segment.start.clone().lerp(segment.end,21),segment});yield;}
+		objectSnapExtensionIndex = yield {entries:objectSnapExtensionIndexEntries};
 		objectSnapPointsDirty = false;
 		objectSnapBuildPending = false;
 		editor.objectSnapIndexReady = true;
@@ -1562,18 +1648,56 @@ function Viewport( editor ) {
 	}
 
 	function scheduleObjectSnapRebuild() {
-		if ( objectSnapBuildPending || ! objectSnapPointsDirty ) return;
+		if ( objectSnapBuildPending || !objectSnapPointsDirty || viewportDisposed ) return;
 		objectSnapBuildPending = true;
 		editor.objectSnapIndexReady = false;
-		const rebuild = () => {
-			objectSnapBuildPending = false;
-			if ( objectSnapPointsDirty ) rebuildObjectSnapPoints();
+		const revision = geometryRevision, controller = new AbortController();
+		snapBuildController = controller;
+		const stats = { revision, phase: 'preparing', slices: 0, maxSliceMs: 0, startedAt: performance.now() };
+		editor.snapPreparation = stats;
+		signals.snapPreparationChanged.dispatch( 'preparing' );
+		const observe = ms => { stats.slices ++; stats.maxSliceMs = Math.max( stats.maxSliceMs, ms ); };
+		const cancelled = () => viewportDisposed || controller.signal.aborted || revision !== geometryRevision;
+		const rebuild = async () => {
+			const iterator = rebuildObjectSnapPoints();
+			let input;
+			try {
+				for ( ;; ) {
+					if ( cancelled() ) return;
+					const started = performance.now();
+					let result;
+					do { result = iterator.next( input ); input = undefined; }
+					while ( !result.done && !result.value && performance.now() - started < 5 );
+					observe( performance.now() - started );
+					if ( result.done ) {
+						stats.phase = 'ready'; stats.durationMs = performance.now() - stats.startedAt;
+						return;
+					}
+					if ( result.value ) input = await createDrawingSnapIndexProgressive( result.value.entries, { signal: controller.signal, onSlice: observe } );
+					await yieldDrawingTask();
+				}
+			} catch ( error ) {
+				if ( error.name !== 'AbortError' ) {
+					stats.phase = 'failed'; stats.error = error.message;
+					transformPrompt( 'Snap preparation failed; retry by reopening the drawing.' );
+				}
+			} finally {
+				iterator.return(); objectSnapBuildPending = false;
+				if ( snapBuildController === controller ) snapBuildController = null;
+				if ( cancelled() && !viewportDisposed ) {
+					objectSnapPointsDirty = true; stats.phase = 'cancelled'; scheduleObjectSnapRebuild();
+				} else if ( stats.phase === 'ready' || stats.phase === 'failed' ) {
+					signals.snapPreparationChanged.dispatch( stats.phase );
+					for ( const resolve of snapReadyWaiters.splice( 0 ) ) resolve( stats.phase === 'ready' );
+					if ( stats.phase === 'ready' ) { refreshPointerForView(); render(); }
+				}
+			}
 		};
-		if ( typeof window.requestIdleCallback === 'function' ) window.requestIdleCallback( rebuild, { timeout: 250 } );
-		else window.setTimeout( rebuild, 0 );
+		window.setTimeout( rebuild, 0 );
 	}
 
 	editor.setPreparedSnapData = ( drawingScene, snapData ) => {
+		snapBuildController?.abort();geometryRevision++;
 		preparedSnapDataCache = null;
 		if ( snapData?.format !== 'native-snap-v1' || ! Array.isArray( snapData.entities ) || ! snapData.entities.length ) return false;
 		const objectsBySource = new Map();
@@ -1676,7 +1800,7 @@ function Viewport( editor ) {
 		const view = drawingView();
 		const screenPoint = point => projectDrawingWorld( point, view );
 		const consider = ( candidate, type, id = `${ type }:${ candidate.x },${ candidate.y },${ candidate.z }`, sourceObject = null ) => {
-			if ( ! enabled( type ) || isCurrentTransformSource( sourceObject ) ) return;
+			if ( ! enabled( type ) || isExcludedSnapSource( sourceObject ) ) return;
 			const projected = screenPoint( candidate );
 			if ( ! projected ) return;
 			const distance = Math.hypot( cursor.x - projected.x, cursor.y - projected.y );
@@ -1706,7 +1830,7 @@ function Viewport( editor ) {
 		};
 		const anchor = cadTransform?.base || drawingPoints[ drawingPoints.length - 1 ];
 		const previewRadius = cadTransform?.mode === 'move' && cadTransform.phase === 'value' ? Math.max( 28, aperture * 2 ) : aperture;
-		const nearbySegments = queryObjectSnapIndex( objectSnapSegmentIndex, objectSnapOverlaySegmentIndex, cursor, view, Math.max( aperture + 4, previewRadius ) ).filter( segment => ! isCurrentTransformSource( segment.sourceObject ) );
+		const nearbySegments = queryObjectSnapIndex( objectSnapSegmentIndex, objectSnapOverlaySegmentIndex, cursor, view, Math.max( aperture + 4, previewRadius ) ).filter( segment => ! isExcludedSnapSource( segment.sourceObject ) );
 		let hoveredTargetSourceId = null;
 		if ( previewRadius > aperture ) {
 			let closestTargetDistance = previewRadius;
@@ -1718,7 +1842,7 @@ function Viewport( editor ) {
 				const distance = Math.hypot( cursor.x - projected.x, cursor.y - projected.y );
 				if ( distance < closestTargetDistance ) { closestTargetDistance = distance; hoveredTargetSourceId = segment.sourceId; }
 			}
-			for ( const circle of queryObjectSnapIndex( objectSnapCircleIndex, objectSnapOverlayCircleIndex, cursor, view, previewRadius ).map( entry => entry.circle || entry ).filter( circle => ! isCurrentTransformSource( circle.sourceObject ) ) ) {
+			for ( const circle of queryObjectSnapIndex( objectSnapCircleIndex, objectSnapOverlayCircleIndex, cursor, view, previewRadius ).map( entry => entry.circle || entry ).filter( circle => ! isExcludedSnapSource( circle.sourceObject ) ) ) {
 				if ( ! circle.sourceId ) continue;
 				const center = screenPoint( circle.center );
 				const axis = screenPoint( circle.center.clone().add( circle.axisX || new THREE.Vector3( circle.radiusX, 0, 0 ) ) );
@@ -1728,9 +1852,10 @@ function Viewport( editor ) {
 				if ( distance < closestTargetDistance ) { closestTargetDistance = distance; hoveredTargetSourceId = circle.sourceId; }
 			}
 		} else clearPassiveSnapPreview();
-		const extendedSegments = enabled( 'extension' ) || enabled( 'perpendicular' ) || enabled( 'apparentIntersection' ) ? queryObjectSnapIndex( objectSnapExtensionIndex, objectSnapOverlayExtensionIndex, cursor, view, aperture + 4 ).map( entry => entry.segment ) : [];
+		const extendedSegments = enabled( 'extension' ) || enabled( 'perpendicular' ) || enabled( 'apparentIntersection' ) ? queryObjectSnapIndex( objectSnapExtensionIndex, objectSnapOverlayExtensionIndex, cursor, view, aperture + 4 ).map( entry => entry.segment ).filter( segment => !isExcludedSnapSource( segment.sourceObject ) ) : [];
 		const segmentsToQuery = enabled( 'parallel' ) && anchor ? allObjectSnapSegments() : [ ...new Set( [ ...nearbySegments, ...extendedSegments ] ) ];
 		for ( const segment of segmentsToQuery ) {
+			if ( isExcludedSnapSource( segment.sourceObject ) ) continue;
 			const start = screenPoint( segment.start ); const end = screenPoint( segment.end );
 			if ( ! start || ! end ) continue;
 			if ( enabled( 'nearest' ) ) {
@@ -1780,7 +1905,7 @@ function Viewport( editor ) {
 				}
 			}
 		}
-		const nearbyCircles = queryObjectSnapIndex( objectSnapCircleIndex, objectSnapOverlayCircleIndex, cursor, view, aperture ).map( entry => entry.circle || entry ).filter( circle => ! isCurrentTransformSource( circle.sourceObject ) );
+		const nearbyCircles = queryObjectSnapIndex( objectSnapCircleIndex, objectSnapOverlayCircleIndex, cursor, view, aperture ).map( entry => entry.circle || entry ).filter( circle => ! isExcludedSnapSource( circle.sourceObject ) );
 		const withinArc = (circle,p) => !circle.axisX || pointOnNativeCircularSnap(circle,p);
 		if(enabled('intersection')) {
 			for(const circle of nearbyCircles)for(const segment of nearbySegments)for(const p of segmentCircleIntersections(segment.start,segment.end,circle.center,circle.radiusX)){const v=new THREE.Vector3(p.x,p.y,p.z);if(Math.abs(p.y-circle.center.y)<1e-7&&withinArc(circle,v))consider(v,'intersection',undefined,circle.sourceObject);}
@@ -1861,6 +1986,7 @@ function Viewport( editor ) {
 			if ( editHandles[ index ].userData.editObject === object ) {
 				const handle = editHandles.splice( index, 1 )[ 0 ];
 				editHandleGroup.remove( handle );
+				handle.material?.map?.dispose();
 				handle.geometry?.dispose();
 				if ( Array.isArray( handle.material ) ) handle.material.forEach( material => material.dispose() );
 				else handle.material?.dispose();
@@ -1946,15 +2072,13 @@ function Viewport( editor ) {
 	}
 
 	function createEditHandle( object, point, index, midpoint = false, segmentIndex = -1 ) {
-		const handle = new THREE.Mesh(
-			new THREE.SphereGeometry( midpoint ? 0.32 : 0.5, 16, 12 ),
-			new THREE.MeshBasicMaterial( {
-				color: 0x22aaff,
-				transparent: midpoint,
-				opacity: midpoint ? 0.45 : 1,
-				depthTest: false
-			} )
-		);
+		const canvas = document.createElement('canvas'); canvas.width = canvas.height = 24;
+		const context = canvas.getContext('2d'); context.strokeStyle = '#ffffff'; context.lineWidth = 2.4;
+		if(midpoint){context.beginPath();context.moveTo(12,3);context.lineTo(22,21);context.lineTo(2,21);context.closePath();context.stroke();}
+		else context.strokeRect(4,4,16,16);
+		const texture = new THREE.CanvasTexture(canvas); texture.generateMipmaps=false; texture.minFilter=THREE.LinearFilter;
+		const handle = new THREE.Sprite(new THREE.SpriteMaterial({map:texture,color:0xbfe9ff,depthTest:false,depthWrite:false,transparent:true}));
+
 		// Edit handles live in the world-space helper group, while text box
 		// corners are stored in the selected object's local coordinates.
 		handle.position.copy( object.localToWorld( point.clone() ) );
@@ -1971,7 +2095,7 @@ function Viewport( editor ) {
 			this.getWorldPosition( worldPosition );
 			if ( this.parent ) this.parent.getWorldScale( parentScale );
 			const unitsPerPixel = getWorldUnitsPerPixel( activeCamera, worldPosition );
-			const diameter = unitsPerPixel * ( this.userData.isMidpoint ? 15 : 12 );
+			const diameter = unitsPerPixel * 12;
 			this.scale.set( diameter / parentScale.x, diameter / parentScale.y, diameter / parentScale.z );
 		};
 		handle.onBeforeRender = function ( renderer, scene, activeCamera ) { this.userData.updateScreenScale.call( this, activeCamera ); };
@@ -2020,18 +2144,10 @@ function Viewport( editor ) {
 			object.position.copy( editData.points[ 0 ] );
 		} else if ( editData.type === 'textBox' ) {
 			const [ start, end ] = editData.points;
-			const minX = Math.min( start.x, end.x );
-			const boxWidth = Math.max( Math.abs( end.x - start.x ), 1 );
-			const line = object.children.find( child => child.userData?.textBoxFrame ) || object.children.find( child => child.isLine && ! child.userData?.markupTextOutline );
+			const line = object.children.find( child => child.userData?.textBoxFrame ) || (!object.userData.nativeTextSourceHandle && object.children.find( child => child.isLine && ! child.userData?.markupTextOutline ));
 			if ( line ) {
 				line.geometry.dispose();
 				line.geometry = new THREE.BufferGeometry().setFromPoints( getEditedGeometryPoints( 'textBox', editData.points ) );
-			}
-			const sprite = object.children.find( child => child.isSprite );
-			if ( sprite ) {
-				const aspectRatio = sprite.userData.textAspectRatio || sprite.scale.y / Math.max( sprite.scale.x, 0.000001 );
-				sprite.scale.set( boxWidth, boxWidth * aspectRatio, 1 );
-				sprite.position.set( minX + boxWidth / 2, 0, Math.max( start.z, end.z ) - sprite.scale.y / 2 );
 			}
 		} else if ( object.userData.drawType === 'area' ) {
 			const measurement = measurePolygonArea( editData.points );
@@ -2061,6 +2177,7 @@ function Viewport( editor ) {
 		}
 		syncEditHandles();
 		syncMeasureLabels( object );
+		if ( editData.type === 'textBox' && selectedObjects.includes( object ) ) flushSelectionCenter();
 		// Keep the existing selection outline in sync without tearing down and
 		// recreating its bounding box on every pointer move.
 		if ( selectedObjects.includes( object ) || editor.selected === object ) updateSelectionHighlightGeometry( object );
@@ -2092,7 +2209,11 @@ function Viewport( editor ) {
 		if ( ! point ) return;
 		activeEdit.object.worldToLocal( point );
 		activeEdit.object.userData.editData.activeIndex = activeEdit.index;
-		if ( activeEdit.textWidth ) {
+		if (activeEdit.textBoxResize) {
+			const data=activeEdit.object.userData.editData,bounds=activeEdit.resizeBounds,index=activeEdit.index;
+			const {minX,maxX,minZ,maxZ}=resizeTextBoxBounds(bounds,index,point);
+			data.points=[new THREE.Vector3(minX,0,minZ),new THREE.Vector3(maxX,0,maxZ)];
+		} else if ( activeEdit.textWidth ) {
 			const points = activeEdit.object.userData.editData.points;
 			const layout = activeEdit.layout;
 			const width = Math.max( 0.001, point.clone().sub( layout.origin ).dot( layout.xAxis ) );
@@ -2116,7 +2237,7 @@ function Viewport( editor ) {
 			fontUnderline: object.userData.fontUnderline,
 			textAlign: object.userData.textAlign
 		} );
-		setTextBoxFrameVisibility( object, drawingEditMode );
+		setTextBoxFrameVisibility( object, drawingEditMode || editor.textBoundsEditMode );
 		setEditHandlesVisible( object, true );
 		// Replacing glyph geometries also invalidates their detached selection
 		// overlays. Rebuild those overlays on live reflow so old glyph contours
@@ -2129,41 +2250,132 @@ function Viewport( editor ) {
 		render();
 	}
 
+	function applyVectorTextFrame(object, refresh = true) {
+		const data=object.userData,type=String(data.entityType || data.dwgEntityType).toUpperCase(),result=renderTextFrame(object);
+		object.clear();for(const child of result.visual.children.slice())object.add(child);
+		data.editData={...data.editData,points:result.points};data.dxfTextLines=result.lines;data.richText=result.doc;
+		data.textFrameLineCount=result.lineCount;data.nativeTextFrame=true;
+		data.nativeTextWidth=Math.abs(result.points[1].x-result.points[0].x);
+		data.nativeTextPropertyEdits={...data.nativeTextPropertyEdits,width:data.nativeTextWidth,attachment:result.attachment};
+		if(data.nativeTextBaseMatrix){
+			const anchor=textFrameAnchor(result.points,result.attachment);
+			data.nativeTextPropertyEdits.frameAnchor=new THREE.Vector3(anchor.x,anchor.y,anchor.z).applyMatrix4(new THREE.Matrix4().fromArray(data.nativeTextBaseMatrix)).toArray();
+		}
+		if(['TEXT','ACDBTEXT'].includes(type) || data.nativeTextWrapping){
+			data.nativeTextWrapping=true;data.nativeTextOriginalEntityType='TEXT';data.entityType='MTEXT';data.dwgEntityType='AcDbMText';
+			delete data.nativeTextPropertyEdits.justify;
+			const properties=(data.nativeTextProperties?.properties || []).filter(p=>!['justify','attachment','width'].includes(p.nativeKey));
+			properties.push({label:'Justify',value:['Top','Middle','Bottom'][Math.floor((result.attachment-1)/3)]+' '+['left','center','right'][(result.attachment-1)%3],nativeKey:'attachment',nativeValue:result.attachment,editor:'select',supported:true,editable:true,readOnly:false,options:Array.from({length:9},(_,i)=>({value:i+1,label:['Top','Middle','Bottom'][Math.floor(i/3)]+' '+['left','center','right'][i%3]}))});
+			properties.push({label:'Defined width',value:data.nativeTextPropertyEdits.width,nativeKey:'width',nativeValue:data.nativeTextPropertyEdits.width,editor:'number',supported:true,editable:true,readOnly:false});
+			data.nativeTextProperties={entityType:'MTEXT',properties};
+		}
+		if(refresh){flushSelectionCenter();updateSelectionHighlight(selectedObjects);render();}
+	}
+	editor.applyWrappedTextProperty=async (object,key,value)=>{
+		const before=object.userData,beforeVisual=new THREE.Group();for(const child of object.children)beforeVisual.add(child.clone(true));
+		// Build the next state off-scene; the current frame remains visible until commit.
+		const draft=new THREE.Group();
+		draft.userData={...before,nativeTextPropertyEdits:{...before.nativeTextPropertyEdits,[key]:value},editData:{...before.editData,points:before.editData.points.map(p=>p.clone())}};
+		if(key==='contents'){draft.userData.text=String(value);delete draft.userData.richText;}
+		if(key==='textHeight')draft.userData.textSize=Number(value);
+		if(key==='width'){const points=draft.userData.editData.points;points[0].x=points[1].x-Math.max(.001,Number(value));}
+		await prepareTextFrameRenderer(draft);applyVectorTextFrame(draft,false);
+		if(object.userData!==before || !object.parent)return false;
+		executeNativeTextCommand(object,new SetDrawingTextCommand(editor,object,before,draft.userData,draft,beforeVisual));return true;
+	};
+
+
+	editor.prepareAuthoredTextProperties=prepareAuthoredTextProperties;
+	editor.applyAuthoredTextProperty=async (object,key,value)=>{
+		const before=object.userData,draft=new THREE.Group();
+		draft.userData={...before,editData:{...before.editData,points:before.editData.points.map(p=>p.clone())},richText:normalizeRichText(before.richText,before),nativeTextPropertyEdits:{...before.nativeTextPropertyEdits,attachment:authoredTextAttachment(before)}};
+		const data=draft.userData,oldCap=before.authoredTextCapScale || 1;
+		if(key==='styleName')data.fontFamily=String(value);
+		await prepareAuthoredTextProperties(draft);
+		const cap=data.authoredTextCapScale;
+		if(key==='contents'){
+			data.text=String(value);data.richText=normalizeRichText({paragraphs:String(value).split('\n').map(text=>({...data.richText.paragraphs[0],runs:[{...data.richText.paragraphs[0].runs[0],text}]}))},data);
+		}
+		if(key==='styleName' || key==='textHeight'){
+			data.textSize=key==='textHeight'?Number(value)/cap:before.textSize*oldCap/cap;
+			data.richText={...data.richText,paragraphs:data.richText.paragraphs.map(p=>({...p,runs:p.runs.map(r=>({...r,fontFamily:data.fontFamily,textSize:data.textSize}))}))};
+		}
+		if(key==='attachment')data.nativeTextPropertyEdits.attachment=Number(value);
+		data.textAlign=['left','center','right'][(data.nativeTextPropertyEdits.attachment-1)%3];
+		if(key==='width'){
+			const anchor=textFrameAnchor(data.editData.points,data.nativeTextPropertyEdits.attachment),h=((data.nativeTextPropertyEdits.attachment-1)%3)/2,width=Math.max(.001,Number(value));
+			data.editData.points[0].x=anchor.x-(1-h)*width;data.editData.points[1].x=anchor.x+h*width;
+		}
+		const factor=Number(before.nativeTextPropertyEdits?.lineSpacingFactor) || (before.richText?.paragraphs[0]?.lineSpacing || 1.25)*3/(5*oldCap);
+		const spacing=key==='lineSpacingFactor'?Number(value)*5/3*cap:key==='lineSpacingDistance'?Number(value)/data.textSize:factor*5/3*cap;
+		data.nativeTextPropertyEdits.textHeight=data.textSize;
+		data.nativeTextPropertyEdits.lineSpacingFactor=spacing*3/(5*cap);
+		data.richText={...data.richText,paragraphs:data.richText.paragraphs.map(p=>({...p,align:data.textAlign,lineSpacing:spacing}))};
+		await prepareTextFrameRenderer(draft);applyVectorTextFrame(draft,false);
+		if(object.userData!==before || !object.parent)return false;
+		executeNativeTextCommand(object,new SetDrawingTextCommand(editor,object,before,draft.userData,draft));return true;
+	};
+
 	function scheduleLiveTextReflow( object ) {
 		if ( liveTextReflowTimer !== null ) return;
 		const elapsed = performance.now() - lastLiveTextReflowAt;
-		const delay = Math.max( 0, 90 - elapsed );
+		const delay = Math.max( 0, 32 - elapsed );
 		liveTextReflowTimer = setTimeout( () => {
 			liveTextReflowTimer = null;
 			if ( ! activeEdit || activeEdit.object !== object ) return;
 			lastLiveTextReflowAt = performance.now();
-			reflowEditedText( object );
+			if(activeEdit.textBoxResize && hasTextFrameRenderer(object)){applyVectorTextFrame(object);return;}
+			if ( object.userData.nativeTextSourceHandle ) {
+				const type=String(object.userData.entityType || object.userData.dwgEntityType).toUpperCase();
+				if(['TEXT','ACDBTEXT'].includes(type))return;
+				const layout = textBoxLayout( object );
+				if ( ! layout || typeof editor.previewNativeTextProperty !== 'function' ) {
+					transformPrompt( 'Native text preview is unavailable while resizing this text box.' );
+					return;
+				}
+				const edit = activeEdit;
+				editor.previewNativeTextProperty( object, 'width', layout.width, object.userData.editData.points )
+					.then( visual => {
+						if ( ! visual || activeEdit !== edit || edit.object !== object ) return;
+						if(visual.userData.textFramePoints)object.userData.editData.points=visual.userData.textFramePoints.map(p=>p.clone());
+						// Original glyph buffers also belong to the Undo snapshot.
+						object.clear();
+						for ( const child of visual.children.slice() ) { visual.remove( child ); object.add( child ); }
+						updateSelectionHighlight( selectedObjects );
+						render();
+					} )
+					.catch( error => { if ( activeEdit === edit ) transformPrompt( error.message || String( error ) ); } );
+			} else reflowEditedText( object );
 		}, delay );
 	}
 
 	function cancelTextWidthHandle( event ) {
 		if ( ! activeEdit?.textWidth || event?.type === 'keydown' && event.key !== 'Escape' ) return;
 		event?.preventDefault?.(); event?.stopImmediatePropagation?.();
-		const object = activeEdit.object, before = activeEdit.before;
+		const object = activeEdit.object, before = activeEdit.before, visual=activeEdit.beforeVisual;
 		activeEdit = null;
 		if ( liveTextReflowTimer !== null ) clearTimeout( liveTextReflowTimer );
 		liveTextReflowTimer = null;
+		editor.cancelPendingNativeTextPreview?.( object );
 		document.removeEventListener( 'mousemove', moveEditHandle );
 		document.removeEventListener( 'mouseup', endEditHandle );
 		document.removeEventListener( 'keydown', cancelTextWidthHandle, true );
 		window.removeEventListener( 'blur', cancelTextWidthHandle );
 		controls.enabled = true;
 		object.userData = before;
-		if ( object.odaNativeTextPropertiesPreview ) editor.cancelNativeTextPropertyPreview( object );
+		if(visual){object.clear();for(const child of visual.children)object.add(child.clone(true));updateSelectionHighlight(selectedObjects);render();}
+		else if ( object.odaNativeTextPropertiesPreview ) editor.cancelNativeTextPropertyPreview( object );
 		else reflowEditedText( object );
 	}
 
+	editor.cancelTextBoundsResize = () => { if(!activeEdit?.textBoxResize)return false;cancelTextWidthHandle();return true; };
 	function endEditHandle() {
 		const editedObject = activeEdit?.object;
 		const edit = activeEdit;
 		activeEdit = null;
 		if ( liveTextReflowTimer !== null ) clearTimeout( liveTextReflowTimer );
 		liveTextReflowTimer = null;
+		if ( editedObject?.userData?.nativeTextSourceHandle ) editor.cancelPendingNativeTextPreview?.( editedObject );
 		controls.enabled = true;
 		document.removeEventListener( 'mousemove', moveEditHandle );
 		document.removeEventListener( 'mouseup', endEditHandle );
@@ -2173,13 +2385,44 @@ function Viewport( editor ) {
 			// Keep the font size fixed, wrap during drag, then commit the final
 			// contours and refresh the orange selection outline on release.
 			if ( edit.textWidth ) {
+				if(edit.textBoxResize && hasTextFrameRenderer(editedObject))applyVectorTextFrame(editedObject);
+				const afterVisual=new THREE.Group();for(const child of editedObject.children)afterVisual.add(child.clone(true));
 				const after = { ...editedObject.userData, editData: { ...editedObject.userData.editData, points: editedObject.userData.editData.points.map( point => point.clone() ) } };
-				editedObject.userData = edit.before;
-				const width = Math.abs( after.editData.points[ 1 ].x - after.editData.points[ 0 ].x );
-				if ( editedObject.userData.nativeTextSourceHandle ) editor.applyNativeTextProperty( editedObject, 'width', width );
-				else editor.execute( new SetDrawingTextCommand( editor, editedObject, edit.before, after ) );
+				if(after.editData.points.every((point,index)=>point.distanceToSquared(edit.before.editData.points[index])<1e-16)){
+					editedObject.userData=edit.before;
+					if(edit.beforeVisual){editedObject.clear();for(const child of edit.beforeVisual.children)editedObject.add(child.clone(true));}render();return;
+				}
+				// Commit exactly the contours displayed during drag. Undo receives its
+				// explicit snapshot without ever putting the old frame back on screen.
+				const command=new SetDrawingTextCommand(editor,editedObject,edit.before,after,afterVisual,edit.beforeVisual);
+				if(after.nativeTextSourceHandle)executeNativeTextCommand(editedObject,command);
+				else editor.execute(command);
 			} else reflowEditedText( editedObject, true );
 		}
+	}
+
+	async function startTextBoundsResize(event,index,object=editor.selected,initialEvent=event){
+		if(!editor.textBoundsEditMode || !object)return;
+		if(!object.userData.editData?.points){
+			let released=false,latestEvent=event;
+			const trackMove=moveEvent=>{latestEvent=moveEvent;};
+			const onRelease=()=>{released=true;};
+			document.addEventListener('mousemove',trackMove);
+			document.addEventListener('mouseup',onRelease,{once:true});
+			try{object=await editor.prepareTextBoundsResize();}catch(error){transformPrompt(error.message);return;}
+			finally{document.removeEventListener('mousemove',trackMove);document.removeEventListener('mouseup',onRelease);}
+			if(released || !object || !editor.textBoundsEditMode)return;
+			event=latestEvent;
+		}
+
+		if(!hasTextFrameRenderer(object))await prepareTextFrameRenderer(object);
+		editor.cancelCadTransform();
+		const [a,b]=object.userData.editData.points;
+		startEditHandle(initialEvent,{userData:{editObject:object,editIndex:index,textWidth:true}});
+		activeEdit.textBoxResize=true;
+		activeEdit.resizeBounds={minX:Math.min(a.x,b.x),maxX:Math.max(a.x,b.x),minZ:Math.min(a.z,b.z),maxZ:Math.max(a.z,b.z)};
+		activeEdit.beforeVisual=new THREE.Group();for(const child of object.children)activeEdit.beforeVisual.add(child.clone(true));
+		if(event!==initialEvent)moveEditHandle(event);
 	}
 
 	function startEditHandle( event, handle ) {
@@ -2200,7 +2443,7 @@ function Viewport( editor ) {
 			layout: handle.userData.textWidth ? textBoxLayout( handle.userData.editObject ) : null,
 			before: { ...handle.userData.editObject.userData, editData: { ...handle.userData.editObject.userData.editData, points: handle.userData.editObject.userData.editData.points.map( point => point.clone() ) } }
 		};
-		lastLiveTextReflowAt = performance.now();
+		lastLiveTextReflowAt = 0;
 		controls.enabled = false;
 		document.addEventListener( 'mousemove', moveEditHandle );
 		document.addEventListener( 'mouseup', endEditHandle );
@@ -3009,10 +3252,10 @@ function Viewport( editor ) {
 	function isTextDrawingObject( object ) {
 		if ( ! object ) return false;
 		if ( object.userData?.odaDrawingRole ) return object.userData.odaDrawingRole === 'text';
-		const entityType = String( object.userData?.entityType || object.userData?.type || '' ).toUpperCase();
+		const entityType = String( object.userData?.entityType || object.userData?.dwgEntityType || object.userData?.type || '' ).toUpperCase();
 		let hasSprite = false;
 		object.traverse( child => { if ( child.isSprite ) hasSprite = true; } );
-		return object.userData?.drawType === 'text' || typeof object.userData?.text === 'string' || entityType === 'TEXT' || entityType === 'MTEXT' || /(^|[^A-Z])(M?TEXT|ANNOTATION)([^A-Z]|$)/i.test( object.name || '' ) || ( ! object.userData?.drawType && hasSprite );
+		return object.userData?.drawType === 'text' || typeof object.userData?.text === 'string' || [ 'TEXT', 'MTEXT', 'ACDBTEXT', 'ACDBMTEXT' ].includes(entityType) || /(^|[^A-Z])(M?TEXT|ANNOTATION)([^A-Z]|$)/i.test( object.name || '' ) || ( ! object.userData?.drawType && hasSprite );
 	}
 
 	function isEditableTextDrawingObject( object ) {
@@ -3020,32 +3263,24 @@ function Viewport( editor ) {
 		if ( ! object || ! isTextDrawingObject( object ) ) return false;
 		let measure = false;
 		object.traverse( child => { if ( child.userData?.isMeasureLabel ) measure = true; } );
-		return ! measure && ( typeof object.userData?.text === 'string' || Boolean( object.userData?.handle ) );
+		return ! measure && ( typeof object.userData?.text === 'string' || Boolean( object.userData?.handle || object.userData?.dwgNativeSourceHandle || object.userData?.drawingDescriptor?.source?.handle ) );
 	}
 
 	function getTextEditBoundsPoints( object ) {
-		let [ start, end ] = object.userData.editData?.points || [];
-		if ( start && end ) return [ start, end ];
-		if ( object.isSprite ) {
-			start = new THREE.Vector3( -object.scale.x / 2, 0, -object.scale.y / 2 );
-			end = new THREE.Vector3( object.scale.x / 2, 0, object.scale.y / 2 );
-		} else {
-			object.updateMatrixWorld( true );
-			const bounds = new THREE.Box3().setFromObject( object );
-			if ( bounds.isEmpty() ) return null;
-			const minimum = object.worldToLocal( new THREE.Vector3( bounds.min.x, bounds.min.y, bounds.min.z ) );
-			const maximum = object.worldToLocal( new THREE.Vector3( bounds.max.x, bounds.max.y, bounds.max.z ) );
-			start = new THREE.Vector3( Math.min( minimum.x, maximum.x ), 0, Math.min( minimum.z, maximum.z ) );
-			end = new THREE.Vector3( Math.max( minimum.x, maximum.x ), 0, Math.max( minimum.z, maximum.z ) );
-		}
-		object.userData.editData = { points: [ start.clone(), end.clone() ], type: 'textBox' };
-		return [ start, end ];
+		const points = object.userData.editData?.points;
+		if ( points?.length >= 2 && ( object.userData.odaEditorCreated || ! object.userData.handle ) ) return points;
+		if ( object.isSprite ) { const height=object.scale.y/Math.max(Math.abs(object.scale.z),1e-9);return [new THREE.Vector3(-object.center.x,0,-object.center.y*height),new THREE.Vector3(1-object.center.x,0,(1-object.center.y)*height)]; }
+		const handle = object.userData.drawingDescriptor?.source?.handle || object.userData.handle;
+		const sources = selectedObjects.includes(object) ? selectedObjects.filter(source=>isTextDrawingObject(source) && (source===object || handle && (source.userData.drawingDescriptor?.source?.handle || source.userData.handle)===handle)) : [object];
+		return drawingLocalBounds(object,sources);
 	}
 
 	function syncTextWidthGrip() {
 		const object = editor.selected;
 		const type = String( object?.userData?.entityType || object?.userData?.dwgEntityType || '' ).toUpperCase();
-		const eligible = object && isEditableTextDrawingObject( object ) && selectedObjects.length === 1 && ! textInput && ( type.includes( 'MTEXT' ) || object.userData?.odaEditorCreated && object.userData?.editData?.type === 'textBox' );
+		const handle = object?.userData.drawingDescriptor?.source?.handle || object?.userData.handle;
+		const eligible = object && isEditableTextDrawingObject( object ) && selectedObjects.every(source=>source===object || handle && (source.userData.drawingDescriptor?.source?.handle || source.userData.handle)===handle) && ! textInput;
+		if ( textBoundsFrame ) { sceneHelpers.remove( textBoundsFrame ); textBoundsFrame.geometry.dispose(); textBoundsFrame.material.dispose(); textBoundsFrame = null; }
 		if ( ! eligible ) { textWidthGrip?.remove(); textWidthGrip = null; textCornerGripLayer?.remove(); textCornerGripLayer = null; return; }
 		const points = getTextEditBoundsPoints( object );
 		if ( ! points ) return;
@@ -3055,12 +3290,16 @@ function Viewport( editor ) {
 			textWidthGrip.type = 'button';
 			textWidthGrip.title = 'Change MTEXT width';
 			textWidthGrip.setAttribute( 'aria-label', 'Change MTEXT width' );
-			textWidthGrip.style.cssText = 'position:absolute;z-index:11;width:12px;height:12px;padding:0;border:1px solid #c8efff;background:#269ed4;transform:translate(-50%,-50%);cursor:ew-resize;pointer-events:auto;';
+			textWidthGrip.style.cssText = 'position:absolute;z-index:11;width:12px;height:12px;padding:0;border:0;color:#bfe9ff;background:transparent;transform:translate(-50%,-50%);cursor:ew-resize;pointer-events:auto;';
+			textWidthGrip.innerHTML = `<svg viewBox="0 0 14 14" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round">${SNAP_GLYPHS.midpoint}</svg>`;
 			textWidthGrip.addEventListener( 'mousedown', async event => {
 				if ( event.button !== 0 ) return;
 				event.preventDefault(); event.stopImmediatePropagation();
-				let released = false;
+				if(!editor.textBoundsEditMode){if(textWidthGrip.odaWorldPoint)startSelectionGripMove(textWidthGrip.odaWorldPoint);return;}
+				let released = false, latestEvent = event;
+				const trackMove = moveEvent => { latestEvent = moveEvent; };
 				const release = () => { released = true; };
+				document.addEventListener( 'mousemove', trackMove );
 				document.addEventListener( 'mouseup', release, { once: true } );
 				try {
 					let target = editor.selected;
@@ -3071,8 +3310,12 @@ function Viewport( editor ) {
 						target = await editor.prepareNativeTextPropertyEditor( target, native );
 					}
 					if ( ! target || released ) return;
-					startEditHandle( event, { userData: { editObject: target, editIndex: 1, textWidth: true } } );
+					startTextBoundsResize(latestEvent,textWidthGrip.odaGripIndex ?? 5,target,event);
 				} catch ( error ) { transformPrompt( error.message ); }
+				finally {
+					document.removeEventListener( 'mousemove', trackMove );
+					document.removeEventListener( 'mouseup', release );
+				}
 			} );
 			textWidthGrip.addEventListener( 'click', event => event.stopPropagation() );
 			container.dom.appendChild( textWidthGrip );
@@ -3081,29 +3324,41 @@ function Viewport( editor ) {
 			textCornerGripLayer = document.createElement( 'div' );
 			textCornerGripLayer.className = 'oda-text-corner-grips';
 			textCornerGripLayer.style.cssText = 'position:absolute;inset:0;pointer-events:none;z-index:11;overflow:hidden;';
-			for ( let index = 0; index < 4; index ++ ) {
+			for ( let index = 0; index < 8; index ++ ) {
 				const marker = document.createElement( 'span' );
-				marker.className = 'oda-text-corner-grip';
+				marker.className = index < 4 ? 'oda-text-corner-grip' : 'oda-text-midpoint-grip';
 				marker.setAttribute( 'role', 'img' );
-				marker.setAttribute( 'aria-label', `Text corner ${ index + 1 }` );
-				marker.style.cssText = 'position:absolute;width:9px;height:9px;box-sizing:border-box;border:1px solid #bfe9ff;background:#269ed4;transform:translate(-50%,-50%);';
+				marker.setAttribute( 'aria-label', index < 4 ? `Text corner ${ index + 1 }` : `Text midpoint ${ index - 3 }` );
+				marker.dataset.snapType = index < 4 ? 'endpoint' : 'midpoint';
+				marker.style.cssText = 'position:absolute;display:grid;width:12px;height:12px;place-items:center;color:#bfe9ff;transform:translate(-50%,-50%);';
+				marker.innerHTML = `<svg viewBox="0 0 14 14" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round">${SNAP_GLYPHS[index < 4 ? 'endpoint' : 'midpoint']}</svg>`;
 				textCornerGripLayer.appendChild( marker );
 			}
 			container.dom.appendChild( textCornerGripLayer );
 		}
 		const rect = container.dom.getBoundingClientRect();
 		const [ first, second ] = points;
-		const corners = [ first.clone(), new THREE.Vector3( second.x, first.y, first.z ), second.clone(), new THREE.Vector3( first.x, first.y, second.z ) ];
+		const corners = drawingBoxCorners(first,second);
+		const textFrame = getTextBoxFrame( object );
+		if ( textFrame ) setTextBoxFrameVisibility( object, drawingEditMode || editor.textBoundsEditMode );
+		else if ( editor.textBoundsEditMode ) {
+			textBoundsFrame = new THREE.LineLoop( new THREE.BufferGeometry().setFromPoints( corners.map( point => object.localToWorld( point.clone() ) ) ), new THREE.LineBasicMaterial( { color: 0xff7a00, depthTest: false } ) );
+			textBoundsFrame.name = 'Text bounds resize frame'; textBoundsFrame.renderOrder = 1005; sceneHelpers.add( textBoundsFrame );
+		}
+		corners.push(...corners.map((point,index)=>point.clone().lerp(corners[(index+1)%4],0.5)));
 		for ( let index = 0; index < corners.length; index ++ ) {
-			const world = object.localToWorld( corners[ index ] );
+			const world = object.localToWorld( corners[ index ].clone() );
 			const pixel = projectDrawingWorld( world, drawingView() ), marker = textCornerGripLayer.children[ index ];
 			marker.style.display = pixel ? '' : 'none';
 			if ( pixel ) { marker.style.left = `${ pixel.x - rect.left }px`; marker.style.top = `${ pixel.y - rect.top }px`; }
-			marker.odaWorldPoint = world;
+			marker.odaWorldPoint = world; marker.odaGripIndex=index; marker.dataset.resize=String(editor.textBoundsEditMode);
 		}
+		if ( !type.includes('MTEXT') && !object.userData.odaEditorCreated ) { textWidthGrip.style.display = 'none'; return; }
 		const layout = textBoxLayout( object );
-		const local = layout.origin.clone().addScaledVector( layout.xAxis, layout.width ).addScaledVector( layout.downAxis, layout.height / 2 );
-		const projected = projectDrawingWorld( object.localToWorld( local ), drawingView() );
+		const local = layout ? layout.origin.clone().addScaledVector( layout.xAxis, layout.width ).addScaledVector( layout.downAxis, layout.height / 2 ) : corners[1].clone().lerp(corners[2],0.5);
+		textWidthGrip.odaGripIndex = corners.map((point,index)=>({index,distance:point.distanceToSquared(local)})).filter(entry=>entry.index>=4).sort((a,b)=>a.distance-b.distance)[0]?.index ?? 5;
+		textWidthGrip.odaWorldPoint=object.localToWorld(local);
+		const projected = projectDrawingWorld( textWidthGrip.odaWorldPoint, drawingView() );
 		if ( ! projected ) { textWidthGrip.style.display = 'none'; return; }
 		textWidthGrip.style.display = cadTransform ? 'none' : '';
 		textWidthGrip.style.left = `${ projected.x - rect.left }px`;
@@ -3214,9 +3469,10 @@ function Viewport( editor ) {
 		proxy.position.copy( bounds.getCenter( new THREE.Vector3() ) );
 		proxy.position.y = 0;
 		const nativeBaseMatrix = applyImportedTextProxyTransform( proxy, sources, rotation );
-		const localBounds = new THREE.Box3();
-		for ( const x of [ bounds.min.x, bounds.max.x ] ) for ( const z of [ bounds.min.z, bounds.max.z ] ) localBounds.expandByPoint( proxy.worldToLocal( new THREE.Vector3( x, 0, z ) ) );
-		proxy.userData.editData.points = [ new THREE.Vector3( localBounds.min.x, 0, localBounds.min.z ), new THREE.Vector3( localBounds.max.x, 0, localBounds.max.z ) ];
+		const localBounds = drawingLocalBounds( proxy, sources );
+		if ( ! localBounds ) throw new Error( 'Native text geometry bounds are unavailable.' );
+		const [ first, second ] = localBounds;
+		proxy.userData.editData.points = [ first, second ];
 		Object.assign( proxy.userData, {
 			fontFamily: proxy.userData.fontFamily || 'Arial',
 			textSize: proxy.userData.textSize || 2,
@@ -3230,15 +3486,28 @@ function Viewport( editor ) {
 		} );
 		proxy.userData.nativeTextStyle.nativeFontFallback = 'Arial';
 		proxy.name = descriptor.text;
-		const visibility = new SetDrawingVisibilityCommand( editor, sources.map( source => ( { object: source, before: isSelectionSourceVisible( source ), after: false } ) ) );
+		const visibility = new SetDrawingVisibilityCommand( editor, sources.map( source => ( { object: source, before: source.odaMergedRecord ? source.odaMergedRecord.visible : source.visible !== false, after: false } ) ) );
 		proxy.odaImportedTextEdit = { sources, visibility };
 		proxy.odaNativeTextPropertiesPreview = true;
 		scene.add( proxy );
 		editor.beginTextSnapBatch();
 		try { visibility.execute(); } finally { editor.endTextSnapBatch( { object: proxy } ); }
-		const transform = { position: proxy.position.clone(), quaternion: proxy.quaternion.clone(), scale: proxy.scale.clone() };
-		rebuildMarkupText( proxy, { ...proxy.userData, textSize: proxy.userData.textSize, color: proxy.userData.textColor, opacity: proxy.userData.textOpacity ?? 100, forceTextLayout: true } );
-		proxy.position.copy( transform.position ); proxy.quaternion.copy( transform.quaternion ); proxy.scale.copy( transform.scale ); proxy.updateMatrixWorld( true );
+		// Entering Properties or frame editing must retain the imported glyphs exactly.
+		proxy.updateMatrixWorld(true);
+		const inverse = proxy.matrixWorld.clone().invert();
+		for (const source of sources) {
+			source.updateWorldMatrix(true,false);
+			const child=source.clone(true), local=inverse.clone().multiply(source.matrixWorld);
+			child.visible=true;
+			const originals=[], clones=[];
+			source.traverse(object=>originals.push(object));
+			child.traverse(object=>clones.push(object));
+			for(let index=0;index<Math.min(originals.length,clones.length);index++) {
+				if(originals[index].odaMergedOriginalMaterial)clones[index].material=originals[index].odaMergedOriginalMaterial;
+			}
+			local.decompose(child.position,child.quaternion,child.scale);proxy.add(child);
+		}
+		proxy.updateMatrixWorld(true);
 		selectedObjects = [ proxy ];
 		editor.select( proxy );
 		signals.selectionSetChanged.dispatch( selectedObjects.slice() );
@@ -3268,43 +3537,7 @@ function Viewport( editor ) {
 		return true;
 	};
 
-	editor.applyNativeTextProperty = function ( object, key, value ) {
-		if ( ! object?.userData?.nativeTextSourceHandle || ! key ) throw new Error( 'Select native DWG text before editing its Properties.' );
-		const allowed = new Set( [ 'contents', 'styleName', 'annotative', 'attachment', 'direction', 'textHeight', 'rotation', 'lineSpacingFactor', 'lineSpacingDistance', 'lineSpacingStyle', 'backgroundMask', 'width', 'definedHeight', 'columnType', 'textFrame' ] );
-		if ( ! allowed.has( key ) ) throw new Error( `Unsupported MTEXT property: ${ key }` );
-		const before = { ...object.userData, nativeTextPropertyEdits: { ...( object.userData.nativeTextPropertyEdits || {} ) } };
-		const propertyEdits = { ...( object.userData.nativeTextPropertyEdits || {} ) };
-		if ( key === 'lineSpacingDistance' ) delete propertyEdits.lineSpacingFactor;
-		if ( key === 'lineSpacingFactor' ) delete propertyEdits.lineSpacingDistance;
-		propertyEdits[ key ] = value;
-		const after = { ...object.userData, nativeTextPropertyEdits: propertyEdits };
-		object.updateMatrixWorld( true );
-		const previousWorldMatrix = object.matrixWorld.clone();
-		if ( key === 'contents' ) {
-			after.text = String( value );
-			after.richText = normalizeRichText( { paragraphs: String( value ).split( '\n' ).map( text => ( { runs: [ { text } ] } ) ) }, { fontFamily: after.fontFamily, textSize: after.textSize, textColor: after.textColor, textAlign: after.textAlign, fontWeight: after.fontWeight, fontStyle: after.fontStyle } );
-		}
-		if ( key === 'textHeight' ) {
-			after.textSize = Number( value );
-			if ( after.richText?.paragraphs ) after.richText = { ...after.richText, paragraphs: after.richText.paragraphs.map( paragraph => ( { ...paragraph, runs: paragraph.runs.map( run => ( { ...run, textSize: Number( value ) } ) ) } ) ) };
-		}
-		if ( key === 'attachment' ) after.textAlign = [ 2, 5, 8 ].includes( Number( value ) ) ? 'center' : [ 3, 6, 9 ].includes( Number( value ) ) ? 'right' : 'left';
-		if ( key === 'width' ) {
-			if ( ! Number.isFinite( Number( value ) ) || Number( value ) < 0 ) throw new Error( 'Text width must be zero or greater.' );
-			after.nativeTextWidth = Number( value );
-			const points = before.editData.points.map( point => point.clone() );
-			const width = Math.max( Number( value ), 0.001 );
-			const layout = textBoxLayout( object );
-			const alignment = after.textAlign === 'center' ? 0.5 : after.textAlign === 'right' ? 1 : 0;
-			const origin = layout.origin.clone().addScaledVector( layout.xAxis, ( layout.width - width ) * alignment );
-			const end = origin.clone().addScaledVector( layout.xAxis, width ).addScaledVector( layout.downAxis, layout.height );
-			points[ 0 ].set( Math.min( origin.x, end.x ), 0, Math.min( origin.z, end.z ) );
-			points[ 1 ].set( Math.max( origin.x, end.x ), 0, Math.max( origin.z, end.z ) );
-			after.editData = { ...before.editData, points };
-		}
-		if ( key === 'rotation' ) after.textRotation = Number( value );
-		if ( key === 'styleName' ) after.nativeTextStyleName = String( value );
-		const command = new SetDrawingTextCommand( editor, object, before, after );
+	function executeNativeTextCommand(object,command) {
 		if ( object.odaNativeTextPropertiesPreview && object.odaImportedTextEdit ) {
 			const { sources, visibility } = object.odaImportedTextEdit;
 			editor.beginTextSnapBatch();
@@ -3320,7 +3553,56 @@ function Viewport( editor ) {
 		} else {
 			editor.execute( command );
 		}
-		if ( key === 'rotation' && object.userData.nativeTextBaseMatrix ) {
+		selectedObjects=[object];editor.select(object);
+		signals.selectionSetChanged.dispatch(selectedObjects.slice());
+		updateSelectionHighlight(selectedObjects);render();
+	}
+
+	editor.applyNativeTextProperty = function ( object, key, value, visual = null, framePoints = null, frameEdits = {} ) {
+		if ( ! object?.userData?.nativeTextSourceHandle || ! key ) throw new Error( 'Select native DWG text before editing its Properties.' );
+		const allowed = new Set( [ 'contents', 'styleName', 'annotative', 'attachment', 'direction', 'textHeight', 'rotation', 'lineSpacingFactor', 'lineSpacingDistance', 'lineSpacingStyle', 'backgroundMask', 'width', 'definedHeight', 'columnType', 'textFrame' ] );
+		if ( ! allowed.has( key ) ) throw new Error( `Unsupported MTEXT property: ${ key }` );
+		const before = { ...object.userData, nativeTextPropertyEdits: { ...( object.userData.nativeTextPropertyEdits || {} ) } };
+		const propertyEdits = { ...( object.userData.nativeTextPropertyEdits || {} ) };
+		if ( key === 'lineSpacingDistance' ) delete propertyEdits.lineSpacingFactor;
+		if ( key === 'lineSpacingFactor' ) delete propertyEdits.lineSpacingDistance;
+		propertyEdits[ key ] = value;
+		Object.assign(propertyEdits,frameEdits);
+		const after = { ...object.userData, nativeTextPropertyEdits: propertyEdits };
+		object.updateMatrixWorld( true );
+		const previousWorldMatrix = object.matrixWorld.clone();
+		if ( key === 'contents' ) {
+			after.text = String( value );
+			after.richText = normalizeRichText( { paragraphs: String( value ).split( '\n' ).map( text => ( { runs: [ { text } ] } ) ) }, { fontFamily: after.fontFamily, textSize: after.textSize, textColor: after.textColor, textAlign: after.textAlign, fontWeight: after.fontWeight, fontStyle: after.fontStyle } );
+		}
+		if ( key === 'textHeight' ) {
+			after.textSize = Number( value );
+			if ( after.richText?.paragraphs ) after.richText = { ...after.richText, paragraphs: after.richText.paragraphs.map( paragraph => ( { ...paragraph, runs: paragraph.runs.map( run => ( { ...run, textSize: Number( value ) } ) ) } ) ) };
+		}
+		if ( key === 'attachment' ) {
+			after.textAlign = [2,5,8].includes(Number(value)) ? 'center' : [3,6,9].includes(Number(value)) ? 'right' : 'left';
+			if(after.richText?.paragraphs)after.richText={...after.richText,paragraphs:after.richText.paragraphs.map(p=>({...p,align:after.textAlign}))};
+		}
+		if ( key === 'width' ) {
+			if ( ! Number.isFinite( Number( value ) ) || Number( value ) < 0 ) throw new Error( 'Text width must be zero or greater.' );
+			after.nativeTextWidth = Number( value );
+			const points = before.editData.points.map( point => point.clone() );
+			const width = Math.max( Number( value ), 0.001 );
+			const layout = textBoxLayout( object );
+			const alignment = after.textAlign === 'center' ? 0.5 : after.textAlign === 'right' ? 1 : 0;
+			const origin = layout.origin.clone().addScaledVector( layout.xAxis, ( layout.width - width ) * alignment );
+			const end = origin.clone().addScaledVector( layout.xAxis, width ).addScaledVector( layout.downAxis, layout.height );
+			points[ 0 ].set( Math.min( origin.x, end.x ), 0, Math.min( origin.z, end.z ) );
+			points[ 1 ].set( Math.max( origin.x, end.x ), 0, Math.max( origin.z, end.z ) );
+			after.editData = { ...before.editData, points };
+		}
+		if(visual && !framePoints){const bounds=drawingLocalBounds(visual);if(bounds)after.editData={...after.editData,points:bounds};}
+		if(framePoints){after.editData={...after.editData,points:framePoints.map(point=>point.clone())};after.nativeTextFrame=true;}
+		if ( key === 'rotation' ) after.textRotation = Number( value );
+		if ( key === 'styleName' ) after.nativeTextStyleName = String( value );
+		const command = new SetDrawingTextCommand( editor, object, before, after, visual );
+		executeNativeTextCommand(object,command);
+		if ( !visual && key === 'rotation' && object.userData.nativeTextBaseMatrix ) {
 			object.updateMatrixWorld( true );
 			const oldWorld = new THREE.Matrix4().fromArray( before.nativeTextBaseMatrix );
 			const previousDelta = previousWorldMatrix.multiply( oldWorld.invert() );
@@ -3362,6 +3644,7 @@ function Viewport( editor ) {
 		const group = new THREE.Group();
 		group.name = value;
 		group.userData.drawType = 'text';
+		group.userData.layerName = group.userData.drawingLayerName = drawingStyle.layerName || '0';
 		group.userData.text = value;
 		group.userData.color = 'ffffff';
 		group.userData.fontFamily = textStyle.fontFamily || 'Arial';
@@ -3488,6 +3771,25 @@ function Viewport( editor ) {
 			screenToWorld( finalLayout.canvasWidth, finalLayout.canvasHeight )
 		];
 		if ( corners.every( Boolean ) ) {
+			const bounds = new THREE.Box3().setFromPoints( [
+				new THREE.Vector3( Math.min( start.x, end.x ), 0, Math.min( start.z, end.z ) ),
+				new THREE.Vector3( Math.max( start.x, end.x ), 0, Math.max( start.z, end.z ) ),
+				...corners
+			] );
+			const expandedPoints = [
+				new THREE.Vector3( bounds.min.x, 0, bounds.min.z ),
+				new THREE.Vector3( bounds.max.x, 0, bounds.max.z )
+			];
+			group.userData.editData.points = expandedPoints;
+			group.userData.textBounds = {
+				minX: bounds.min.x, maxX: bounds.max.x, minZ: bounds.min.z, maxZ: bounds.max.z,
+				width: Math.max( bounds.max.x - bounds.min.x, 1 ), height: Math.max( bounds.max.z - bounds.min.z, 1 )
+			};
+			const frame = group.children.find( child => child.userData?.textBoxFrame );
+			if ( frame ) {
+				frame.geometry.dispose();
+				frame.geometry = new THREE.BufferGeometry().setFromPoints( getEditedGeometryPoints( 'textBox', expandedPoints ) );
+			}
 			const geometry = new THREE.BufferGeometry();
 			geometry.setAttribute( 'position', new THREE.Float32BufferAttribute( [
 				...corners[ 0 ].toArray(), ...corners[ 1 ].toArray(), ...corners[ 2 ].toArray(),
@@ -3558,7 +3860,7 @@ function Viewport( editor ) {
 		const group = new THREE.Group();
 		group.name = value;
 		const doc = normalizeRichText( style.richText, style );
-		group.userData = { drawType: 'text', text: value, richText: doc, fontFamily: style.fontFamily || 'Arial', fontWeight: style.fontWeight || 'normal', fontStyle: style.fontStyle || 'normal', fontUnderline: Boolean( style.fontUnderline ), textSize: style.textSize || 2, textColor: style.textColor || '#ffffff', textOpacity: style.textOpacity ?? 100, textAlign: style.textAlign || 'left', textRotation: style.textRotation || 0, editData: { points: [ start.clone(), end.clone() ], type: 'textBox' } };
+		group.userData = { drawType: 'text', layerName: drawingStyle.layerName || '0', drawingLayerName: drawingStyle.layerName || '0', text: value, richText: doc, fontFamily: style.fontFamily || 'Arial', fontWeight: style.fontWeight || 'normal', fontStyle: style.fontStyle || 'normal', fontUnderline: Boolean( style.fontUnderline ), textSize: style.textSize || 2, textColor: style.textColor || '#ffffff', textOpacity: style.textOpacity ?? 100, textAlign: style.textAlign || 'left', textRotation: style.textRotation || 0, editData: { points: [ start.clone(), end.clone() ], type: 'textBox' } };
 		const bounds = getTextBoxScreenBounds( start, end );
 		const screenToWorld = ( x, y ) => getRawDrawingPointFromScreen( bounds.rect.left + bounds.left + x, bounds.rect.top + bounds.top + y );
 		const origin = screenToWorld( 0, 0 );
@@ -3616,11 +3918,28 @@ function Viewport( editor ) {
 		const points = object.userData.editData?.points;
 		if ( ! points || points.length < 2 ) return null;
 		const saved = object.userData.richTextLayout;
-		const xAxis = saved?.xAxis ? new THREE.Vector3( saved.xAxis.x, saved.xAxis.y || 0, saved.xAxis.z ) : new THREE.Vector3( -1, 0, 0 );
-		const downAxis = saved?.downAxis ? new THREE.Vector3( saved.downAxis.x, saved.downAxis.y || 0, saved.downAxis.z ) : new THREE.Vector3( 0, 0, -1 );
+		const xAxis = saved?.xAxis ? new THREE.Vector3( saved.xAxis.x, saved.xAxis.y || 0, saved.xAxis.z ).normalize() : new THREE.Vector3( -1, 0, 0 );
+		const downAxis = saved?.downAxis ? new THREE.Vector3( saved.downAxis.x, saved.downAxis.y || 0, saved.downAxis.z ).normalize() : new THREE.Vector3( 0, 0, -1 );
 		const minX = Math.min( points[ 0 ].x, points[ 1 ].x ), maxX = Math.max( points[ 0 ].x, points[ 1 ].x );
 		const minZ = Math.min( points[ 0 ].z, points[ 1 ].z ), maxZ = Math.max( points[ 0 ].z, points[ 1 ].z );
-		return { origin: new THREE.Vector3( xAxis.x < 0 ? maxX : minX, 0, downAxis.z < 0 ? maxZ : minZ ), xAxis, downAxis, width: maxX - minX, height: maxZ - minZ, padding: saved?.padding ?? 0 };
+		const corners = [
+			new THREE.Vector3( minX, 0, minZ ), new THREE.Vector3( minX, 0, maxZ ),
+			new THREE.Vector3( maxX, 0, minZ ), new THREE.Vector3( maxX, 0, maxZ )
+		];
+		const xValues = corners.map( point => point.dot( xAxis ) );
+		const downValues = corners.map( point => point.dot( downAxis ) );
+		const minLayoutX = Math.min( ...xValues ), maxLayoutX = Math.max( ...xValues );
+		const minLayoutDown = Math.min( ...downValues ), maxLayoutDown = Math.max( ...downValues );
+		const originIndex = corners.reduce( ( best, point, index ) => {
+			const score = ( xValues[ index ] - minLayoutX ) ** 2 + ( downValues[ index ] - minLayoutDown ) ** 2;
+			return score < best.score ? { index, score } : best;
+		}, { index: 0, score: Infinity } ).index;
+		return {
+			origin: corners[ originIndex ], xAxis, downAxis,
+			width: maxLayoutX - minLayoutX,
+			height: maxLayoutDown - minLayoutDown,
+			padding: saved?.padding ?? 0
+		};
 	}
 
 	function rebuildMarkupText( target, style ) {
@@ -4801,8 +5120,8 @@ function Viewport( editor ) {
 			root.updateWorldMatrix( true, false );
 			const bounds = new THREE.Box3().setFromObject( root );
 			if ( bounds.isEmpty() ) continue;
-			const isMarkupText = root.userData?.drawType === 'text' && root.children?.some( child => child.userData?.textBoxFrame );
-			if ( isMarkupText || root.userData?.cadText ) continue;
+			const isMarkupText = root.userData?.drawType === 'text' && root.userData?.editData?.type === 'textBox';
+			if ( isMarkupText ) continue;
 			const helper = new THREE.Box3Helper( bounds, 0xff7a00 );
 			helper.userData.disposeGeometry = true;
 			helper.userData.disposeMaterial = true;
@@ -4866,34 +5185,7 @@ function Viewport( editor ) {
 					continue;
 				}
 				if ( source.userData?.textBoxFrame ) continue;
-				if ( source.userData?.cadTextRaster && source.material?.map?.image ) {
-					if ( ! isSelectionSourceVisible( source ) ) continue;
-					let geometry = source.userData.cadGlyphOutline;
-					if ( ! geometry ) {
-						const canvas = source.material.map.image, context = canvas.getContext( '2d' );
-						const { width, height } = canvas, pixels = context.getImageData( 0, 0, width, height ).data;
-						const { pixelScale } = source.userData.cadTextRaster, positions = [];
-						// The editor may rebase a mesh around its center while preserving
-						// its world appearance. Use the current plane bounds for the mask.
-						source.geometry.computeBoundingBox();
-						const left = source.geometry.boundingBox.min.x, top = source.geometry.boundingBox.max.y;
-						const ink = ( x, y ) => x >= 0 && y >= 0 && x < width && y < height && pixels[ ( y * width + x ) * 4 + 3 ] >= 128;
-						const edge = ( x, y, X, Y ) => positions.push( left + x / pixelScale, top - y / pixelScale, 0, left + X / pixelScale, top - Y / pixelScale, 0 );
-						for ( let y = 0; y < height; y ++ ) for ( let x = 0; x < width; x ++ ) if ( ink( x, y ) ) {
-							if ( ! ink( x, y - 1 ) ) edge( x, y, x + 1, y );
-							if ( ! ink( x, y + 1 ) ) edge( x, y + 1, x + 1, y + 1 );
-							if ( ! ink( x - 1, y ) ) edge( x, y, x, y + 1 );
-							if ( ! ink( x + 1, y ) ) edge( x + 1, y, x + 1, y + 1 );
-						}
-						geometry = new THREE.BufferGeometry(); geometry.setAttribute( 'position', new THREE.Float32BufferAttribute( positions, 3 ) );
-						source.userData.cadGlyphOutline = geometry;
-					}
-					const material = new THREE.LineBasicMaterial( { color: 0xff7a00, depthTest: false, depthWrite: false, toneMapped: false } );
-					const overlay = new THREE.LineSegments( geometry, material ); overlay.userData.disposeMaterial = true;
-					addSelectionOverlay( source, overlay ); overlay.renderOrder = 1002;
-					continue;
-				}
-				if ( source.userData?.markupTextOutline ) {
+				if ( source.userData?.markupTextOutline && !source.userData.textFrameGlyph ) {
 					if ( isSelectionSourceVisible( source ) ) {
 						const material = new THREE.MeshBasicMaterial( { map: source.material.map, color: 0xff7a00, transparent: true, opacity: 0.9, depthTest: false, depthWrite: false, side: THREE.DoubleSide, toneMapped: false } );
 						const overlay = new THREE.Mesh( source.geometry, material );
@@ -4941,7 +5233,6 @@ function Viewport( editor ) {
 				for ( let current = fragment; ! belongsToRoot && current && current !== scene; current = current.parent ) belongsToRoot = current === root;
 			}
 			if ( ! belongsToRoot ) continue;
-			if ( source.userData?.cadTextRaster && overlay.isLineSegments ) continue;
 			if ( source.userData?.markupTextOutline && overlay.isMesh ) { overlay.geometry = source.geometry; continue; }
 			const geometry = source.isMesh ? getSelectionEdgeGeometry( source ) : getWebViewerLineGeometry( source );
 			if ( geometry ) overlay.geometry = geometry;
@@ -5237,7 +5528,7 @@ function Viewport( editor ) {
 	function hasTrimTextMetadata( object ) {
 		if ( object?.userData?.odaDrawingRole ) return object.userData.odaDrawingRole === 'text';
 		const entityType = String( object?.userData?.entityType || object?.userData?.type || '' ).toUpperCase();
-		return object?.userData?.drawType === 'text' || typeof object?.userData?.text === 'string' || entityType === 'TEXT' || entityType === 'MTEXT' || /(^|[^A-Z])(M?TEXT|ANNOTATION)([^A-Z]|$)/i.test( object?.name || '' );
+		return object?.userData?.drawType === 'text' || typeof object?.userData?.text === 'string' || [ 'TEXT', 'MTEXT', 'ACDBTEXT', 'ACDBMTEXT' ].includes(entityType) || /(^|[^A-Z])(M?TEXT|ANNOTATION)([^A-Z]|$)/i.test( object?.name || '' );
 	}
 
 	function getDrawingLayerForObject( object ) {
@@ -5976,6 +6267,9 @@ function Viewport( editor ) {
 
 	function getBoxSelectionObjects( start, end, polygon = null, gesture = null ) {
 		const queryVersion = gesture ? ( gesture.queryVersion = ( gesture.queryVersion || 0 ) + 1 ) : 0;
+		const mode = gesture?.mode || ( start.x <= end.x ? 'window' : 'crossing' );
+		const projectionRevision = `${ cameraRevision }:${ viewportRevision }`;
+		if ( gesture && gesture.projectionRevision !== projectionRevision ) { gesture.projections = new Map(); gesture.projectionRevision = projectionRevision; }
 		const minX = Math.min( start.x, end.x );
 		const maxX = Math.max( start.x, end.x );
 		const minY = Math.min( start.y, end.y );
@@ -6007,7 +6301,6 @@ function Viewport( editor ) {
 						seen.add( selectable );
 						const fragments = getSelectionObjects( selectable );
 						for ( const fragment of fragments ) seen.add( fragment );
-						const mode = gesture?.mode || ( start.x <= end.x ? 'window' : 'crossing' );
 						const rect = { minX, minY, maxX, maxY };
 						const matches = fragments.map( fragment => {
 							let projection = gesture?.projections.get( fragment );
@@ -6044,18 +6337,11 @@ function Viewport( editor ) {
 			const uv = texture.transformUv( hit.uv.clone() );
 			const x = Math.min( textCanvas.width - 1, Math.floor( uv.x * textCanvas.width ) );
 			const y = Math.min( textCanvas.height - 1, Math.floor( uv.y * textCanvas.height ) );
-			const context = textCanvas.getContext( '2d' );
-			if ( context.getImageData( x, y, 1, 1 ).data[ 3 ] >= 16 ) return 0;
-			// Browser mouse input is rounded to CSS pixels. Keep a small glyph
-			// aperture so a subpixel antialiased stroke remains selectable after
-			// rasterization, while blank parts of the paragraph box stay empty.
 			const bounds = getProjectedBounds( object ), rect = container.dom.getBoundingClientRect();
-			const rx = Math.min( 8, Math.max( 1, Math.ceil( 2 * textCanvas.width / Math.max( 1, ( bounds.maxX - bounds.minX ) * rect.width ) ) ) );
-			const ry = Math.min( 8, Math.max( 1, Math.ceil( 2 * textCanvas.height / Math.max( 1, ( bounds.maxY - bounds.minY ) * rect.height ) ) ) );
-			const left = Math.max( 0, x - rx ), top = Math.max( 0, y - ry );
-			const pixels = context.getImageData( left, top, Math.min( textCanvas.width - left, rx * 2 + 1 ), Math.min( textCanvas.height - top, ry * 2 + 1 ) ).data;
-			for ( let index = 3; index < pixels.length; index += 4 ) if ( pixels[ index ] >= 16 ) return 0;
-			return null;
+			return hasOpaqueTextPixel( textCanvas, x, y, {
+				width: ( bounds.maxX - bounds.minX ) * rect.width,
+				height: ( bounds.maxY - bounds.minY ) * rect.height
+			} ) ? 0 : null;
 		}
 
 		const position = object.geometry?.getAttribute( 'position' );
@@ -6253,15 +6539,11 @@ function Viewport( editor ) {
 		if ( event.buttons & 4 ) return;
 		const g = selectionGesture;
 		const point = { x: event.clientX, y: event.clientY };
-		if ( ! g.modeLocked && Math.abs( point.x - g.start.x ) >= 4 ) {
-			g.mode = point.x < g.start.x ? 'crossing' : 'window';
-			g.modeLocked = true;
-		}
+		const mode = lockSelectionMode( g.start, point, g.modeLocked ? g.mode : null );
+		if ( mode ) { g.mode = mode; g.modeLocked = true; }
 		if ( g.kind === 'pending' ) {
 			if ( Math.hypot( point.x - g.start.x, point.y - g.start.y ) < 4 ) return;
 			if ( ! ( event.buttons & 1 ) ) return;
-			g.mode = point.x < g.start.x ? 'crossing' : 'window';
-			g.modeLocked = true;
 			g.kind = 'lasso';
 			selectionBoxElement.remove();
 			selectionBoxElement = document.createElementNS( 'http://www.w3.org/2000/svg', 'svg' );
@@ -6325,11 +6607,9 @@ function Viewport( editor ) {
 		if ( ! selectionGesture ) return false;
 		if ( selectionGesture.kind === 'pending' ) {
 			const gesture = selectionGesture;
-			if ( Math.hypot( event.clientX - gesture.start.x, event.clientY - gesture.start.y ) >= 4 ) {
-				gesture.mode = event.clientX < gesture.start.x ? 'crossing' : 'window';
-				gesture.modeLocked = true;
-			}
-			gesture.kind = 'box'; updateSelectionBox( event ); return true;
+			const mode = lockSelectionMode( gesture.start, { x: event.clientX, y: event.clientY }, gesture.modeLocked ? gesture.mode : null );
+			if ( mode ) { gesture.mode = mode; gesture.modeLocked = true; }
+			gesture.kind = 'box'; controls.enabled = true; updateSelectionBox( event ); return true;
 		}
 		updateSelectionBox( event );
 		const gesture = selectionGesture;
@@ -6354,7 +6634,7 @@ function Viewport( editor ) {
 	editor.cancelGizmoPreview = cancelGizmoPreview;
 	const cancelPointerInteraction = () => { consumeSnapOverride(); cancelSelectionGesture(); cancelGizmoPreview(); editor.cancelCadTransform(); editor.cancelNativeGeometryEdit(); clearClipboardPreview(); updateSelectionHighlight( selectedObjects ); };
 	window.addEventListener( 'blur', cancelPointerInteraction );
-	editor.disposeViewportInteractions = () => { window.removeEventListener( 'blur', cancelPointerInteraction ); cancelSelectionGesture(); cancelGizmoPreview(); editor.cancelCadTransform(); editor.cancelNativeGeometryEdit(); clearClipboardPreview(); };
+	editor.disposeViewportInteractions = () => { viewportDisposed = true; snapBuildController?.abort(); for(const resolve of snapReadyWaiters.splice(0))resolve(false); window.removeEventListener( 'blur', cancelPointerInteraction ); cancelSelectionGesture(); cancelGizmoPreview(); editor.cancelCadTransform(); editor.cancelNativeGeometryEdit(); clearClipboardPreview(); };
 	function cancelGizmoPreview() {
 		if ( ! multiTransformSnapshot ) return false;
 		const snapshots = multiTransformSnapshot.targets;
@@ -6431,7 +6711,8 @@ function Viewport( editor ) {
 		if ( clipboardPreview ) { commitClipboardPreview( event ); event.preventDefault(); return; }
 		if ( selectionGesture?.kind === 'box' ) { finishSelectionBox( event ); event.preventDefault(); return; }
 		const textCorner = ! cadTransform && textCornerGripLayer && [ ...textCornerGripLayer.children ].find( marker => { const rect = marker.getBoundingClientRect(); return marker.style.display !== 'none' && Math.hypot( event.clientX - rect.left - rect.width / 2, event.clientY - rect.top - rect.height / 2 ) < 8; } );
-		const gripPoint = ! event.shiftKey && ( textCorner?.odaWorldPoint || getSelectionCenterHit( event ) || getSelectedSourceSnapGripHit( event ) );
+		if(textCorner && editor.textBoundsEditMode){startTextBoundsResize(event,textCorner.odaGripIndex);event.preventDefault();return;}
+		const gripPoint = ! event.shiftKey && ( textCorner?.odaWorldPoint || getSelectedSourceSnapGripHit( event ) || getSelectionCenterHit( event ) );
 		if ( gripPoint ) {
 			if ( ! startSelectionGripMove( gripPoint ) ) transformPrompt( 'Selection is locked or hidden' );
 			event.preventDefault(); return;
@@ -7220,7 +7501,7 @@ function Viewport( editor ) {
 	container.dom.addEventListener( 'mouseleave', function () {
 		selectionCursor.style.display = 'none';
 		eraserCursor.style.display = 'none';
-		clearSnapPreview();
+		clearSnapPreview(true);
 		if ( renderer ) renderer.domElement.style.cursor = '';
 	} );
 
@@ -7257,6 +7538,7 @@ function Viewport( editor ) {
 			refreshSelectionCenter(); render();
 			return;
 		}
+		snapBuildController?.abort();
 		objectSnapPointsDirty = true;
 		// Prepared snaps are source-local and remain exact across rigid transforms.
 		// Keep the upload-time cache so a Move rebuild does not rescan every vertex
@@ -7419,7 +7701,7 @@ function Viewport( editor ) {
 		const entityType = String( root.userData.entityType || root.userData.type || '' ).toUpperCase();
 		let hasSprite = false;
 		root.traverse( object => { if ( object.isSprite ) hasSprite = true; } );
-		const isTextObject = root.userData.drawType === 'text' || typeof root.userData.text === 'string' || entityType === 'TEXT' || entityType === 'MTEXT' || /(^|[^A-Z])(M?TEXT|ANNOTATION)([^A-Z]|$)/i.test( root.name || '' ) || ( ! root.userData.drawType && hasSprite );
+		const isTextObject = root.userData.drawType === 'text' || typeof root.userData.text === 'string' || [ 'TEXT', 'MTEXT', 'ACDBTEXT', 'ACDBMTEXT' ].includes(entityType) || /(^|[^A-Z])(M?TEXT|ANNOTATION)([^A-Z]|$)/i.test( root.name || '' ) || ( ! root.userData.drawType && hasSprite );
 		const textLayoutChanged = isTextObject && (
 			style.forceTextLayout ||
 			( style.textSize !== undefined && Number( style.textSize ) !== Number( root.userData.textSize || 2 ) ) ||
@@ -7653,6 +7935,7 @@ function Viewport( editor ) {
 
 	signals.objectSelected.add( function ( object ) {
 
+		if(activeEdit?.textBoxResize && activeEdit.object!==object)cancelTextWidthHandle();
 		if ( object === null ) selectedObjects = [];
 		else if ( ! selectedObjects.includes( object ) ) selectedObjects = [ object ];
 		if ( drawingEditMode && object && ( ! drawingEditSnapshot || ! drawingEditSnapshot.some( entry => entry.root === object ) ) ) {
@@ -7668,7 +7951,7 @@ function Viewport( editor ) {
 
 		if ( object !== null && object !== scene && object !== camera ) {
 			if ( drawingEditMode ) ensureEditHandles( object );
-			centerObjectPivot( object );
+			// Selection is read-only. Transform sessions own their explicit pivot.
 			if ( isEditableTextDrawingObject( object ) && object.userData.editData?.type === 'textBox' && ! textInput ) {
 				if ( ! editHandles.some( handle => handle.userData.editObject === object ) ) rebuildEditHandles( object );
 				setTextBoxFrameVisibility( object, drawingEditMode );

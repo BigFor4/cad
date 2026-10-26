@@ -275,6 +275,7 @@ export async function readLocalDwgScene ({ Module, appCore, pDb }, filename, app
     let slice = performance.now()
     for (let index = 0; index < entities.length; index++) {
       const { entity, handle, visibility } = entities[index], entry = appearance.entries[handle]
+      if (!entry) continue
       if (Number(visibility?.value ?? visibility) !== 0) { scene.userData.dwgUnrenderedNativeHandles.push(handle); continue }
       entity.setVisibility(0, false)
       try {

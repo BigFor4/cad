@@ -13,13 +13,17 @@ export function richTextValue (doc) { return doc.paragraphs.map(p=>p.runs.map(r=
 export function plainRichText (text, defaults = {}) { return normalizeRichText({paragraphs:String(text).split('\n').map(text=>({runs:[{text}]}))},defaults) }
 
 // A single layout supplies both canvas rendering and PDF/DWG run positions.
-export function layoutRichText (doc, width, measure) {
+export function layoutRichText (doc, width, measure, { breakLongWords = true } = {}) {
   const result=[]; let y=0
   for (const paragraph of doc.paragraphs) {
     let runs=[], used=0, maxHeight=0
     const flush = (last = false) => {
+      if (!breakLongWords) while(runs.length && /\s$/.test(runs.at(-1).text)) {
+        const lastRun=runs.at(-1),text=lastRun.text.trimEnd(),removed=measure(lastRun.text,lastRun)-measure(text,lastRun)
+        used-=removed;lastRun.width-=removed;lastRun.text=text;if(!text)runs.pop()
+      }
       const height=maxHeight || paragraph.runs[0]?.textSize || 2
-      const free=Math.max(0,width-used), align=paragraph.align
+      const free=breakLongWords?Math.max(0,width-used):width-used, align=paragraph.align
       const spaces=align==='justify' && !last ? runs.reduce((n,r)=>n+(r.text.match(/ /g)||[]).length,0) : 0
       let x=align==='center' ? free/2 : align==='right' ? free : 0
       for(const run of runs) {
@@ -30,8 +34,9 @@ export function layoutRichText (doc, width, measure) {
     }
     const append = (text,run) => {
       const w=measure(text,run)
+      if(!breakLongWords && /^\s+$/.test(text) && (!used || used+w>width))return
       if(used+w>width && used>0) flush()
-      if(w>width && text.length>1) {for(const char of Array.from(text)) append(char,run);return}
+      if(breakLongWords && w>width && text.length>1) {for(const char of Array.from(text)) append(char,run);return}
       // Retain a separate space when justifying, so PDF follows the canvas.
       const previous=runs.at(-1)
       if(previous && paragraph.align!=='justify' && JSON.stringify({...previous,text:undefined,width:undefined})===JSON.stringify({...run,text:undefined})) {previous.text+=text;previous.width+=w}

@@ -1,0 +1,885 @@
+{
+  "date": "2026-10-25",
+  "scope": "31 actual corpus files; authenticated upload/verify/convert/poll/report through Docker account API; read/display subset, NOT full CAD fidelity",
+  "complete": false,
+  "autocadComparisonVerified": false,
+  "drawingFiles": 31,
+  "successfulDisplayConversions": 31,
+  "originalsUnchanged": true,
+  "initialDwfLinuxFailure": "DWF_NO_2D_SHEETS; ZIP resource paths normalized; final Docker retest succeeded",
+  "evidenceSources": [
+    "out/corpus-read-all-api.json",
+    "out/corpus-read-all-final-retests.json"
+  ],
+  "files": [
+    {
+      "path": "E1 - Standard/architectural_-_annotation_scaling_and_multileaders.dwg",
+      "formatForm": "DWG",
+      "bytes": 188992,
+      "sha256": "0e74f0aa84b1323c922345f067739c42ee26213dea010b407b87a94212271654",
+      "conversions": [
+        {
+          "formatTo": "THREEJSVIEW",
+          "jobId": "c48963bf7ae34e8ab4efa9778ea7a8cf",
+          "status": "succeeded",
+          "export": {
+            "profile": "diagnostic-display-0.3",
+            "renderObjects": 1654,
+            "snapEntities": 1468,
+            "embeddedFonts": 1,
+            "fontResourceOmissions": {},
+            "issues": [
+              "FONT_SUBSTITUTED",
+              "STACKED_TEXT_APPROXIMATED"
+            ]
+          },
+          "unsupported": {
+            "MULTILEADER": 36
+          }
+        }
+      ],
+      "sourceUnchanged": true,
+      "seconds": 2.16
+    },
+    {
+      "path": "E1 - Standard/architectural_example-imperial.dwg",
+      "formatForm": "DWG",
+      "bytes": 148638,
+      "sha256": "52d14a7bdb946099d3cf16fd276d19bd8924348fd02b2ddd0003cd4f6b34cce7",
+      "conversions": [
+        {
+          "formatTo": "THREEJSVIEW",
+          "jobId": "67836c72c47a4dbfbd05c91a6b7b09a1",
+          "status": "succeeded",
+          "export": {
+            "profile": "diagnostic-display-0.3",
+            "renderObjects": 90,
+            "snapEntities": 102,
+            "embeddedFonts": 0,
+            "fontResourceOmissions": {},
+            "issues": []
+          },
+          "unsupported": {
+            "DIMENSION_LINEAR": 14
+          }
+        }
+      ],
+      "sourceUnchanged": true,
+      "seconds": 1.09
+    },
+    {
+      "path": "E1 - Standard/blocks_and_tables.dwf",
+      "formatForm": "DWF",
+      "bytes": 101370,
+      "sha256": "f74eb5c4a5d1cd6f0f3dd6e7e95e9475ff63680981d5a0ce390e8fd283ef771b",
+      "conversions": [
+        {
+          "formatTo": "THREEJSVIEW",
+          "jobId": "7145f403678e42258c2517a62648523a",
+          "status": "succeeded",
+          "export": {
+            "profile": "diagnostic-display-0.3",
+            "renderObjects": 9404,
+            "snapEntities": 0,
+            "embeddedFonts": 2,
+            "fontResourceOmissions": {},
+            "issues": [
+              "FONT_SUBSTITUTED"
+            ]
+          },
+          "unsupported": {},
+          "savedArtifact": "out/corpus-exports/blocks_and_tables.dwf.threejsview"
+        }
+      ],
+      "sourceUnchanged": true,
+      "seconds": 3.77
+    },
+    {
+      "path": "E1 - Standard/blocks_and_tables_-_imperial.dwg",
+      "formatForm": "DWG",
+      "bytes": 227008,
+      "sha256": "3c95e8a82d5c8c251483fabc61efa8ca904f4e4bc8c2fce4786d74e812284d07",
+      "conversions": [
+        {
+          "formatTo": "THREEJSVIEW",
+          "jobId": "0d5d609e1cee40f7bbdd6e5faba8333e",
+          "status": "succeeded",
+          "export": {
+            "profile": "diagnostic-display-0.3",
+            "renderObjects": 1634,
+            "snapEntities": 1814,
+            "embeddedFonts": 1,
+            "fontResourceOmissions": {},
+            "issues": [
+              "FONT_SUBSTITUTED",
+              "TEXT_DECORATION_NOT_RENDERED",
+              "TEXT_OBLIQUE_NOT_RENDERED"
+            ]
+          },
+          "unsupported": {}
+        }
+      ],
+      "sourceUnchanged": true,
+      "seconds": 2.13
+    },
+    {
+      "path": "E1 - Standard/blocks_and_tables_-_metric.dwg",
+      "formatForm": "DWG",
+      "bytes": 258848,
+      "sha256": "7d5507da05fb70ba55875d99e676524ca2caa0ed7a5582ad130c3c06e8d925f1",
+      "conversions": [
+        {
+          "formatTo": "THREEJSVIEW",
+          "jobId": "968af6c5b3344ad398195e91e6febcd7",
+          "status": "succeeded",
+          "export": {
+            "profile": "diagnostic-display-0.3",
+            "renderObjects": 1983,
+            "snapEntities": 2158,
+            "embeddedFonts": 1,
+            "fontResourceOmissions": {},
+            "issues": [
+              "FONT_SUBSTITUTED",
+              "TEXT_DECORATION_NOT_RENDERED"
+            ]
+          },
+          "unsupported": {}
+        }
+      ],
+      "sourceUnchanged": true,
+      "seconds": 2.1
+    },
+    {
+      "path": "E1 - Standard/civil_example-imperial.dwg",
+      "formatForm": "DWG",
+      "bytes": 169592,
+      "sha256": "45b419d0c7382eb271079b80c3237a52183f4fa09e7b495c3d7a65c6baa927dc",
+      "conversions": [
+        {
+          "formatTo": "THREEJSVIEW",
+          "jobId": "32ac673ce897476e9ba68608d6aa1c58",
+          "status": "succeeded",
+          "export": {
+            "profile": "diagnostic-display-0.3",
+            "renderObjects": 26,
+            "snapEntities": 27,
+            "embeddedFonts": 0,
+            "fontResourceOmissions": {},
+            "issues": []
+          },
+          "unsupported": {
+            "DIMENSION_LINEAR": 13
+          }
+        }
+      ],
+      "sourceUnchanged": true,
+      "seconds": 1.59
+    },
+    {
+      "path": "E1 - Standard/colorwh.dwg",
+      "formatForm": "DWG",
+      "bytes": 1786976,
+      "sha256": "7c70a76ce00647770b5026727fd0156a94a11d456db47db97d0bdf5a81acc344",
+      "conversions": [
+        {
+          "formatTo": "THREEJSVIEW",
+          "jobId": "864bc46f869d4e3698029df560e34734",
+          "status": "succeeded",
+          "export": {
+            "profile": "diagnostic-display-0.3",
+            "renderObjects": 36367,
+            "snapEntities": 272,
+            "embeddedFonts": 0,
+            "fontResourceOmissions": {},
+            "issues": []
+          },
+          "unsupported": {}
+        }
+      ],
+      "sourceUnchanged": true,
+      "seconds": 8.3
+    },
+    {
+      "path": "E1 - Standard/E1 - Standard/23-1210/PLAN - SITE.dwg",
+      "formatForm": "DWG",
+      "bytes": 1644371,
+      "sha256": "0466f66153a24cda4dcd021b51fa972db3bee5c2652b2a7edaf244f36ae70305",
+      "conversions": [
+        {
+          "formatTo": "THREEJSVIEW",
+          "jobId": "cb5c37bd112c4918857b8b7b1469cc3a",
+          "status": "succeeded",
+          "export": {
+            "profile": "diagnostic-display-0.3",
+            "renderObjects": 17073,
+            "snapEntities": 17090,
+            "embeddedFonts": 1,
+            "fontResourceOmissions": {},
+            "issues": [
+              "FONT_SUBSTITUTED"
+            ]
+          },
+          "unsupported": {
+            "SPLINE": 70
+          }
+        }
+      ],
+      "sourceUnchanged": true,
+      "seconds": 7.29
+    },
+    {
+      "path": "E1 - Standard/E1 - Standard/23-1210/PLAN.dwg",
+      "formatForm": "DWG",
+      "bytes": 1436783,
+      "sha256": "0f4b4729fa55551ead90c617af131d4b8f31c2af8b993c9b0efe847e3769be4a",
+      "conversions": [
+        {
+          "formatTo": "THREEJSVIEW",
+          "jobId": "24ddb1a4d9c34d12b54b5490b23177da",
+          "status": "succeeded",
+          "export": {
+            "profile": "diagnostic-display-0.3",
+            "renderObjects": 26153,
+            "snapEntities": 26138,
+            "embeddedFonts": 1,
+            "fontResourceOmissions": {},
+            "issues": [
+              "FONT_SUBSTITUTED"
+            ]
+          },
+          "unsupported": {
+            "SPLINE": 118
+          }
+        }
+      ],
+      "sourceUnchanged": true,
+      "seconds": 8.81
+    },
+    {
+      "path": "E1 - Standard/E1 - Standard/23-1210/TITLE.dwg",
+      "formatForm": "DWG",
+      "bytes": 161446,
+      "sha256": "6346359ae5e2a88ba959ddbb7f88f56d300f7c18d739a4834c026ca912740efc",
+      "conversions": [
+        {
+          "formatTo": "THREEJSVIEW",
+          "jobId": "4a3ab8d2611b483da6548233164fb557",
+          "status": "succeeded",
+          "export": {
+            "profile": "diagnostic-display-0.3",
+            "renderObjects": 88,
+            "snapEntities": 85,
+            "embeddedFonts": 3,
+            "fontResourceOmissions": {},
+            "issues": [
+              "FONT_SUBSTITUTED"
+            ]
+          },
+          "unsupported": {
+            "HATCH": 3
+          }
+        }
+      ],
+      "sourceUnchanged": true,
+      "seconds": 1.65
+    },
+    {
+      "path": "E1 - Standard/E1 - Standard/E1.dwg",
+      "formatForm": "DWG",
+      "bytes": 282804,
+      "sha256": "9bf6cc4b64df3200d8c64b7c5f901b358879fba6b0f5ab60afe5c2547cc56c7c",
+      "conversions": [
+        {
+          "formatTo": "THREEJSVIEW",
+          "jobId": "4e86a417e81f46159513b8967445755b",
+          "status": "succeeded",
+          "export": {
+            "profile": "diagnostic-display-0.3",
+            "renderObjects": 243,
+            "snapEntities": 277,
+            "embeddedFonts": 1,
+            "fontResourceOmissions": {},
+            "issues": [
+              "FONT_SUBSTITUTED",
+              "INLINE_TEXT_COLOR_NOT_RENDERED",
+              "MISSING_GLYPH",
+              "STACKED_TEXT_APPROXIMATED",
+              "TEXT_DECORATION_NOT_RENDERED",
+              "TEXT_OBLIQUE_NOT_RENDERED",
+              "TEXT_PARAGRAPH_FEATURE_UNSUPPORTED"
+            ]
+          },
+          "unsupported": {}
+        }
+      ],
+      "sourceUnchanged": true,
+      "seconds": 2.2
+    },
+    {
+      "path": "E1 - Standard/E1 - Standard/E2.dwg",
+      "formatForm": "DWG",
+      "bytes": 241439,
+      "sha256": "766396c219e02dbb31754edb3033d64758668e128a2ed56ac276a1afaede8661",
+      "conversions": [
+        {
+          "formatTo": "THREEJSVIEW",
+          "jobId": "6beb23f464f34cf3b9d44f41b378a5d0",
+          "status": "succeeded",
+          "export": {
+            "profile": "diagnostic-display-0.3",
+            "renderObjects": 721,
+            "snapEntities": 736,
+            "embeddedFonts": 1,
+            "fontResourceOmissions": {},
+            "issues": [
+              "FONT_SUBSTITUTED",
+              "INLINE_TEXT_COLOR_NOT_RENDERED",
+              "MISSING_GLYPH",
+              "TEXT_PARAGRAPH_FEATURE_UNSUPPORTED"
+            ]
+          },
+          "unsupported": {}
+        }
+      ],
+      "sourceUnchanged": true,
+      "seconds": 2.19
+    },
+    {
+      "path": "E1 - Standard/E1 - Standard/E3.dwg",
+      "formatForm": "DWG",
+      "bytes": 334991,
+      "sha256": "db8a386f2ca0734745c0d0f3bcda85949333a9928b1424c1c82fa9262f075646",
+      "conversions": [
+        {
+          "formatTo": "THREEJSVIEW",
+          "jobId": "fe6341f8bdb74e8da26bcb202d841575",
+          "status": "succeeded",
+          "export": {
+            "profile": "diagnostic-display-0.3",
+            "renderObjects": 2096,
+            "snapEntities": 2433,
+            "embeddedFonts": 1,
+            "fontResourceOmissions": {},
+            "issues": [
+              "FONT_SUBSTITUTED",
+              "INLINE_TEXT_COLOR_NOT_RENDERED"
+            ]
+          },
+          "unsupported": {}
+        }
+      ],
+      "sourceUnchanged": true,
+      "seconds": 2.12
+    },
+    {
+      "path": "E1 - Standard/E1 - Standard/E4.dwg",
+      "formatForm": "DWG",
+      "bytes": 289012,
+      "sha256": "6a4294dfe7ef9d3ffcd59da211b11ee5df3a1e7bdf7543cd5557588087c2bc07",
+      "conversions": [
+        {
+          "formatTo": "THREEJSVIEW",
+          "jobId": "7644fe60146241a6a1d1891f739e1d2e",
+          "status": "succeeded",
+          "export": {
+            "profile": "diagnostic-display-0.3",
+            "renderObjects": 1773,
+            "snapEntities": 2231,
+            "embeddedFonts": 1,
+            "fontResourceOmissions": {},
+            "issues": [
+              "FONT_SUBSTITUTED",
+              "INLINE_TEXT_COLOR_NOT_RENDERED",
+              "TEXT_DECORATION_NOT_RENDERED",
+              "TEXT_PARAGRAPH_FEATURE_UNSUPPORTED"
+            ]
+          },
+          "unsupported": {
+            "SPLINE": 4
+          }
+        }
+      ],
+      "sourceUnchanged": true,
+      "seconds": 3.72
+    },
+    {
+      "path": "E1 - Standard/E1 - Standard/E5.dwg",
+      "formatForm": "DWG",
+      "bytes": 304315,
+      "sha256": "fa619435db328cba8aedaf9aa0363c1fcdcaeeac0f34e5489ed7575da5a1826c",
+      "conversions": [
+        {
+          "formatTo": "THREEJSVIEW",
+          "jobId": "00cdc4c6e22f4f7f8596947c0928632b",
+          "status": "succeeded",
+          "export": {
+            "profile": "diagnostic-display-0.3",
+            "renderObjects": 2161,
+            "snapEntities": 2216,
+            "embeddedFonts": 1,
+            "fontResourceOmissions": {},
+            "issues": [
+              "FONT_SUBSTITUTED",
+              "INLINE_TEXT_COLOR_NOT_RENDERED",
+              "MISSING_GLYPH",
+              "STACKED_TEXT_APPROXIMATED",
+              "TEXT_DECORATION_NOT_RENDERED",
+              "TEXT_PARAGRAPH_FEATURE_UNSUPPORTED"
+            ]
+          },
+          "unsupported": {
+            "LEADER": 1
+          }
+        }
+      ],
+      "sourceUnchanged": true,
+      "seconds": 2.6
+    },
+    {
+      "path": "E1 - Standard/ECS Symbols & Layers-init.dwg",
+      "formatForm": "DWG",
+      "bytes": 767854,
+      "sha256": "0e66cbf4795b2c76e4448c47baf4896242fa88ededd351bef2b7e1f532cbf70c",
+      "conversions": [
+        {
+          "formatTo": "THREEJSVIEW",
+          "jobId": "a32164881cec4300aab7b0f55ccbb0e1",
+          "status": "succeeded",
+          "export": {
+            "profile": "diagnostic-display-0.3",
+            "renderObjects": 29989,
+            "snapEntities": 30940,
+            "embeddedFonts": 2,
+            "fontResourceOmissions": {},
+            "issues": [
+              "FONT_SUBSTITUTED",
+              "INLINE_TEXT_COLOR_NOT_RENDERED",
+              "MISSING_GLYPH",
+              "TEXT_COLUMNS_NOT_RENDERED",
+              "TEXT_DECORATION_NOT_RENDERED",
+              "TEXT_PARAGRAPH_FEATURE_UNSUPPORTED"
+            ]
+          },
+          "unsupported": {
+            "MULTILEADER": 18,
+            "SPLINE": 7,
+            "LEADER": 1
+          }
+        }
+      ],
+      "sourceUnchanged": true,
+      "seconds": 7.23
+    },
+    {
+      "path": "E1 - Standard/ECS_Symbols_&_Layers-init.pdf",
+      "formatForm": "PDF",
+      "bytes": 16329840,
+      "sha256": "f20cc491c5a07a8d5b5c41c158d7a74cb8959123d55dd26aa5beacbea5a0ffae",
+      "conversions": [
+        {
+          "formatTo": "THREEJSVIEW",
+          "jobId": "7c80c564956348b3a36dd573559fb43e",
+          "status": "succeeded",
+          "export": {
+            "profile": "diagnostic-display-0.3",
+            "renderObjects": 242,
+            "snapEntities": 0,
+            "embeddedFonts": 0,
+            "fontResourceOmissions": {},
+            "issues": []
+          },
+          "unsupported": {}
+        }
+      ],
+      "sourceUnchanged": true,
+      "seconds": 63.09
+    },
+    {
+      "path": "E1 - Standard/lineweights.dwg",
+      "formatForm": "DWG",
+      "bytes": 58496,
+      "sha256": "ad2656f141675aeda06ede347f8921516700b60a0f5ba17af042419be5397b4d",
+      "conversions": [
+        {
+          "formatTo": "THREEJSVIEW",
+          "jobId": "a9df8f26d36c45ff94dfd05f5d0c8722",
+          "status": "succeeded",
+          "export": {
+            "profile": "diagnostic-display-0.3",
+            "renderObjects": 36,
+            "snapEntities": 36,
+            "embeddedFonts": 1,
+            "fontResourceOmissions": {},
+            "issues": [
+              "FONT_SUBSTITUTED"
+            ]
+          },
+          "unsupported": {}
+        }
+      ],
+      "sourceUnchanged": true,
+      "seconds": 1.59
+    },
+    {
+      "path": "E1 - Standard/LSX.223.21A.L1-BV_Vinmec_Smart_city_MSB.TD-BVSX.D-_combine-init.dwg",
+      "formatForm": "DWG",
+      "bytes": 57914016,
+      "sha256": "52fecd5c72a2d9cd39a9f9484417493f8cd650d8dbfc44102eebf8510a8e058f",
+      "conversions": [
+        {
+          "formatTo": "THREEJSVIEW",
+          "jobId": "b5eeeb3b73b649ec80a5ed1a4c91cba2",
+          "status": "succeeded",
+          "export": {
+            "profile": "large-vector-tiles-0.1",
+            "renderObjects": 1171,
+            "tiles": 150,
+            "sourceOccurrences": 900364,
+            "sourceEntities": 889709
+          },
+          "unsupported": {
+            "HATCH": 1912,
+            "SPLINE": 39301,
+            "REGION": 41220,
+            "WIPEOUT": 1114,
+            "POLYLINE_2D": 171,
+            "LEADER": 104,
+            "ARCALIGNEDTEXT": 1126,
+            "LWPOLYLINE": 3168,
+            "LINE": 768,
+            "CIRCLE": 256,
+            "ACAD_TABLE": 11
+          }
+        }
+      ],
+      "sourceUnchanged": true,
+      "seconds": 355.47
+    },
+    {
+      "path": "E1 - Standard/mechanical_example-imperial.dwg",
+      "formatForm": "DWG",
+      "bytes": 142267,
+      "sha256": "854c8ebed8726add72ba4a9a2a19ba0d010372f5cadefb40e648cdf881cad858",
+      "conversions": [
+        {
+          "formatTo": "THREEJSVIEW",
+          "jobId": "710790d227de4b2b836eff3a6ac9862a",
+          "status": "succeeded",
+          "export": {
+            "profile": "diagnostic-display-0.3",
+            "renderObjects": 71,
+            "snapEntities": 71,
+            "embeddedFonts": 0,
+            "fontResourceOmissions": {},
+            "issues": []
+          },
+          "unsupported": {
+            "DIMENSION_DIAMETER": 2,
+            "DIMENSION_LINEAR": 15
+          }
+        }
+      ],
+      "sourceUnchanged": true,
+      "seconds": 395.94
+    },
+    {
+      "path": "E1 - Standard/plot_screening_and_fill_patterns.dwg",
+      "formatForm": "DWG",
+      "bytes": 85952,
+      "sha256": "3eb8c946863ca733a289813589ecee8ea383aa63b4c5fa2a22fe31feacf02f71",
+      "conversions": [
+        {
+          "formatTo": "THREEJSVIEW",
+          "jobId": "d0f29e40355d418bbd6728a4ae7f40eb",
+          "status": "succeeded",
+          "export": {
+            "profile": "diagnostic-display-0.3",
+            "renderObjects": 264,
+            "snapEntities": 240,
+            "embeddedFonts": 1,
+            "fontResourceOmissions": {},
+            "issues": [
+              "FONT_SUBSTITUTED"
+            ]
+          },
+          "unsupported": {}
+        }
+      ],
+      "sourceUnchanged": true,
+      "seconds": 1.1
+    },
+    {
+      "path": "E1 - Standard/tablet.dwg",
+      "formatForm": "DWG",
+      "bytes": 438656,
+      "sha256": "7f203649dc8434ef7cf7a46f7f6def2a0192a1163ba34ebcf88ebfe69635ccd4",
+      "conversions": [
+        {
+          "formatTo": "THREEJSVIEW",
+          "jobId": "924f6fce2b4d49c1aa397f676c66d1d1",
+          "status": "succeeded",
+          "export": {
+            "profile": "diagnostic-display-0.3",
+            "renderObjects": 4813,
+            "snapEntities": 4917,
+            "embeddedFonts": 1,
+            "fontResourceOmissions": {},
+            "issues": [
+              "FONT_SUBSTITUTED",
+              "TEXT_OBLIQUE_NOT_RENDERED"
+            ]
+          },
+          "unsupported": {
+            "3DFACE": 48,
+            "POLYLINE_2D": 7,
+            "POLYLINE_MESH": 2,
+            "HATCH": 1,
+            "OLE2FRAME": 1
+          }
+        }
+      ],
+      "sourceUnchanged": true,
+      "seconds": 3.64
+    },
+    {
+      "path": "E1 - Standard/title_block-arch.dwg",
+      "formatForm": "DWG",
+      "bytes": 126985,
+      "sha256": "59876d9e1fa9f4d64304d6e7e35cbfafa127e0b5363b3afbe6ed48ef3d2e867d",
+      "conversions": [
+        {
+          "formatTo": "THREEJSVIEW",
+          "jobId": "a18c520eed25443f8c9d54c906bd91c7",
+          "status": "succeeded",
+          "export": {
+            "profile": "diagnostic-display-0.3",
+            "renderObjects": 77,
+            "snapEntities": 78,
+            "embeddedFonts": 1,
+            "fontResourceOmissions": {},
+            "issues": [
+              "FONT_SUBSTITUTED"
+            ]
+          },
+          "unsupported": {}
+        }
+      ],
+      "sourceUnchanged": true,
+      "seconds": 1.63
+    },
+    {
+      "path": "E1 - Standard/title_block-iso.dwg",
+      "formatForm": "DWG",
+      "bytes": 128233,
+      "sha256": "b874d82c5ee04f8a4fa6e907408c4ed770ee8208740fe4e1eb0f96fb2f793bc2",
+      "conversions": [
+        {
+          "formatTo": "THREEJSVIEW",
+          "jobId": "091bc6863d124504b113eaa75c27881c",
+          "status": "succeeded",
+          "export": {
+            "profile": "diagnostic-display-0.3",
+            "renderObjects": 77,
+            "snapEntities": 78,
+            "embeddedFonts": 1,
+            "fontResourceOmissions": {},
+            "issues": [
+              "FONT_SUBSTITUTED"
+            ]
+          },
+          "unsupported": {}
+        }
+      ],
+      "sourceUnchanged": true,
+      "seconds": 1.67
+    },
+    {
+      "path": "E1 - Standard/truetype.dwg",
+      "formatForm": "DWG",
+      "bytes": 70464,
+      "sha256": "1e105bc884972d3d80cd983965d8dfa17f6f392042ec6c5997d99ae347487a92",
+      "conversions": [
+        {
+          "formatTo": "THREEJSVIEW",
+          "jobId": "6541de53528b4e33bd80e53fb2a8c1e3",
+          "status": "succeeded",
+          "export": {
+            "profile": "diagnostic-display-0.3",
+            "renderObjects": 41,
+            "snapEntities": 41,
+            "embeddedFonts": 4,
+            "fontResourceOmissions": {},
+            "issues": [
+              "FONT_SUBSTITUTED",
+              "INLINE_TEXT_COLOR_NOT_RENDERED",
+              "MISSING_GLYPH",
+              "TEXT_PARAGRAPH_FEATURE_UNSUPPORTED"
+            ]
+          },
+          "unsupported": {}
+        }
+      ],
+      "sourceUnchanged": true,
+      "seconds": 2.13
+    },
+    {
+      "path": "E1 - Standard/vector_sample.svg",
+      "formatForm": "SVG",
+      "bytes": 1182,
+      "sha256": "8988545b8089c484876e1a648f6060c55bcf215853a5f2274339e8479990c9dc",
+      "conversions": [
+        {
+          "formatTo": "THREEJSVIEW",
+          "jobId": "81a59dccc93e4b508bbb995ad18eb19f",
+          "status": "succeeded",
+          "export": {
+            "profile": "diagnostic-display-0.3",
+            "renderObjects": 8,
+            "snapEntities": 8,
+            "embeddedFonts": 1,
+            "fontResourceOmissions": {},
+            "issues": []
+          },
+          "unsupported": {}
+        }
+      ],
+      "sourceUnchanged": true,
+      "seconds": 1.1
+    },
+    {
+      "path": "E1 - Standard/vector_sample_r12.dxf",
+      "formatForm": "DXF",
+      "bytes": 921,
+      "sha256": "209cffc2213378bd677342bf297b97eb07cdb440c15440a0227214e56faf9f3a",
+      "conversions": [
+        {
+          "formatTo": "THREEJSVIEW",
+          "jobId": "86d64fcedd954dbd92eeb0074b84c9bf",
+          "status": "succeeded",
+          "export": {
+            "profile": "diagnostic-display-0.3",
+            "renderObjects": 10,
+            "snapEntities": 10,
+            "embeddedFonts": 1,
+            "fontResourceOmissions": {},
+            "issues": []
+          },
+          "unsupported": {}
+        }
+      ],
+      "sourceUnchanged": true,
+      "seconds": 1.08
+    },
+    {
+      "path": "E1 - Standard/visualization_-_aerial.dwg",
+      "formatForm": "DWG",
+      "bytes": 733036,
+      "sha256": "edf22e187337e37d2083b26d6d00ce30ed78d2fd31d6bf0e9869902325ad3ab1",
+      "conversions": [
+        {
+          "formatTo": "THREEJSVIEW",
+          "jobId": "164874f24a3d4d6d9776733fa85284c0",
+          "status": "succeeded",
+          "export": {
+            "profile": "diagnostic-display-0.3",
+            "renderObjects": 6,
+            "snapEntities": 0,
+            "embeddedFonts": 0,
+            "fontResourceOmissions": {},
+            "issues": []
+          },
+          "unsupported": {},
+          "savedArtifact": "out/corpus-exports/visualization_-_aerial.dwg.threejsview"
+        }
+      ],
+      "sourceUnchanged": true,
+      "seconds": 1.71
+    },
+    {
+      "path": "E1 - Standard/visualization_-_condominium_with_skylight.dwg",
+      "formatForm": "DWG",
+      "bytes": 1415699,
+      "sha256": "1a94d2412b7aac3c1c3ab6fdb2b62c4e8b031e5868ad45d2169f571bfc7cf8d4",
+      "conversions": [
+        {
+          "formatTo": "THREEJSVIEW",
+          "jobId": "ab065a0986164be0b8dbd404b2a6f1ef",
+          "status": "succeeded",
+          "export": {
+            "profile": "diagnostic-display-0.3",
+            "renderObjects": 63,
+            "snapEntities": 12,
+            "embeddedFonts": 0,
+            "fontResourceOmissions": {},
+            "issues": []
+          },
+          "unsupported": {
+            "3DSOLID": 18,
+            "LIGHT": 10,
+            "SPLINE": 1
+          }
+        }
+      ],
+      "sourceUnchanged": true,
+      "seconds": 3.72
+    },
+    {
+      "path": "E1 - Standard/visualization_-_conference_room.dwg",
+      "formatForm": "DWG",
+      "bytes": 973730,
+      "sha256": "0579e4b5746593ff41d9326e488b1faddc0f7cc10e7db5317fc1d5b86f0132c4",
+      "conversions": [
+        {
+          "formatTo": "THREEJSVIEW",
+          "jobId": "21a7670d0d444eaaaa318bf8e3ea8f4f",
+          "status": "succeeded",
+          "export": {
+            "profile": "diagnostic-display-0.3",
+            "renderObjects": 49,
+            "snapEntities": 12,
+            "embeddedFonts": 0,
+            "fontResourceOmissions": {},
+            "issues": []
+          },
+          "unsupported": {
+            "3DSOLID": 7,
+            "LIGHT": 18,
+            "SPLINE": 2
+          }
+        }
+      ],
+      "sourceUnchanged": true,
+      "seconds": 2.13
+    },
+    {
+      "path": "E1 - Standard/visualization_-_sun_and_sky_demo.dwg",
+      "formatForm": "DWG",
+      "bytes": 553297,
+      "sha256": "fad5a9f95ac72c1ef572b2b69f831ee08492135acd5da5ff76af01b2ec506881",
+      "conversions": [
+        {
+          "formatTo": "THREEJSVIEW",
+          "jobId": "f8459cded4a741cb8a72a553ca55df86",
+          "status": "succeeded",
+          "export": {
+            "profile": "diagnostic-display-0.3",
+            "renderObjects": 15,
+            "snapEntities": 0,
+            "embeddedFonts": 0,
+            "fontResourceOmissions": {},
+            "issues": []
+          },
+          "unsupported": {},
+          "savedArtifact": "out/corpus-exports/visualization_-_sun_and_sky_demo.dwg.threejsview"
+        }
+      ],
+      "sourceUnchanged": true,
+      "seconds": 1.1
+    }
+  ],
+  "auxiliary": [
+    "E1 - Standard/E1 - Standard/E1.txt",
+    "E1 - Standard/E1 - Standard/PlotCfgs/0SDP-200.ctb",
+    "E1 - Standard/E1 - Standard/PlotCfgs/AutoCAD PDF (High Quality Print).pc3"
+  ]
+}

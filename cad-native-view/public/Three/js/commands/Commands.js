@@ -30,3 +30,5 @@ export { SetDrawingTextCommand } from './SetDrawingTextCommand.js';
 
 export { SetDrawingTransformCommand } from './SetDrawingTransformCommand.js';
 export { SetDrawingGeometryCommand } from './SetDrawingGeometryCommand.js';
+
+export { ReplaceDrawingEntityCommand } from './ReplaceDrawingEntityCommand.js';

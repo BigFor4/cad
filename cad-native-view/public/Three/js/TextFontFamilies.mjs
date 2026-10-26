@@ -101,10 +101,6 @@ export function getDrawingFontCss( family ) {
 	return `"ODA ${ FONT_FILES[ resolved ] }"`;
 }
 const loadedFamilies = new Map();
-export function resolveDrawingFontFamily( family ) {
-	const compact = String( family || 'Arial' ).replace( /[\s_-]/g, '' ).toLowerCase();
-	return { liberationsans: 'Liberation Sans', liberationserif: 'Liberation Serif', liberationmono: 'Liberation Mono' }[ compact ] || family || 'Arial';
-}
 export function loadDrawingFonts( family = 'Arial' ) {
 	const stem = FONT_FILES[ family ] || FONT_FILES.Arial;
 	if ( loadedFamilies.has( stem ) ) return loadedFamilies.get( stem );

@@ -12,9 +12,9 @@ export function drawingCadFontHeight (font) {
 }
 
 export async function prepareDrawingNativeTextMetrics (scene, loadFont = loadDrawingOutlineFont) {
-  const objects=[];scene.traverse(object=>{if(object.userData?.richText)objects.push(object)})
+  const objects=[];scene.traverse(object=>{if(object.userData?.richText || object.userData?.isMeasureLabel)objects.push(object)})
   for (const object of objects) {
-    const runs=object.userData.richText.paragraphs.flatMap(p=>p.runs), fonts=new Map()
+    const data=object.userData,runs=data.richText?.paragraphs.flatMap(p=>p.runs) || [{fontFamily:data.fontFamily,fontWeight:data.fontWeight,fontStyle:data.fontStyle,textSize:data.textSize}], fonts=new Map()
     for (const run of runs) if (!fonts.has(key(run))) fonts.set(key(run),await loadFont(style(run)))
     const scale=run=>drawingCadFontHeight(fonts.get(key(run)))
     const lines=object.userData.dxfTextLines || [],first=lines[0]

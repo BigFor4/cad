@@ -1,0 +1,10 @@
+import {Command} from '../Command.js'
+import {SetDrawingVisibilityCommand} from './SetDrawingVisibilityCommand.js'
+import {ObjectLoader} from '../../build/three.module.js'
+export class ReplaceDrawingEntityCommand extends Command {
+ constructor(editor,sources=[],replacement=null){super(editor);this.type='ReplaceDrawingEntityCommand';this.name='Edit text in block';this.sources=sources;this.replacement=replacement;this.parents=sources.map(o=>({parent:o.parent,index:o.parent.children.indexOf(o)}));this.visibility=new SetDrawingVisibilityCommand(editor,sources.map(object=>({object,before:object.odaMergedRecord?.visible??object.visible,after:false})))}
+ execute(){this.visibility.execute();for(const o of this.sources)o.parent?.remove(o);this.editor.addObject(this.replacement);this.editor.signals.selectionSetRequested.dispatch([this.replacement]);this.editor.signals.sceneGraphChanged.dispatch(this)}
+ undo(){this.replacement.parent?.remove(this.replacement);this.sources.forEach((o,i)=>{const {parent,index}=this.parents[i];parent.add(o);parent.children.splice(parent.children.indexOf(o),1);parent.children.splice(index,0,o)});this.visibility.undo();this.editor.signals.selectionSetRequested.dispatch(this.sources);this.editor.signals.sceneGraphChanged.dispatch(this)}
+ toJSON(){return{...super.toJSON(),replacement:this.replacement.toJSON(),sources:this.sources.map((o,i)=>({object:o.toJSON(),parent:this.parents[i].parent.uuid,index:this.parents[i].index,visible:this.visibility.entries[i].before}))}}
+ fromJSON(json){super.fromJSON(json);const loader=new ObjectLoader();this.replacement=this.editor.objectByUuid(json.replacement.object.uuid)||loader.parse(json.replacement);this.sources=json.sources.map(e=>this.editor.objectByUuid(e.object.object.uuid)||loader.parse(e.object));this.parents=json.sources.map(e=>({parent:this.editor.objectByUuid(e.parent)||this.editor.scene,index:e.index}));this.visibility=new SetDrawingVisibilityCommand(this.editor,this.sources.map((object,i)=>({object,before:json.sources[i].visible,after:false})))}
+}
