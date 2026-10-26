@@ -1,6 +1,6 @@
 # CAD Native Converter
 
-Ưu tiên tiếp tục: **[kế hoạch 2026-10-27 — yêu cầu mới và toàn bộ backlog chưa hoàn tất](docs/2026-10-27/README.md)**. Lượt bàn giao này chỉ rà soát/viết plan; socket và các lỗi mới chưa được triển khai.
+Ưu tiên tiếp tục: **[kế hoạch 2026-10-27 — yêu cầu mới và toàn bộ backlog chưa hoàn tất](../docs/2026-10-27/README.md)**. Đợt thực thi plan 27/10 có WebSocket theo tài khoản và các sửa chữa hiển thị subset; xem [báo cáo và giới hạn](../docs/2026-10-27/finish/implementation.md).
 [Mục lục docs](docs/README.md) · [Audit đã làm/chưa làm 25/10](docs/validation/2026-10-25-plan-audit.md).
 
 Mới nhất: [31/31 file E1 - Standard có bản xem qua API Docker](docs/finish/2026-10-25-corpus-display-readers.md). DWF 2D, ACIS wireframe và bản vẽ DWG lớn đã có nhánh đọc subset; chưa phải toàn bộ CAD fidelity hoặc mọi đời DWG.
@@ -57,6 +57,10 @@ docker compose up -d --build --wait converter
 
 Compose mount thư mục font ở chế độ chỉ đọc; font không vào Git hoặc image. Có thể đổi `CAD_FONTS_HOST_PATH` sang thư mục font được phép sử dụng của deployment. Nếu không có font gốc, báo cáo ghi `FONT_SUBSTITUTED` và dùng fallback; không đảm bảo cùng độ rộng. CADVIEW nhúng font được phép embed, kiểm hash khi FE tải, để canvas dùng cùng face với metrics và SVG/PDF. Muốn đổi font đang cache hãy restart converter và rebuild version.
 
+WebSocket `GET /v1/events` chạy trong chính service Python, xác thực bằng session cookie và kiểm tra `Origin`. Vite proxy `/cad-api` đã bật `ws: true`. Production reverse proxy cần chuyển tiếp HTTP/1.1 `Upgrade`/`Connection`, giữ cookie, `Origin` và timeout lớn hơn heartbeat 15 giây. Cấu hình `CAD_ALLOWED_ORIGINS` đúng origin FE; dùng HTTPS/WSS khi triển khai HTTPS. Không truyền userId hoặc token trên URL.
+
+FE dùng một socket chung mỗi tab, nhận `job.updated` và `library.updated`. Sau `ready`/reconnect FE đọc HTTP snapshot một lần, sau đó cập nhật theo sự kiện; không poll 500 ms. `generation`/`revision` phân biệt các lần rebuild cùng job ID. Socket hiện dành cho **một API instance**; chưa có broker liên tiến trình hoặc event log bền vững. Multi-tab dùng nhiều kết nối, tối đa 8 kết nối/tài khoản; logout/thu hồi session đóng socket trong khoảng 3 giây.
+
 Image `converter` chứa cả API và conversion worker; worker được service khởi tạo, không có service Node.js `cad-api` riêng. MongoDB lưu record nhỏ; MinIO giữ nguồn, metadata và artifact. Không commit `.env`.
 
 Terminal 2:
@@ -69,7 +73,7 @@ npm run dev -- --host localhost
 
 Mở `http://localhost:5173/login`; đăng ký tài khoản, xác minh email qua Mailpit `http://localhost:8025` khi được yêu cầu. API docs: `http://localhost:8099/docs`; MinIO console: `http://localhost:9001`. Dùng cùng hostname với `CAD_ALLOWED_ORIGINS` và `CAD_APP_URL`; đừng đổi qua lại localhost/127.0.0.1 trong một phiên đăng nhập. `.env.local` FE có `CAD_CONVERTER_TARGET=http://127.0.0.1:8099` nếu cần đổi proxy.
 
-Sau khi sửa converter/worker: chạy lại `docker compose up -d --build --wait`; sau đó **Rebuild file** cho version active để cập nhật artifact trên cùng key MinIO. Refresh viewer để tải dữ liệu mới. Không cần xóa file hay upload lại.
+Sau khi sửa converter/worker: chạy lại `docker compose up -d --build --wait`; sau đó **Rebuild file** cho version active để cập nhật artifact trên cùng key MinIO. Viewer sạch tự tải lại sau sự kiện hoàn tất; nếu có chỉnh sửa chưa xuất, viewer báo có bản rebuild mới và giữ phiên chỉnh sửa. Không cần xóa file hay upload lại.
 
 Nếu đăng nhập trả 500: kiểm tra `/readyz`, `docker compose ps` và log converter; xác nhận MongoDB/MinIO healthy và `.env` đúng. Nếu presigned URL không tải được: kiểm tra `CAD_MINIO_PUBLIC_ENDPOINT` là địa chỉ trình duyệt truy cập được cùng CORS/origin. Không dùng hostname Docker nội bộ `minio` làm public endpoint.
 

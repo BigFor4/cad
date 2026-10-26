@@ -1,0 +1,109 @@
+{
+  "sources": [
+    {
+      "id": "b38c2a3bd99845948015a6f7ea83b6dd",
+      "sha256": "0e66cbf4795b2c76e4448c47baf4896242fa88ededd351bef2b7e1f532cbf70c",
+      "bytes": 767854,
+      "immutable": true,
+      "format": "DWG"
+    },
+    {
+      "id": "c4cca5b7390b47d98a943220849ac1f3",
+      "sha256": "f20cc491c5a07a8d5b5c41c158d7a74cb8959123d55dd26aa5beacbea5a0ffae",
+      "bytes": 16329840,
+      "immutable": true,
+      "format": "PDF"
+    }
+  ],
+  "job": {
+    "id": "9bffbdb40e78449fbe354a9e3b752dd5",
+    "status": "succeeded",
+    "generation": 3,
+    "revision": 9
+  },
+  "reconnect": [
+    {
+      "type": "ready"
+    },
+    {
+      "type": "disconnected"
+    },
+    {
+      "type": "ready"
+    },
+    {
+      "type": "disconnected"
+    },
+    {
+      "type": "disconnected"
+    },
+    {
+      "type": "ready"
+    }
+  ],
+  "scope": "Original account API and user ECS/PDF; no independent CAD fidelity certification",
+  "checks": {
+    "pythonIntegration": {
+      "tests": 75,
+      "failures": 0,
+      "skipped": 0
+    },
+    "frontendUnitAndLocales": {
+      "tests": 16,
+      "failures": 0
+    },
+    "playwright": {
+      "tests": 5,
+      "failures": 0
+    },
+    "lint": "pass",
+    "typecheck": "pass",
+    "productionBuild": "pass",
+    "corpus": {
+      "files": 31,
+      "conversionsSucceeded": 31,
+      "sourcesUnchanged": 31,
+      "vinmecSeconds": 620.03
+    },
+    "idleNetwork": {
+      "seconds": 14.515,
+      "jobRequests": 0
+    },
+    "reconnect": {
+      "jobSnapshots": 1,
+      "healthyIntervalPolling": false
+    }
+  },
+  "childEyeFitUndo": {
+    "rows": [
+      {
+        "handle": "17B72",
+        "visible": true,
+        "layer": "0"
+      }
+    ],
+    "camera": [
+      -36847.30520639534,
+      114686.386717168,
+      25223.53351093878
+    ],
+    "focusDistanceXZ": 0,
+    "undoRestored": true
+  },
+  "nativeTextAnchor": {
+    "handle": "202869D",
+    "insertion": [
+      16079.070833011414,
+      71696.39592736826,
+      0
+    ]
+  },
+  "runtime": {
+    "converterImage": "sha256:aaed1572b7fdb0921983238ee33c59850d32c7664d2dcb318c45310c81a9335d",
+    "converterBuild": "cad-native-display-0.3",
+    "activeJobsAtHandoff": 0,
+    "viewerBundle": [
+      "App-CRpKJ2nq.js"
+    ]
+  }
+}

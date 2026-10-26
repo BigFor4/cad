@@ -212,9 +212,9 @@ def layout(geometry, native_style=None):
     for index,line in enumerate(lines):
         align=(attachment-1)%3 if is_mtext else geometry.get('horizontalAlign',0)
         reference=width if is_mtext and width>0 else actual_width
-        offset=-reference*(.5 if align==1 else 1 if align==2 else 0)
+        offset=-reference*(.5 if align in (1,4) else 1 if align==2 else 0)
         vertical_align=geometry.get('verticalAlign',0)
-        baseline=top_offset-base['height']-line_height*index if is_mtext else -line_height*index-base['height']*({2:.5,3:1}.get(vertical_align,0))
+        baseline=top_offset-base['height']-line_height*index if is_mtext else -line_height*index-base['height']*(.5 if align==4 else {2:.5,3:1}.get(vertical_align,0))
         for c in line:c['x']+=offset;c['y']=baseline
     boxes=[]
     for line in lines:

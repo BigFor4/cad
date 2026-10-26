@@ -2,6 +2,7 @@ import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { i18n, useTranslation } from '../i18n';
 import { accountRequest, postAccount, type StoredDrawing } from '../lib/accountClient';
 import { cadNativeClient } from '../lib/cadNativeClient';
+import { jobEvents } from '../lib/jobEvents';
 import type { NativeArtifactName, NativeCapabilities, NativeJob } from '../types/converter';
 import { Modal } from './Modal';
 import { Icon, type IconName } from './Icon';
@@ -263,7 +264,6 @@ export function ManageVersions({
   const operation = useRef<AbortController | null>(null);
   useEffect(() => {
     const controller = new AbortController();
-    let timer: ReturnType<typeof setTimeout>;
     const load = async () => {
       try {
         setData(
@@ -273,12 +273,17 @@ export function ManageVersions({
         if (!controller.signal.aborted)
           setError(cause instanceof Error ? cause.message : t('account.genericError'));
       }
-      if (!controller.signal.aborted) timer = setTimeout(() => void load(), 4000);
     };
     void load();
+    let refresh: ReturnType<typeof setTimeout>;
+    const unsubscribe = jobEvents().subscribe(() => {
+      clearTimeout(refresh);
+      refresh = setTimeout(() => void load(), 150);
+    });
     return () => {
       controller.abort();
-      clearTimeout(timer);
+      unsubscribe();
+      clearTimeout(refresh);
     };
   }, [file.id, revision, t]);
   useEffect(() => () => operation.current?.abort(), []);

@@ -1,4 +1,5 @@
 import { i18n } from '../i18n';
+import { jobEvents } from './jobEvents';
 import type {
   NativeArtifactName,
   NativeCapabilities,
@@ -33,23 +34,6 @@ function aborted(signal?: AbortSignal) {
   if (signal?.aborted) {
     throw signal.reason ?? new DOMException('Operation cancelled', 'AbortError');
   }
-}
-
-function wait(milliseconds: number, signal?: AbortSignal): Promise<void> {
-  aborted(signal);
-  return new Promise((resolve, reject) => {
-    const done = () => {
-      signal?.removeEventListener('abort', cancel);
-      resolve();
-    };
-    const timer = setTimeout(done, milliseconds);
-    const cancel = () => {
-      clearTimeout(timer);
-      signal?.removeEventListener('abort', cancel);
-      reject(signal?.reason ?? new DOMException('Operation cancelled', 'AbortError'));
-    };
-    signal?.addEventListener('abort', cancel, { once: true });
-  });
 }
 
 export class CadNativeError extends Error {
@@ -193,38 +177,103 @@ export class CadNativeClient {
     initial: NativeJob | string,
     options: NativeOperationOptions = {},
   ): Promise<NativeJob> {
-    const { signal, onProgress, pollIntervalMs = 500, timeoutMs = 16 * 60 * 1000 } = options;
+    const { signal, onProgress, timeoutMs = 16 * 60 * 1000 } = options;
     const id = typeof initial === 'string' ? initial : initial.id;
     const path = this.jobPath(id);
-    const started = Date.now();
-    let job = typeof initial === 'string' ? await this.json<NativeJob>(path, { signal }) : initial;
-    while (true) {
-      aborted(signal);
-      if (job.status === 'succeeded') return job;
-      if (job.status === 'failed') {
-        throw new CadNativeError(
-          job.error?.code ?? 'CONVERSION_FAILED',
-          job.error?.message ?? 'The converter could not process this drawing.',
-        );
-      }
-      if (job.status !== 'queued' && job.status !== 'running') {
-        throw new CadNativeError(
-          'INVALID_RESPONSE',
-          'The converter returned an unknown job status.',
-        );
-      }
+    aborted(signal);
+    if (typeof initial !== 'string' && initial.status === 'succeeded') return initial;
+    if (typeof initial !== 'string' && initial.status === 'failed')
+      throw new CadNativeError(
+        initial.error?.code ?? 'CONVERSION_FAILED',
+        initial.error?.message ?? i18n.t('account.genericError'),
+      );
+    if (
+      typeof initial !== 'string' &&
+      (initial.status === 'queued' || initial.status === 'running')
+    )
       onProgress?.({
-        stage: job.status,
-        message: i18n.t(`progress.${job.status}`),
-        job,
+        stage: initial.status,
+        message: i18n.t(`progress.${initial.status}`),
+        job: initial,
       });
-      if (Date.now() - started >= timeoutMs) {
-        throw new CadNativeError('JOB_TIMEOUT', 'Timed out waiting for the converter job.');
-      }
-      // Aborting only stops this client's work: the current converter has no cancel endpoint.
-      await wait(Math.max(100, pollIntervalMs), signal);
-      job = await this.json<NativeJob>(path, { signal });
-    }
+    return new Promise<NativeJob>((resolve, reject) => {
+      let pending = false,
+        again = false,
+        done = false;
+      let retries = 0;
+      let recovery: ReturnType<typeof setTimeout> | undefined;
+      let unsubscribe = () => {};
+      const finish = (error?: unknown, job?: NativeJob) => {
+        if (done) return;
+        done = true;
+        clearTimeout(timer);
+        clearTimeout(recovery);
+        unsubscribe();
+        signal?.removeEventListener('abort', cancel);
+        if (error) reject(error);
+        else resolve(job!);
+      };
+      const cancel = () =>
+        finish(signal?.reason ?? new DOMException('Operation cancelled', 'AbortError'));
+      const timer = setTimeout(
+        () => finish(new CadNativeError('JOB_TIMEOUT', i18n.t('account.jobTimeout'))),
+        timeoutMs,
+      );
+      const refresh = async () => {
+        if (done) return;
+        if (pending) {
+          again = true;
+          return;
+        }
+        pending = true;
+        try {
+          const job = await this.json<NativeJob>(path, { signal });
+          if (done) return;
+          if (job.status === 'succeeded') {
+            finish(undefined, job);
+            return;
+          }
+          if (job.status === 'failed') {
+            finish(
+              new CadNativeError(
+                job.error?.code ?? 'CONVERSION_FAILED',
+                job.error?.message ?? i18n.t('account.genericError'),
+              ),
+            );
+            return;
+          }
+          if (job.status !== 'queued' && job.status !== 'running') {
+            finish(new CadNativeError('INVALID_RESPONSE', 'Invalid job status'));
+            return;
+          }
+          onProgress?.({ stage: job.status, message: i18n.t(`progress.${job.status}`), job });
+        } catch (error) {
+          if (
+            !signal?.aborted &&
+            (!(error instanceof CadNativeError) || !error.status || error.status >= 500) &&
+            retries++ < 3
+          ) {
+            onProgress?.({ stage: 'running', message: i18n.t('account.reconnecting') });
+            recovery = setTimeout(() => void refresh(), 1000 * retries);
+          } else finish(error);
+        } finally {
+          pending = false;
+          if (again) {
+            again = false;
+            void refresh();
+          }
+        }
+      };
+      unsubscribe = jobEvents(this.baseUrl).subscribe((event) => {
+        if (event.type === 'disconnected')
+          onProgress?.({ stage: 'running', message: i18n.t('account.reconnecting') });
+        if (event.type === 'ready' || (event.type === 'job.updated' && event.jobId === id))
+          void refresh();
+      });
+      signal?.addEventListener('abort', cancel, { once: true });
+      // ready is delivered after ownership-checked connection registration;
+      // the first snapshot then covers jobs completed before subscription.
+    });
   }
 
   async downloadArtifact(

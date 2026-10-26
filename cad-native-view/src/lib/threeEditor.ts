@@ -104,7 +104,12 @@ interface NativeDecoded {
     };
     fonts?: { sha256: string; family: string; bold: boolean; italic: boolean; data: string }[];
     texts?: { layout: { lines: { family: string }[][] } }[];
-    scene: { entities: NativeEntity[]; layers: NativeLayer[]; units: unknown };
+    scene: {
+      entities: NativeEntity[];
+      layers: NativeLayer[];
+      units: unknown;
+      source?: { format?: string };
+    };
     coordinates: { viewToWcs: number[] };
     snapData?: {
       entities: {
@@ -123,12 +128,16 @@ interface NativeDecoded {
   };
 }
 interface NativeBridge {
+  resolveStyleColor: (style: Record<string, unknown>) => number;
   unpackView: (buffer: ArrayBuffer) => Promise<ArrayBuffer>;
   decodeView: (buffer: ArrayBuffer) => NativeDecoded;
   createView: (
     decoded: NativeDecoded,
     runtime: ThreeRuntime,
-    options?: { fontFamily: (family: string, hash?: string) => string },
+    options?: {
+      fontFamily: (family: string, hash?: string) => string;
+      displayColor?: (color: number) => number;
+    },
   ) => Three.Group;
   captureSnapshot: (
     root: Three.Object3D,
@@ -331,6 +340,66 @@ export async function createThreeEditor(
     }
     return true;
   }
+  function treeKey(object: DrawingObject) {
+    return `${layerId(object)}/${(object.userData.cadInstancePath || []).join('/')}/entity/${object.userData.handle || object.userData.cadEntityId || object.uuid}`;
+  }
+  function nodeObjects(id: string) {
+    return drawingObjects().filter(
+      (object) =>
+        treeKey(object) === id ||
+        `${layerId(object)}/${(object.userData.cadInstancePath || []).join('/')}` === id ||
+        `${layerId(object)}/${(object.userData.cadInstancePath || []).join('/')}`.startsWith(
+          id + '/',
+        ),
+    );
+  }
+  function focusObjects(objects: DrawingObject[]) {
+    if (!objects.length) return;
+    const group = new THREE.Group();
+    for (const object of objects) {
+      const clone = object.clone(false);
+      clone.visible = true;
+      object.updateWorldMatrix(true, false);
+      object.matrixWorld.decompose(clone.position, clone.quaternion, clone.scale);
+      group.add(clone);
+    }
+    editor.focusTop(group);
+  }
+  function propertyPosition(object: DrawingObject) {
+    const entity = object.userData.cadSourceEntity as NativeEntity | undefined;
+    const g = entity?.geometry;
+    const anchor =
+      g?.alignmentPoint && (Number(g.horizontalAlign) || Number(g.verticalAlign))
+        ? g.alignmentPoint
+        : g?.insertion || g?.center || g?.start || (g?.vertices as number[][] | undefined)?.[0];
+    const initial = object.userData.cadPropertyInitialWorld as Three.Matrix4 | undefined;
+    if (entity && Array.isArray(anchor) && initial) {
+      object.updateWorldMatrix(true, false);
+      return new THREE.Vector3()
+        .fromArray(anchor)
+        .applyMatrix4(new THREE.Matrix4().fromArray(transpose(entity.matrix)))
+        .applyMatrix4(cadToEditor)
+        .applyMatrix4(initial.clone().invert())
+        .applyMatrix4(object.matrixWorld)
+        .applyMatrix4(cadToEditor.clone().invert());
+    }
+    return object.getWorldPosition(new THREE.Vector3()).applyMatrix4(cadToEditor.clone().invert());
+  }
+  function propertyColor(object: DrawingObject) {
+    if (object.userData.textColor) return object.userData.textColor;
+    const material = Array.isArray(object.material) ? object.material[0] : object.material;
+    const current =
+      material && 'color' in material ? (material.color as Three.Color).getHex() : undefined;
+    if (current !== undefined && current !== object.userData.cadOriginalDisplayColor)
+      return '#' + current.toString(16).padStart(6, '0');
+    return (
+      '#' +
+      bridge
+        .resolveStyleColor(object.userData.cadOriginalStyle || {})
+        .toString(16)
+        .padStart(6, '0')
+    );
+  }
   function selectedObjects() {
     const objects = selection.length ? selection : editor.selected ? [editor.selected] : [];
     return objects.filter(
@@ -382,7 +451,11 @@ export async function createThreeEditor(
     }
     scheduleSnapshot();
   };
-  function recordVisibility(name: string, mutate: () => void) {
+  function recordVisibility(
+    name: string,
+    mutate: () => void,
+    nodeVisibility?: Record<string, boolean>,
+  ) {
     const before = drawingObjects().map<[DrawingObject, boolean]>((object) => [
       object,
       object.visible,
@@ -399,8 +472,23 @@ export async function createThreeEditor(
       object.visible = visible;
     });
     editor.restoreDrawingVisibilityContext?.(beforeContext);
+    const command = new commands.SetDrawingVisibilityCommand(
+      editor,
+      entries,
+      beforeContext,
+      afterContext,
+      name,
+    );
     editor.execute(
-      new commands.SetDrawingVisibilityCommand(editor, entries, beforeContext, afterContext, name),
+      nodeVisibility
+        ? new commands.MultiCmdsCommand(editor, [
+            new commands.SetValueCommand(editor, editor.scene, 'userData', {
+              ...editor.scene.userData,
+              cadNodeVisibility: nodeVisibility,
+            }),
+            command,
+          ])
+        : command,
     );
   }
   function selectionProperties(): EditorProperty[] {
@@ -408,17 +496,14 @@ export async function createThreeEditor(
     const object = targets[0];
     if (!object) return [];
     const getPropertyValue = (target: DrawingObject, key: string) => {
-      const position = target.getWorldPosition(new THREE.Vector3());
+      const position = propertyPosition(target);
       const material = Array.isArray(target.material) ? target.material[0] : target.material;
-      const color =
-        material && 'color' in material
-          ? `#${(material.color as Three.Color).getHexString()}`
-          : '#ffffff';
-      if (key === 'layer') return layerId(target);
-      if (key === 'color') return target.userData.textColor || color;
-      if (key === 'positionX') return -position.x;
-      if (key === 'positionY') return position.z;
-      if (key === 'elevation') return position.y;
+      if (key === 'layer')
+        return layerDefinitions.find((l) => l.id === layerId(target))?.name || layerId(target);
+      if (key === 'color') return propertyColor(target);
+      if (key === 'positionX') return position.x;
+      if (key === 'positionY') return position.y;
+      if (key === 'elevation') return position.z;
       if (key === 'rotation') return (target.rotation.y * 180) / Math.PI;
       if (key === 'opacity') return Math.round((material?.opacity ?? 1) * 100);
       return '';
@@ -635,7 +720,22 @@ export async function createThreeEditor(
         name: layer.name || layer.id,
         count: largeDisplay ? Number(layer.sourceEntityCount || 0) : 0,
         visible: layerVisibility.get(layer.id) ?? true,
-        color: '#a6b7c5',
+        color:
+          '#' +
+          bridge
+            .resolveStyleColor(
+              layer.color
+                ? {
+                    ...(layer.color.aci !== undefined ? { aci: Math.abs(layer.color.aci) } : {}),
+                    ...(layer.color.rgb !== undefined ? { rgb: layer.color.rgb } : {}),
+                    ...(layer.color.colorMethod === 195
+                      ? { aci: layer.color.rgb, rgb: undefined }
+                      : {}),
+                  }
+                : {},
+            )
+            .toString(16)
+            .padStart(6, '0'),
       });
     }
     for (const object of objects) {
@@ -649,7 +749,7 @@ export async function createThreeEditor(
       };
       if (!layerVisibility.has(id)) layer.visible ||= isVisible(object);
       const material = Array.isArray(object.material) ? object.material[0] : object.material;
-      if (material && 'color' in material)
+      if (!layerDefinitions.some((l) => l.id === id) && material && 'color' in material)
         layer.color = `#${(material.color as Three.Color).getHexString()}`;
       layers.set(id, layer);
       const entityId = String(object.userData.drawingEntityId || object.uuid);
@@ -677,11 +777,23 @@ export async function createThreeEditor(
           prefix = key;
         }
         children.push({
-          id: object.uuid,
+          id: treeKey(object),
+          visible: isVisible(object),
           name: `${object.userData.entityType || object.type} · ${object.userData.handle || entityId}`,
         });
       }
     }
+    const aggregateNodes = (nodes: EditorLayerNode[]) => {
+      for (const node of nodes)
+        if (node.children) {
+          aggregateNodes(node.children);
+          node.visible = node.children.some((n) => n.visible);
+          node.mixed = node.children.some(
+            (n) => n.visible !== node.children![0]?.visible || n.mixed,
+          );
+        }
+    };
+    for (const layer of layers.values()) if (layer.children) aggregateNodes(layer.children);
     const selectedIds = new Set<string>();
     const selected = selection
       .filter((object) => {
@@ -842,11 +954,18 @@ export async function createThreeEditor(
     );
     await Promise.all([...families].map((family) => fontModule.loadDrawingFonts(family)));
     if (disposed) throw new Error('The editor has been closed.');
-    return bridge.createView(decoded, THREE, {
+    const darkInk = ['DWF', 'PDF', 'SVG'].includes(decoded.manifest.scene.source?.format || '');
+    const root = bridge.createView(decoded, THREE, {
+      displayColor: (color: number) => (darkInk && color === 0 ? 0xe1e6eb : color),
       fontFamily: (family, hash) =>
         packetFonts.get(hash || '') ||
         fontModule.getDrawingFontCss(fontModule.resolveDrawingFontFamily(family)),
     });
+    if (darkInk)
+      root.traverse((object) => {
+        object.userData.cadDarkInk = true;
+      });
+    return root;
   }
 
   function scheduleTiles() {
@@ -923,11 +1042,18 @@ export async function createThreeEditor(
           object.userData.handle = entity?.handle || entity?.id;
           object.userData.layer = names.get(String(object.userData.cadLayerId));
           object.userData.cadInstancePath = entity?.instancePath || [];
+          object.userData.cadSourceEntity = entity;
           object.userData.layerLocked = true;
           object.userData.cadDisplayOnly = true;
-          object.visible &&= layerVisibility.get(String(object.userData.cadLayerId)) ?? true;
+          object.visible &&=
+            (layerVisibility.get(String(object.userData.cadLayerId)) ?? true) &&
+            (editor.scene.userData.cadNodeVisibility?.[treeKey(object)] ?? true);
         });
         root.applyMatrix4(cadToEditor);
+        root.updateMatrixWorld(true);
+        root.traverse((object: DrawingObject) => {
+          if (object.geometry) object.userData.cadPropertyInitialWorld = object.matrixWorld.clone();
+        });
         loadedTiles.set(tile.name, root);
         editor.addObject(root);
         importedRoot?.traverse((object) => {
@@ -948,6 +1074,11 @@ export async function createThreeEditor(
 
   const handle: ThreeEditorHandle = {
     selectLayerNode(id) {
+      const matches = nodeObjects(id);
+      if (matches.length) {
+        editor.selectObjects(matches);
+        return;
+      }
       const objects = drawingObjects();
       const direct = objects.find((object) => object.uuid === id);
       if (direct)
@@ -963,6 +1094,22 @@ export async function createThreeEditor(
             return prefix === id || prefix.startsWith(id + '/');
           }),
         );
+    },
+    setLayerNodeVisible(id, visible) {
+      const objects = nodeObjects(id);
+      const state = { ...editor.scene.userData.cadNodeVisibility };
+      for (const object of objects) state[treeKey(object)] = visible;
+      recordVisibility(
+        visible ? 'Show drawing node' : 'Hide drawing node',
+        () => {
+          for (const object of objects)
+            object.visible = visible && (layerVisibility.get(layerId(object)) ?? true);
+        },
+        state,
+      );
+    },
+    zoomLayerNode(id) {
+      focusObjects(nodeObjects(id));
     },
     async loadDrawing(buffer, filename, loadArtifact) {
       tileController.abort();
@@ -992,6 +1139,7 @@ export async function createThreeEditor(
         const entityId = String(object.userData.cadEntityId || object.userData.cadText?.id || '');
         const entity = entities.get(entityId);
         object.userData.cadEntityId = entityId;
+        object.userData.cadSourceEntity = entity;
         object.userData.cadDisplayOnly = Boolean(largeDisplay || entity?.displayOnly);
         object.userData.drawingEntityId = entityId || object.uuid;
         object.userData.layer = layerNames.get(String(object.userData.cadLayerId)) || '0';
@@ -1018,6 +1166,7 @@ export async function createThreeEditor(
       root.updateMatrixWorld(true);
       root.traverse((object: DrawingObject) => {
         if (!object.geometry) return;
+        object.userData.cadPropertyInitialWorld = object.matrixWorld.clone();
         object.userData.drawingDescriptor = nativeDescriptor(
           entities.get(String(object.userData.cadEntityId)),
           object,
@@ -1045,6 +1194,7 @@ export async function createThreeEditor(
         pendingCommand = '';
         pendingMirror = '';
         layerVisibility.clear();
+        editor.scene.userData.cadNodeVisibility = {};
         layerDefinitions = decoded.manifest.scene.layers.map((layer) => {
           const flags = layer.flags;
           const hidden =
@@ -1063,9 +1213,17 @@ export async function createThreeEditor(
         };
         const sourceFormat = (decoded.manifest.scene as unknown as { source?: { format?: string } })
           .source?.format;
-        editor.scene.background = new THREE.Color(
-          ['DWF', 'PDF', 'SVG'].includes(sourceFormat || '') ? '#ffffff' : '#111820',
-        );
+        editor.scene.background = new THREE.Color('#111820');
+        // Native plot colors remain in cadOriginalStyle/Properties/export;
+        // only pure-black display ink is lifted on the dark workspace.
+        if (['DWF', 'PDF', 'SVG'].includes(sourceFormat || ''))
+          root.traverse((object: DrawingObject) => {
+            const material = Array.isArray(object.material) ? object.material[0] : object.material;
+            if (material && 'color' in material && (material.color as Three.Color).getHex() === 0) {
+              (material.color as Three.Color).setHex(0xe1e6eb);
+              object.userData.cadOriginalDisplayColor = 0xe1e6eb;
+            }
+          });
         editor.addObject(root);
         if (decoded.manifest.snapData) {
           const pointToEditor = (point: number[]) =>
@@ -1481,7 +1639,10 @@ export async function createThreeEditor(
             aci: visible ? Math.abs(layer.color.aci) : -Math.abs(layer.color.aci),
           };
       }
-      for (const object of drawingObjects()) if (layerId(object) === id) object.visible = visible;
+      for (const object of drawingObjects())
+        if (layerId(object) === id)
+          object.visible =
+            visible && (editor.scene.userData.cadNodeVisibility?.[treeKey(object)] ?? true);
       editor.signals.sceneGraphChanged.dispatch();
       if (!loading) options.onDirty?.();
       scheduleSnapshot();
@@ -1717,10 +1878,13 @@ export async function createThreeEditor(
           changes.push(new commands.SetOdaObjectColorCommand(editor, object, String(value)));
         else if (['positionX', 'positionY', 'elevation'].includes(key)) {
           const position = object.getWorldPosition(new THREE.Vector3());
+          const native = propertyPosition(object);
+          const desired = native.clone();
           if (!Number.isFinite(Number(value))) throw new RangeError('Enter a finite coordinate.');
-          if (key === 'positionX') position.x = -Number(value);
-          if (key === 'positionY') position.z = Number(value);
-          if (key === 'elevation') position.y = Number(value);
+          if (key === 'positionX') desired.x = Number(value);
+          if (key === 'positionY') desired.y = Number(value);
+          if (key === 'elevation') desired.z = Number(value);
+          position.add(desired.applyMatrix4(cadToEditor).sub(native.applyMatrix4(cadToEditor)));
           if (object.parent) object.parent.worldToLocal(position);
           changes.push(new commands.SetOdaObjectPositionCommand(editor, object, position));
         } else if (key === 'rotation') {
@@ -1733,7 +1897,9 @@ export async function createThreeEditor(
             ),
           );
         } else if (key === 'layer') {
-          const id = String(value);
+          const id =
+            layerDefinitions.find((l) => l.name === String(value) || l.id === String(value))?.id ||
+            String(value);
           if (!layerDefinitions.some((layer) => layer.id === id)) {
             layerDefinitions.push({ id, name: id, visible: true });
             layerVisibility.set(id, true);

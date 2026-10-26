@@ -17,7 +17,7 @@
     "lint": "eslint . --max-warnings 0",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
-    "test": "vitest run src/lib/cadNativeClient.test.ts",
+    "test": "vitest run src/lib src/i18n",
     "test:e2e": "playwright test"
   },
   "dependencies": {

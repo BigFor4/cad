@@ -6,6 +6,18 @@ import type {
   NativeJob,
   NativeMetrics,
 } from '../types/converter';
+const eventListeners = vi.hoisted(
+  () => new Set<(event: { type: string; jobId?: string }) => void>(),
+);
+vi.mock('./jobEvents', () => ({
+  jobEvents: () => ({
+    subscribe: (listener: (event: { type: string; jobId?: string }) => void) => {
+      eventListeners.add(listener);
+      queueMicrotask(() => listener({ type: 'ready' }));
+      return () => eventListeners.delete(listener);
+    },
+  }),
+}));
 
 const sourceId = 'a'.repeat(32);
 const jobId = 'b'.repeat(32);
@@ -77,7 +89,7 @@ afterEach(() => {
 });
 
 describe('CadNativeClient direct converter contract', () => {
-  it('uploads directly to MinIO, finalizes the immutable source and opens the polled artifact', async () => {
+  it('uploads to MinIO and waits for job events without periodic HTTP polling', async () => {
     vi.useFakeTimers();
     const packet = new TextEncoder().encode('CADVIEW1test');
     const fetchMock = vi
@@ -89,7 +101,12 @@ describe('CadNativeClient direct converter contract', () => {
       .mockResolvedValueOnce(json(source, 200))
       .mockResolvedValueOnce(json({ ready: true }))
       .mockResolvedValueOnce(json(job('queued'), 202))
-      .mockResolvedValueOnce(json(job('running')))
+      .mockImplementationOnce(async () => {
+        queueMicrotask(() =>
+          eventListeners.forEach((listener) => listener({ type: 'job.updated', jobId })),
+        );
+        return json(job('running'));
+      })
       .mockResolvedValueOnce(json(job('succeeded')))
       .mockResolvedValueOnce(json(report))
       .mockResolvedValueOnce(new Response(packet));

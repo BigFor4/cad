@@ -68,6 +68,8 @@ export interface NativeArtifact {
 }
 
 export interface NativeJob {
+  generation?: number;
+  revision?: number;
   id: string;
   kind?: 'conversion';
   status: 'queued' | 'running' | 'succeeded' | 'failed';

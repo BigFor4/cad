@@ -1,5 +1,8 @@
 # Audit trước khi sửa tiếp
 
+> Cập nhật sau thực thi: xem [README trạng thái](README.md) và [báo cáo + bằng chứng](finish/implementation.md). Phần bên dưới giữ audit/thiết kế/gate ban đầu; không phải mọi mục đã được đóng.
+
+
 Audit này đọc code và báo cáo đang có trong workspace. Ảnh mới do người dùng cung cấp là bằng chứng lỗi quan sát; lượt lập plan chưa mở lại trình duyệt hoặc chạy lại toàn bộ test. Không gọi các giả thuyết dưới đây là nguyên nhân đã chứng minh trên file thật.
 
 ## Mốc đã có bằng chứng trước đó

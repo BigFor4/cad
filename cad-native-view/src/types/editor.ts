@@ -9,6 +9,8 @@ export interface EditorLayer {
 export interface EditorLayerNode {
   id: string;
   name: string;
+  visible?: boolean;
+  mixed?: boolean;
   children?: EditorLayerNode[];
 }
 
@@ -135,6 +137,8 @@ export interface ThreeEditorHandle {
   cancelNativeGeometry: () => void;
   selectLayer: (id: string) => void;
   selectLayerNode: (id: string) => void;
+  setLayerNodeVisible: (id: string, visible: boolean) => void;
+  zoomLayerNode: (id: string) => void;
   zoomLayer: (id: string) => void;
   getCommandGuide: () => DrawingCommandGuide[];
   dispose: () => void;

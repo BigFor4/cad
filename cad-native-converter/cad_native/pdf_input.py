@@ -154,17 +154,23 @@ class Document:
 def read(path):
     document=Document(path);page=document.first_page();resources=document.resolve(page.get('/Resources',{}));properties=document.resolve(resources.get('/Properties',{}))
     layers={'PDF':{'id':'PDF','name':'PDF'}};entities=[];issues=set();groups={};fill_groups={}
-    state={'matrix':list(IDENTITY),'stroke':0,'fill':0,'layer':'PDF'};stack=[];paths=[];current=[];marked=[]
+    state={'matrix':list(IDENTITY),'stroke':0,'fill':0,'layer':'PDF','width':1.,'cap':'butt','join':'miter'};stack=[];paths=[];current=[];marked=[];paint_count=0;active=None
     def layer_name(value):
         resource=document.resolve(properties.get(value,{}));name=resource.get('/Name',value)
         if isinstance(name,tuple) and name[0]=='string':name=name[1].decode('utf-8',errors='replace')
         return str(name)
     vertex_count=0
     def add_geometry(kind,values,color):
-        nonlocal vertex_count
+        nonlocal vertex_count,active
         if kind=='LINE_SEGMENTS':vertex_count+=len(values)
         if vertex_count>8000000:raise DwgError('PDF_GEOMETRY_BUDGET_EXCEEDED')
-        target=groups if kind=='LINE_SEGMENTS' else fill_groups;key=(state['layer'],color)
+        target=groups if kind=='LINE_SEGMENTS' else fill_groups
+        factor=math.sqrt(abs(state['matrix'][0]*state['matrix'][5]-state['matrix'][1]*state['matrix'][4]))
+        key=(state['layer'],color,state['width']*factor if kind=='LINE_SEGMENTS' else 0.,state['cap'],state['join'])
+        if active and (active[0]!=kind or active[1]!=key):
+            previous,token=active;buffer=groups if previous=='LINE_SEGMENTS' else fill_groups
+            if token in buffer:flush(previous,token,buffer)
+        active=(kind,key)
         if key not in target:target[key]=[]
         for start in range(0,len(values),6000):
             target.setdefault(key,[]).extend(values[start:start+6000])
@@ -183,13 +189,21 @@ def read(path):
             if vertex_count>8000000:raise DwgError('PDF_GEOMETRY_BUDGET_EXCEEDED')
             geometry={'kind':'MESH','vertices':unique,'indices':indices}
         entities.append({'id':'pdf'+str(len(entities)),'handle':str(len(entities)),'layerId':key[0],
-            'matrix':list(IDENTITY),'geometry':geometry,'style':{'rgb':key[1]},'nativeType':'PDF_VECTOR',
+            'matrix':list(IDENTITY),'geometry':geometry,'style':{'rgb':key[1],'strokeWidth':key[2],'linecap':key[3],'linejoin':key[4]},'nativeType':'PDF_VECTOR',
             'decodeStatus':'decoded','visible':True,'displayOnly':True,'packetGeometry':'display-only'})
         if len(entities)>200000:raise DwgError('PDF_ENTITY_LIMIT')
     def paint(stroke,fill,close=False,even_odd=False):
-        nonlocal paths,current
+        nonlocal paths,current,paint_count
         if current:paths.append(current)
         paths=[simplify(p) for p in paths]
+        # Only the first unlayered, opaque white rectangle matching MediaBox
+        # is a paper backdrop. Retain its provenance; never filter all white ink.
+        media=document.resolve(page.get('/MediaBox',[]))
+        if paint_count==0 and fill and not stroke and state['layer']=='PDF' and state['fill']==0xffffff and len(paths)==1 and len(paths[0]) in (4,5) and len(media)==4:
+            points=paths[0];corners={(round(x,4),round(y,4)) for x,y in ((media[0],media[1]),(media[2],media[1]),(media[2],media[3]),(media[0],media[3]))}
+            if {(round(p[0],4),round(p[1],4)) for p in points}==corners:
+                issues.add('PDF_PAPER_BACKDROP_HIDDEN');paint_count+=1;paths=[];current=[];return
+        paint_count+=1
         for points in paths:
             if close and points and points[-1]!=points[0]:points.append(points[0])
             if stroke:add_geometry('LINE_SEGMENTS',[p for a,b in zip(points,points[1:]) for p in (a,b)],state['stroke'])
@@ -249,6 +263,10 @@ def read(path):
             elif op=='cm' and len(args)==6:
                 a,b,c,d,e,f=map(float,args);m=list(IDENTITY);m[0],m[4],m[1],m[5],m[3],m[7]=a,b,c,d,e,f
                 state['matrix']=multiply(state['matrix'],m)
+            elif op=='w' and len(args)==1:
+                state['width']=max(0.,float(args[0]))
+            elif op in ('J','j') and len(args)==1:
+                state['cap' if op=='J' else 'join']=({0:'butt',1:'round',2:'square'} if op=='J' else {0:'miter',1:'round',2:'bevel'}).get(int(args[0]),'butt' if op=='J' else 'miter')
             elif op=='m' and len(args)==2:
                 if current:paths.append(current)
                 current=[point(*args)]
@@ -279,6 +297,7 @@ def read(path):
                 marked.append(state['layer'])
                 if len(args)>=2 and args[0]=='/OC':
                     name=layer_name(args[1]);state['layer']=name;layers.setdefault(name,{'id':name,'name':name})
+            elif op=='BMC':marked.append(state['layer'])
             elif op=='EMC':
                 if marked:state['layer']=marked.pop()
             elif op in ('W','W*','Do','sh','Tj','TJ',"'",'"'):issues.add('PDF_OPERATOR_UNSUPPORTED: '+op)

@@ -10,6 +10,17 @@ IDENTITY = (1.,0.,0.,0.,0.,1.,0.,0.,0.,0.,1.,0.,0.,0.,0.,1.)
 def multiply(a, b):
     return tuple(sum(a[row*4+k] * b[k*4+col] for k in range(4)) for row in range(4) for col in range(4))
 
+def inverse(matrix):
+    a,b,c,d,e,f,g,h,i=[matrix[k] for k in (0,1,2,4,5,6,8,9,10)]
+    determinant=a*(e*i-f*h)-b*(d*i-f*g)+c*(d*h-e*g)
+    if abs(determinant)<1e-18:raise DwgError('Singular annotation transform')
+    values=[v/determinant for v in (e*i-f*h,c*h-b*i,b*f-c*e,f*g-d*i,a*i-c*g,c*d-a*f,d*h-e*g,b*g-a*h,a*e-b*d)]
+    result=list(IDENTITY)
+    for row in range(3):
+        result[row*4:row*4+3]=values[row*3:row*3+3]
+        result[row*4+3]=-sum(values[row*3+k]*matrix[k*4+3] for k in range(3))
+    return tuple(result)
+
 
 def transform(matrix, point, vector=False):
     return [sum(matrix[row*4+k]*point[k] for k in range(3)) + (0. if vector else matrix[row*4+3]) for row in range(3)]
@@ -132,6 +143,10 @@ def occurrences(objects, root_block=None, limit=1000000, external=None, source_i
             else:
                 style['resolvedAci'] = aci
             lt_mode=style.get('linetypeMode',0)
+            from .stroke import WEIGHTS
+            weight=style.get('lineweightCode',29)
+            if weight==29:weight=layer.get('flags',{}).get('lineweightCode',31)
+            style['resolvedLineweightMm']=(WEIGHTS[weight]/100 if 0<=weight<len(WEIGHTS) else inherited_style.get('resolvedLineweightMm',.25) if weight==30 else .25)
             style['resolvedLinetypeHandle']=(layer.get('linetypeHandle') if lt_mode==0 else inherited_style.get('resolvedLinetypeHandle') if lt_mode==1 else style.get('linetypeHandle') if lt_mode==3 else None)
             g = entity.get('geometry')
             entry = {'occurrenceId':'/'.join([*path,h]),'entityHandle':h,'sourceSha256':source,'nativeType':entity['nativeType'],'instancePath':list(path),'effectiveLayerHandle':layer_id,'effectiveLayerSource':layer_source,'visible':bool(shown),'worldMatrix':list(parent),'style':style,'decodeStatus':entity.get('decodeStatus','error'),'drawIndex':len(result)}
@@ -167,6 +182,12 @@ def occurrences(objects, root_block=None, limit=1000000, external=None, source_i
                           [*path,h+':dimension'],(layer_source,layer_id),style,shown,(*ancestors,identity),source,overrides,True)
                 continue
             if g and g['kind'] in ('INSERT','MINSERT'):
+                attribute_delta=IDENTITY
+                context=entity.get('annotationContext')
+                if context:
+                    placement={**g,**{k:context[k] for k in ('insertion','rotation','scale')}}
+                    attribute_delta=multiply(insert_matrix(placement,[0.,0.,0.]),inverse(insert_matrix(g,[0.,0.,0.])))
+                    g=placement
                 definition = database.get(entity.get('blockHandle'),{})
                 if 'basePoint' not in definition:
                     issues.append({'code':'BLOCK_BASE_POINT_UNAVAILABLE','handle':h})
@@ -188,8 +209,20 @@ def occurrences(objects, root_block=None, limit=1000000, external=None, source_i
                 for ah in entity.get('attributeHandles',[]):
                     attribute = database.get(ah)
                     if attribute:
-                        attribute_matrix=multiply(parent,ocs(attribute.get('geometry',{}).get('normal',[0.,0.,1.])))
-                        result.append({'occurrenceId':'/'.join([*path,h,ah]),'entityHandle':ah,'sourceSha256':source,'nativeType':attribute['nativeType'],'instancePath':[*path,h],'effectiveLayerHandle':attribute.get('layerHandle',layer_id),'effectiveLayerSource':source,'visible':shown and not attribute.get('attributeFlags',0)&1,'worldMatrix':list(attribute_matrix),'style':attribute.get('style',style),'decodeStatus':attribute.get('decodeStatus','error'),'drawIndex':len(result)})
+                        attribute_matrix=multiply(multiply(parent,attribute_delta),ocs(attribute.get('geometry',{}).get('normal',[0.,0.,1.])))
+                        attribute_layer=attribute.get('layerHandle',layer_id);attribute_layer_source=source
+                        if all_layers[source].get(attribute_layer,{}).get('name')=='0':attribute_layer_source,attribute_layer=layer_source,layer_id
+                        attribute_record=all_layers[attribute_layer_source].get(attribute_layer,{})
+                        attribute_style=dict(attribute.get('style',style));aci=attribute_style.get('aci',256)
+                        if aci==256 and 'rgb' not in attribute_style:
+                            col=attribute_record.get('color',{})
+                            if col.get('colorMethod')==194:attribute_style['resolvedRgb']=col['rgb']
+                            else:attribute_style['resolvedAci']=col.get('rgb',col.get('aci',7)) if col.get('colorMethod')==195 else col.get('aci',7)
+                        elif aci==0 and 'rgb' not in attribute_style:attribute_style.update({k:v for k,v in style.items() if k in ('resolvedAci','resolvedRgb')})
+                        else:attribute_style['resolvedAci']=aci
+                        flags=attribute_record.get('flags',{})
+                        if len(result)>=limit:raise DwgError('Occurrence expansion exceeds limit')
+                        result.append({'occurrenceId':'/'.join([*path,h,ah]),'entityHandle':ah,'sourceSha256':source,'nativeType':attribute['nativeType'],'instancePath':[*path,h],'effectiveLayerHandle':attribute_layer,'effectiveLayerSource':attribute_layer_source,'visible':shown and not attribute.get('attributeFlags',0)&1 and not attribute.get('invisible') and not flags.get('off') and not flags.get('frozen'),'worldMatrix':list(attribute_matrix),'style':attribute_style,'decodeStatus':attribute.get('decodeStatus','error'),'drawIndex':len(result)})
             elif g:
                 effective = multiply(parent,ocs(g.get('normal',[0.,0.,1.]))) if g.get('coordinateSpace')=='OCS' else parent
                 entry['worldMatrix'] = list(effective)

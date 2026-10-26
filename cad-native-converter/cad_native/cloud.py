@@ -84,6 +84,8 @@ from .file_versions import FileVersions
 
 class CloudStore(FileVersions):
     def __init__(self, max_upload=128*1024*1024, max_jobs=4, timeout=900, db=None, objects=None, signer=None, start=True):
+        from .job_events import EventHub
+        self.events=EventHub()
         self.max_upload, self.max_jobs, self.timeout = max_upload, max_jobs, timeout
         self.origin = os.environ.get('CAD_PUBLIC_ORIGIN', 'http://localhost:5173').rstrip('/')
         self.allowed_origins = {self.origin, *filter(None, os.environ.get('CAD_ALLOWED_ORIGINS', '').split(','))}
@@ -415,7 +417,7 @@ class CloudStore(FileVersions):
         key = existing['requestKey'] if existing else prefix+'/request.json'
         self.put_json(key, request)
         record = {'id': identifier, 'ownerId': owner, 'sourceVersionId': source['id'], 'kind': 'conversion',
-                  'formatForm': request['formatForm'], 'formatTo': request['formatTo'], 'status': 'queued',
+                  'formatForm': request['formatForm'], 'formatTo': request['formatTo'], 'status': 'queued','generation':1,'revision':1,
                   'sourceSha256': source['sha256'], 'sourceKey': source['sourceKey'], 'requestKey': key,
                   'createdAt': stamp(), 'queuedAt':stamp(), 'converterBuild': 'cad-native-display-0.3', 'attempts': 0, 'complete': False, 'autocadComparisonVerified': False,
                   'request':request,'requestHash':signature,'artifactPrefix':prefix}
@@ -435,7 +437,7 @@ class CloudStore(FileVersions):
             if existing:
                 updated=self.db.jobs.find_one_and_update({'id':identifier,'ownerId':owner,'status':{'$in':['succeeded','failed']}},
                     {'$set':{'status':'queued','attempts':0,'queuedAt':stamp(),'request':request,'requestHash':signature,'rebuildAt':stamp(),'converterBuild':'cad-native-display-0.3'},
-                     '$unset':{'error':'','finishedAt':'','startedAt':'','leaseUntil':'','stale':''}},return_document=ReturnDocument.AFTER)
+                     '$inc':{'generation':1,'revision':1},'$unset':{'error':'','finishedAt':'','startedAt':'','leaseUntil':'','stale':''}},return_document=ReturnDocument.AFTER)
                 if not updated:return self.public_job(self.db.jobs.find_one({'id':identifier,'ownerId':owner}))
                 record=updated
             else:self.db.jobs.insert_one(record)
@@ -446,12 +448,28 @@ class CloudStore(FileVersions):
         except Exception:
             self.db.drawings.update_one({'id': source['id'], 'currentJobId': identifier}, {'$set': {'status': 'failed'}})
             raise
+        self.notify_job(record['id'])
         return self.public_job(record)
+
+    def notify_job(self,identifier):
+        record=self.db.jobs.find_one({'id':identifier})
+        if record:
+            self.events.publish(record['ownerId'],{'type':'job.updated','jobId':record['id'],
+                'sourceVersionId':record['sourceVersionId'],'status':record['status'],
+                'generation':record.get('generation',0),'revision':record.get('revision',0)})
+
+    def fail_queued(self,owner,source_ids):
+        # Deletion is also a terminal job transition. Wake event-driven waiters
+        # after the durable write, including jobs never claimed by the worker.
+        for job in self.db.jobs.find({'ownerId':owner,'sourceVersionId':{'$in':source_ids},'status':'queued'},{'id':1}):
+            changed=self.db.jobs.update_one({'id':job['id'],'ownerId':owner,'status':'queued'},
+                {'$set':{'status':'failed','finishedAt':stamp(),'error':{'code':'DELETED','message':'Source version deleted.'}},'$inc':{'revision':1}})
+            if changed.modified_count:self.notify_job(job['id'])
 
     def public_job(self, record):
         from .server import ARTIFACTS
         result = {k: record[k] for k in ('id', 'kind', 'status', 'createdAt', 'sourceVersionId', 'sourceSha256', 'formatForm', 'formatTo', 'complete', 'autocadComparisonVerified')}
-        for key in ('startedAt', 'finishedAt', 'error', 'converterBuild', 'rebuildAt'):
+        for key in ('startedAt', 'finishedAt', 'error', 'converterBuild', 'rebuildAt','generation','revision'):
             if key in record:
                 result[key] = record[key]
         result['artifacts'] = [{'name': name, 'contentType': ARTIFACTS.get(name, 'application/octet-stream' if name.endswith('.cadview') else 'application/json'),
@@ -465,9 +483,10 @@ class CloudStore(FileVersions):
                 attempt = uuid.uuid4().hex
                 record = self.db.jobs.find_one_and_update(
                     {'attempts': {'$lt': 3}, '$or': [{'status': 'queued'}, {'status': 'running', 'leaseUntil': {'$lt': utc()}}]},
-                    {'$set': {'status': 'running', 'attempt': attempt, 'leaseUntil': utc()+timedelta(seconds=60), 'startedAt': stamp()}, '$inc': {'attempts': 1}},
+                    {'$set': {'status': 'running', 'attempt': attempt, 'leaseUntil': utc()+timedelta(seconds=60), 'startedAt': stamp()}, '$inc': {'attempts': 1,'revision':1}},
                     sort=[('queuedAt',1),('createdAt', 1)], return_document=ReturnDocument.AFTER)
                 if record:
+                    self.notify_job(record['id'])
                     lease_stop = threading.Event()
                     def renew_lease():
                         while not lease_stop.wait(10):
@@ -494,10 +513,11 @@ class CloudStore(FileVersions):
 
     def finish(self, record, status, **values):
         result = self.db.jobs.update_one({'id': record['id'], 'attempt': record['attempt'], 'status': 'running'},
-            {'$set': {'status': status, 'finishedAt': stamp(), **values}, '$unset': {'leaseUntil': ''}})
+            {'$set': {'status': status, 'finishedAt': stamp(), **values}, '$inc':{'revision':1},'$unset': {'leaseUntil': ''}})
         if result.modified_count:
             self.db.drawings.update_one({'id': record['sourceVersionId'], 'currentJobId': record['id'], 'status': {'$ne': 'deleted'}},
                 {'$set': {'status': 'ready' if status == 'succeeded' else 'failed', 'updatedAt': stamp()}})
+            self.notify_job(record['id'])
 
     def reconcile(self):
         # Repair cross-collection publication if a process died between writes.
@@ -601,10 +621,14 @@ class CloudStore(FileVersions):
             return
         if method == 'GET' and path == '/v1/capabilities':
             from .versions import capabilities
-            handler.json_response(200, {**capabilities(), 'storage': 'minio', 'limits': {'maxUploadBytes': self.max_upload, 'jobTimeoutSeconds': self.timeout, 'workers': 1}})
+            handler.json_response(200, {**capabilities(), 'storage': 'minio', 'jobEvents': {'protocol':'job-events-v1','transport':'websocket','path':'/v1/events','authentication':'session-cookie','scope':'authenticated-user','recovery':'http-snapshot','durable':False,'multiInstance':False}, 'limits': {'maxUploadBytes': self.max_upload, 'jobTimeoutSeconds': self.timeout, 'workers': 1}})
             return
         user = self.user(handler)
         owner = user['id']
+        if method=='GET' and path=='/v1/events':
+            from .job_events import serve
+            serve(handler,self,owner)
+            return
         if self.file_routes(handler,url,user):return
         parts = path.strip('/').split('/')
         if method == 'GET' and path == '/v1/drawings':
@@ -638,7 +662,7 @@ class CloudStore(FileVersions):
                 return
             if method == 'DELETE' and len(parts) == 3:
                 self.db.drawings.update_one({'id': record['id'], 'ownerId': owner}, {'$set': {'status': 'deleted'}})
-                self.db.jobs.update_many({'sourceVersionId': record['id'], 'status': 'queued'}, {'$set': {'status': 'failed', 'error': {'code': 'DELETED', 'message': 'File đã xóa.'}}})
+                self.fail_queued(owner,[record['id']])
                 handler.json_response(200, {'deleted': True})
                 return
             if method == 'POST' and action == 'complete-upload':

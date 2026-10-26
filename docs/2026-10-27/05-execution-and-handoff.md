@@ -1,5 +1,8 @@
 # Thứ tự thực hiện và kiểm chứng ngày 27/10
 
+> Cập nhật sau thực thi: xem [README trạng thái](README.md) và [báo cáo + bằng chứng](finish/implementation.md). Phần bên dưới giữ audit/thiết kế/gate ban đầu; không phải mọi mục đã được đóng.
+
+
 ## Bắt đầu
 
 1. Đọc [README](README.md), [audit](01-audit.md), `AGENTS.md` hiện hành; kiểm tra Git status và process/port để không đè hoặc tắt môi trường của người dùng.

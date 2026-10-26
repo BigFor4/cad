@@ -1,5 +1,8 @@
 # Toàn bộ backlog chưa hoàn tất
 
+> Cập nhật sau thực thi: xem [README trạng thái](README.md) và [báo cáo + bằng chứng](finish/implementation.md). Phần bên dưới giữ audit/thiết kế/gate ban đầu; không phải mọi mục đã được đóng.
+
+
 Đây là danh sách hiện hành của phần chưa xong, tổng hợp từ plan 01–25 và F19/F20. Các đầu việc D00–D09 nằm trong [plan yêu cầu mới](02-new-requests.md), không được triển khai trùng dưới ID B. Phần đã làm chỉ được tái sử dụng trong phạm vi đã kiểm chứng.
 
 ## B01 — Fidelity ECS, font, ký hiệu và layer semantics — partial/recheck

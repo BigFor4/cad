@@ -1,6 +1,6 @@
 # Kế hoạch tiếp tục ngày 2026-10-27
 
-Đây là nơi theo dõi tập trung **toàn bộ việc còn mở** và yêu cầu mới của người dùng cho ngày 27/10. Lượt bàn giao này chỉ rà soát và viết tài liệu; chưa triển khai socket hoặc sửa các lỗi mới. Các báo cáo ngày 24–25/10 giữ nguyên ngày và phạm vi bằng chứng của chúng.
+Đây là nơi theo dõi tập trung **toàn bộ việc còn mở** và yêu cầu mới của người dùng cho ngày 27/10. Đã thực thi các sửa chữa subset trong đợt này; trạng thái và giới hạn hiện tại ở bảng dưới và [báo cáo kiểm chứng](finish/implementation.md). Ngày chạy thực tế là 26/10; tên folder 27/10 giữ theo yêu cầu kế hoạch. Các báo cáo ngày 24–25/10 giữ nguyên ngày và phạm vi bằng chứng của chúng.
 
 ## Đọc theo thứ tự
 
@@ -10,17 +10,25 @@
 4. [Backlog tổng hợp từ tất cả plan cũ](04-consolidated-backlog.md).
 5. [Thứ tự thực hiện, kiểm chứng và bàn giao cuối ngày](05-execution-and-handoff.md).
 
-## Ưu tiên
+## Trạng thái sau thực thi
 
-| Đợt | Việc | Trạng thái lúc bàn giao |
+| ID | Trạng thái | Phạm vi đã kiểm chứng / phần tiếp tục |
 |---|---|---|
-| Chuẩn bị | D00: source/version/job/build/ROI, fixture và ảnh chuẩn | Chưa làm cho bộ yêu cầu mới |
-| Ưu tiên ngay | D05 pan; D01 WebSocket và ngừng poll liên tục | Chưa sửa |
-| Hiển thị | D02 PDF thiếu nội dung/layer; D03 nền; D06 ký hiệu X; D08 Properties | Chưa sửa theo ảnh mới |
-| Hình học/UI | D04 độ dày; D09 đường cong; D07 thao tác node con | Chưa hoàn tất |
-| Tồn đọng lớn | B01–B13 trong backlog tổng hợp | Partial hoặc chưa triển khai |
+| D00 | done cho ECS/PDF mẫu | SHA/version/job, ảnh cùng camera, native identity và fixture |
+| D01 | done cho single API instance | Owner-room WS, auth/Origin/logout, reconnect/snapshot, revision rebuild; không poll liên tục. Broker nhiều replica chưa có |
+| D05 | done | Input chuột thật giữ tỷ lệ khi pan/double-middle; wheel zoom |
+| D06 | done cho vùng X/A/1 ECS | Native Middle alignment, layer ATTRIB và CANNOSCALE 1:100; đối chiếu viewer và PDF xuất mở độc lập. Chưa mọi annotation class/version |
+| D07 | partial | Eye/fit leaf và INSERT group, stable identity và giữ trạng thái con/undo đã có; còn QA đủ instance/tiled unload-reload và native GROUP/filter theo B01 |
+| D02 | partial | Mẫu PDF phục hồi paint order, nền giấy và stroke style; còn XObject/font/clipping/OCMD, per-page omissions |
+| D03 | partial | Workspace tối, source ink tách display ink, PDF/SVG paper rule giữ fill thật; còn toàn bộ mask/theme/import profiles |
+| D04 | partial | Lineweight và width giữ qua view/DXF/SVG/PDF subset; còn CTB/STB, mọi join/cap/dash và layout/plot scale |
+| D08 | partial | Màu source, native WCS anchor, tên layer + edit/undo đã kiểm; còn đầy đủ rotation/units/BYBLOCK/multi-select/nested edits |
+| D09 | partial | Cubic SVG/PDF, control-point NURBS + DXF SPLINE, tối ưu tessellation; còn fit-only/discontinuous spline và chứng minh sai số toàn miền |
+| B01–B13 | tiếp tục mở | Không đổi các codec/writer lớn thành done; xem backlog tổng hợp |
 
-Đây là thứ tự xử lý, **không phải cam kết hoàn tất tất cả trong một ngày**. D02/D04/D09 và các codec/writer có thể cần nhiều đợt; ghi phần đã đạt và phần còn thiếu khi dừng.
+[Báo cáo chi tiết, lệnh kiểm chứng và phần còn lại](finish/implementation.md) · [Kết quả máy đọc](evidence/verification.json) · [31 file corpus](evidence/corpus-api.json).
+
+Chỉ đóng các scope được ghi rõ. 31/31 có bản xem không chứng minh 31/31 đủ layer/geometry, và PDF model-fit chưa phải bản plot gốc.
 
 ## Quy tắc tiếp tục dành cho agent
 

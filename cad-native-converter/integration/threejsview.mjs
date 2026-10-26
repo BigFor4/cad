@@ -1,4 +1,5 @@
 // Original adapter; the host supplies its own Three.js runtime. No CAD SDK imports.
+import {attachStroke} from './stroke-display.mjs';
 const magic='CADVIEW1';
 export async function unpackView(buffer) {
   if(new TextDecoder().decode(new Uint8Array(buffer,0,Math.min(8,buffer.byteLength)))!=='CADVIEWZ')return buffer;
@@ -25,7 +26,8 @@ function rgb(style,paper=false){const value=style.resolvedRgb??style.rgb;if(Numb
   if(aci>=10&&aci<250){const hue=Math.floor((aci-10)/10)/24*6,shade=(aci-10)%10,v=[1,1,.65,.65,.5,.5,.3,.3,.15,.15][shade],s=shade%2?.5:1,c=v*s,x=c*(1-Math.abs(hue%2-1)),m=v-c;const channels=[[c,x,0],[x,c,0],[0,c,x],[0,x,c],[x,0,c],[c,0,x]][Math.floor(hue)];return channels.reduce((n,k)=>(n<<8)|Math.round((k+m)*255),0);}
   return 0xc0c0c0;
 }
-export function createView(decoded,THREE,{paper=false,fontFamily=family=>JSON.stringify(family)}={}) {
+export function resolveStyleColor(style){return rgb(style);}
+export function createView(decoded,THREE,{paper=false,fontFamily=family=>JSON.stringify(family),displayColor=color=>color}={}) {
   const {manifest,values}=decoded,root=new THREE.Group();root.name='CAD Native view';
   const origin=manifest.coordinates.origin;root.position.fromArray(origin);
   root.userData.cadCoordinates=manifest.coordinates;root.userData.cadLayers=manifest.scene.layers;root.userData.cadSnapData=manifest.snapData;
@@ -40,19 +42,20 @@ export function createView(decoded,THREE,{paper=false,fontFamily=family=>JSON.st
     object.name=item.id;object.visible=item.visible;object.userData.cadLayerId=item.layerId;object.userData.cadEntityId=item.entityId;
     if(item.colors){const descriptor=item.colors;if(descriptor.type!=='Uint8Array'||descriptor.length!==data.length||descriptor.offset<0||descriptor.offset+descriptor.length>decoded.binaryLength)throw Error('Invalid color buffer');const colors=decoded.byteValues(descriptor);geometry.setAttribute('color',new THREE.BufferAttribute(colors,3,true));object.material.vertexColors=true;}
     if(item.role==='overview'){object.userData.cadRole='helper';object.userData.cadTileId=item.tileId;object.userData.locked=true;}
-    object.userData.cadOriginalDisplayColor=object.material.color.getHex();object.userData.cadOriginalStyle=item.style;
+    object.userData.cadOriginalDisplayColor=object.material.color.getHex();object.userData.cadOriginalStyle=item.style;object.userData.cadSourceColor='#'+rgb(item.style,paper).toString(16).padStart(6,'0');
     if((item.kind==='Line'||item.kind==='LineSegments')&&entities.has(item.entityId)&&entities.get(item.entityId).packetGeometry!=='display-only'){object.userData.cadAnalytic=entities.get(item.entityId);object.userData.cadOriginalPositions=Array.from(data);}
+    if(item.kind==='Line'||item.kind==='LineSegments')attachStroke(object,item.style,THREE);
     root.add(object);
   }
   if(typeof document!=='undefined')for(const item of manifest.texts||[]){const l=item.layout,b=l.inkBounds;if(!b||b[2]<=b[0]||b[3]<=b[1])continue;const pixelScale=Math.min(64/Math.max(item.geometry.height,1e-6),2048/Math.max(b[2]-b[0],b[3]-b[1]));const padding=4;
     const canvas=document.createElement('canvas');canvas.width=Math.ceil((b[2]-b[0])*pixelScale)+padding*2;canvas.height=Math.ceil((b[3]-b[1])*pixelScale)+padding*2;
-    const ctx=canvas.getContext('2d');ctx.fillStyle='#'+rgb(item.style,paper).toString(16).padStart(6,'0');
+    const ctx=canvas.getContext('2d');ctx.fillStyle='#'+displayColor(rgb(item.style,paper)).toString(16).padStart(6,'0');
     for(const line of l.lines)for(const c of line){ctx.save();ctx.translate((c.x-b[0])*pixelScale+padding,(b[3]-c.y)*pixelScale+padding);ctx.scale(c.widthFactor,1);ctx.font=`${c.italic?'italic ':''}${c.bold?'bold ':''}${c.fontSize*pixelScale}px ${fontFamily(c.family,c.fontHash)}`;ctx.fillText(c.char,0,0);ctx.restore();}
     const width=canvas.width/pixelScale,height=canvas.height/pixelScale,geometry=new THREE.PlaneGeometry(width,height);geometry.translate(b[0]-padding/pixelScale+width/2,b[3]+padding/pixelScale-height/2,0);
     const texture=new THREE.CanvasTexture(canvas);const object=new THREE.Mesh(geometry,new THREE.MeshBasicMaterial({map:texture,transparent:true,side:THREE.DoubleSide,depthWrite:false,toneMapped:false}));
     const m=new THREE.Matrix4().fromArray(transpose(item.matrix));m.premultiply(new THREE.Matrix4().makeTranslation(-origin[0],-origin[1],-origin[2]));object.applyMatrix4(m);
     object.visible=item.visible;object.name=item.entityId+':text';object.userData.cadLayerId=item.layerId;
-    object.userData.cadOriginalDisplayColor=object.material.color.getHex();object.userData.cadOriginalStyle=item.style;
+    object.userData.cadOriginalDisplayColor=object.material.color.getHex();object.userData.cadOriginalStyle=item.style;object.userData.cadSourceColor='#'+rgb(item.style,paper).toString(16).padStart(6,'0');
     object.userData.cadDecoration=!!item.decoration;object.userData.cadEntityId=item.entityId;
     // The text frame is already in object.matrix: never apply its native
     // alignment point a second time during snapshot/export.
@@ -69,7 +72,7 @@ export function captureSnapshot(root,THREE,{includeHidden=true}={}) {
     if(object.userData?.cadDecoration||!object.geometry||(!includeHidden&&!object.visible)||object.userData?.cadRole==='helper'||object.isTransformControls)return;
     const layer=String(object.userData.cadLayerId||'viewport-default');if(!layers.has(layer))layers.set(layer,{id:layer,name:layer});
     let visible=object.visible;for(let p=object.parent;p;p=p.parent)visible=visible&&p.visible;
-    const id=object.uuid,currentColor=object.material?.color?.getHex?.()??0xffffff,style=currentColor===object.userData.cadOriginalDisplayColor?object.userData.cadOriginalStyle:{rgb:currentColor};
+    const id=object.uuid,currentColor=object.material?.color?.getHex?.()??0xffffff,explicit=object.userData.textColor||object.userData.lineColor,style=explicit&&explicit!==object.userData.cadSourceColor?{rgb:parseInt(explicit.replace('#',''),16)}:currentColor===object.userData.cadOriginalDisplayColor?object.userData.cadOriginalStyle:{rgb:currentColor};
     const wcs=new THREE.Matrix4().fromArray(transpose(worldFromView));
     if(object.userData.cadText){
       const textFrame=object.matrixWorld.clone(),raster=object.userData.cadTextRaster;

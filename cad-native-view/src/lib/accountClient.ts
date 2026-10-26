@@ -1,5 +1,6 @@
 import type { NativeSourceFormat } from '../types/converter';
 import { i18n } from '../i18n';
+import { stopJobEvents } from './jobEvents';
 
 const errorKeys: Record<string, string> = {
   EMAIL_EXISTS: 'emailExists',
@@ -67,6 +68,7 @@ export async function accountRequest<T>(path: string, init: RequestInit = {}): P
       window.dispatchEvent(new Event('cad-session-expired'));
     throw new Error(localizedError(data.error?.code || ''));
   }
+  if (path === '/auth/logout') stopJobEvents();
   return data as T;
 }
 export function postAccount<T>(path: string, body: unknown = {}): Promise<T> {

@@ -1,6 +1,6 @@
 # Plan sửa các yêu cầu mới
 
-Tất cả D01–D09 đang mở. Không sửa runtime trong lượt bàn giao tài liệu này.
+Plan/gate gốc được giữ bên dưới. **Đã có triển khai:** xem [trạng thái hiện tại](README.md) và [báo cáo thực thi](finish/implementation.md); không dùng câu trạng thái ban đầu để suy ra chưa có code. Các mục partial tiếp tục theo phần còn lại trong báo cáo.
 
 ## D00 — Baseline và phân loại lỗi trước sửa
 

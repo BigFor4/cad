@@ -9,6 +9,17 @@ from .geometry import transform
 from .svg import color
 from .text_layout import font
 from .view import build_view
+from .stroke import width as stroke_width,millimetres
+
+def analytic_paths(scene,tolerance):
+    from .curve_export import commands
+    patterns={p['id']:p for p in scene.get('linetypes',[])};result={}
+    for entity in scene['entities']:
+        pattern=patterns.get(entity.get('sourceId','')+':'+str(entity.get('style',{}).get('resolvedLinetypeHandle')))
+        if pattern and pattern.get('dashes'):continue
+        path=commands(entity,tolerance)
+        if path:result[entity['id']]=path
+    return result
 
 
 def pdf_number(value):
@@ -38,17 +49,24 @@ def display(scene,tolerance):
 
 def svg(scene,destination,tolerance=1.,paper=True):
     manifest,objects,texts,bounds=display(scene,tolerance);x,y,X,Y=bounds
-    fragments=[];font_css={};issues=[issue for item in texts for issue in item['layout']['issues']]
+    fragments=[];font_css={};issues=[issue for item in texts for issue in item['layout']['issues']];analytic=analytic_paths(scene,tolerance);emitted=set()
     for item,vertices in objects:
         rgb=color(item['style'],paper)
         pairs=list(zip(vertices[::2],vertices[1::2])) if item['kind']=='LineSegments' else list(zip(vertices,vertices[1:]))
         d=' '.join(f'M{a[0]:.12g},{-a[1]:.12g} L{b[0]:.12g},{-b[1]:.12g}' for a,b in pairs)
+        if item['kind'] in ('Line','LineSegments') and item['entityId'] in analytic:
+            if item['entityId'] in emitted:continue
+            emitted.add(item['entityId']);d=' '.join(op+' '.join(f'{p[0]:.12g},{-p[1]:.12g}' for p in points) for op,points in analytic[item['entityId']])
         identity=f'data-cad-layer="{html.escape(item["layerId"],quote=True)}" data-cad-entity-id="{html.escape(item["entityId"],quote=True)}"'
         if item['kind'] in ('Fill','Triangles'):
             polygons=[vertices[i:i+3] for i in range(0,len(vertices),3)] if item['kind']=='Triangles' else [vertices]
             d=' '.join('M'+' L'.join(f'{p[0]:.12g},{-p[1]:.12g}' for p in polygon)+' Z' for polygon in polygons)
             fragments.append(f'<path {identity} d="{d}" fill="{rgb}"/>')
-        else:fragments.append(f'<path {identity} d="{d}" fill="none" stroke="{rgb}" stroke-width="0.7" vector-effect="non-scaling-stroke"/>')
+        else:
+            style=item['style'];effect='' if 'strokeWidth' in style else ' vector-effect="non-scaling-stroke"'
+            cap=style.get('linecap','butt');cap=cap if cap in ('butt','round','square') else 'butt'
+            join=style.get('linejoin','miter');join=join if join in ('miter','round','bevel') else 'miter'
+            fragments.append(f'<path {identity} d="{d}" fill="none" stroke="{rgb}" stroke-width="{stroke_width(style):.12g}" stroke-linecap="{cap}" stroke-linejoin="{join}"{effect}/>')
     for item in texts:
         m=item['matrix'];rgb=color(item['style'],paper)
         for line in item['layout']['lines']:
@@ -65,7 +83,7 @@ def svg(scene,destination,tolerance=1.,paper=True):
     width,height=max(X-x,1.),max(Y-y,1.)
     Path(destination).write_text(f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="{x} {-Y} {width} {height}"><metadata>{html.escape(json.dumps({"complete":False,"unsupported":manifest["metrics"]["unsupportedTypes"]}))}</metadata><style>{"".join(font_css.values())}</style>{"".join(fragments)}</svg>',encoding='utf-8')
     return {'profile':'static-2d-subset','objects':len(objects),'textRuns':len(texts),'issues':sorted(set(issues)),
-        'limitations':['Top-view projection; plot layouts, clipping, lineweights and native replay are not preserved.']}
+        'limitations':['Top-view projection; complete plot layouts, clipping and native replay are not preserved.']}
 
 
 def pdf(scene,destination,tolerance=1.):
@@ -74,7 +92,7 @@ def pdf(scene,destination,tolerance=1.):
     # Fit the page to the actual displayed drawing rather than a fixed A2
     # sheet whose unused aspect ratio can dwarf a narrow drawing.
     page_width=(X-x)*scale+40;page_height=(Y-y)*scale+40
-    contents=[];fonts={};issues=[issue for item in texts for issue in item['layout']['issues']];objects_pdf=[]
+    contents=[];fonts={};issues=[issue for item in texts for issue in item['layout']['issues']];objects_pdf=[];analytic=analytic_paths(scene,tolerance);emitted=set()
     def add(data):objects_pdf.append(data.encode() if isinstance(data,str) else data);return len(objects_pdf)
     def stream(data,extra=''):
         compressed=zlib.compress(data)
@@ -87,7 +105,12 @@ def pdf(scene,destination,tolerance=1.):
             contents.append(channels+' rg\n'+' '.join(point(polygon[0])+' m '+' '.join(point(p)+' l' for p in polygon[1:])+' h' for polygon in polygons)+' f')
         else:
             pairs=zip(vertices[::2],vertices[1::2]) if item['kind']=='LineSegments' else zip(vertices,vertices[1:])
-            contents.append(channels+' RG 0.3 w\n'+' '.join(point(a)+' m '+point(b)+' l' for a,b in pairs)+' S')
+            style=item['style'];weight=float(style['strokeWidth'])*scale if 'strokeWidth' in style else millimetres(style)*72/25.4
+            path=' '.join(point(a)+' m '+point(b)+' l' for a,b in pairs)
+            if item['entityId'] in analytic:
+                if item['entityId'] in emitted:continue
+                emitted.add(item['entityId']);path=' '.join(' '.join(point(p) for p in points)+' '+{'M':'m','L':'l','C':'c','Z':'h'}[op] for op,points in analytic[item['entityId']])
+            contents.append(channels+' RG '+pdf_number(weight)+' w '+str({'butt':0,'round':1,'square':2}.get(style.get('linecap'),0))+' J '+str({'miter':0,'round':1,'bevel':2}.get(style.get('linejoin'),0))+' j\n'+path+' S')
     for item in texts:
         m=item['matrix'];rgb=int(color(item['style'],True)[1:],16)
         contents.append(' '.join(f'{((rgb>>k)&255)/255:.5g}' for k in (16,8,0))+' rg')

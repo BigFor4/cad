@@ -117,9 +117,15 @@ def frame_length(frame):
 def frame_path(frame,tolerance=1.):
     radius=math.hypot(*frame['axisX'])+math.hypot(*frame['axisY'])
     step=2*math.acos(max(-1.,min(1.,1-tolerance/max(radius,1e-12))))
-    n=max(4,int(math.ceil(abs(frame['sweep'])/min(step or .01,math.pi/8))))
+    n=max(4,int(math.ceil(abs(frame['sweep'])/min(step or .01,math.pi/32))))
     if n>16384:raise DwgError('Curve tessellation exceeds profile budget')
-    return [frame_point(frame,frame['start']+frame['sweep']*i/n) for i in range(n+1)]
+    # Hot path for repeated block arcs: avoid allocating five temporary 3-vectors
+    # per vertex while keeping the same parameter samples and error budget.
+    cx,cy,cz=frame['center'];xx,xy,xz=frame['axisX'];yx,yy,yz=frame['axisY'];points=[]
+    for i in range(n+1):
+        angle=frame['start']+frame['sweep']*i/n;c,s=math.cos(angle),math.sin(angle)
+        points.append([cx+xx*c+yx*s,cy+xy*c+yy*s,cz+xz*c+yz*s])
+    return points
 
 
 def primitive(entity,tolerance=1.):
@@ -153,7 +159,7 @@ def primitive(entity,tolerance=1.):
         length,method,error=frame_length(frame);result.update(length=length,method=method,error=error)
     elif kind in ('LWPOLYLINE','POLYLINE_2D'):
         if kind=='POLYLINE_2D' and (g.get('geometryAssemblyStatus')!='complete' or g.get('curveType') or g.get('flags',0)&6):return result
-        vertices=g.get('vertices',[]);bulges=g.get('bulges',[]);length=0.;error=0.;path=[];method='analytic'
+        vertices=g.get('vertices',[]);bulges=g.get('bulges',[]);length=0.;error=0.;path=[];method='analytic';wide=False;thin=[]
         for i in range(len(vertices) if g.get('closed') else max(0,len(vertices)-1)):
             a,b=vertices[i],vertices[(i+1)%len(vertices)];bulge=bulges[i] if i<len(bulges) else 0
             if bulge and math.dist(a[:2],b[:2])>1e-12:
@@ -165,7 +171,19 @@ def primitive(entity,tolerance=1.):
             else:
                 part=[transform(m,a),transform(m,b)];length+=math.dist(*part);segment(*part,str(i))
             path.extend(part if not path else part[1:])
-        result['paths']=[path] if path else [];result.update(length=length,method=method,error=error)
+            widths=g.get('widths',[]);w=widths[i] if i<len(widths) else [g.get('constantWidth',0.)]*2
+            if any(w):
+                from .stroke import ribbon
+                local=frame_path(bulge_frame(a,b,bulge,IDENTITY),tolerance) if bulge and math.dist(a[:2],b[:2])>1e-12 else [a,b]
+                result['fills'].extend([[transform(m,p) for p in quad] for quad in ribbon(local,*w)]);wide=True
+            else:thin.append(part)
+        result['paths']=([path] if path else []) if not wide else thin;result.update(length=length,method=method,error=error)
+    elif kind=='SPLINE':
+        from .spline import sample
+        try:path,length,error,chord=sample(g,m,tolerance)
+        except DwgError as failure:result['reason']=str(failure);return result
+        result['paths']=[path];result.update(length=length,method='numerical-nurbs',error=error,sampledChordError=chord)
+        snap(path[0],'endpoint','start');snap(path[-1],'endpoint','end')
     elif kind in ('SOLID','TRACE'):
         result['fills']=[[transform(m,g['vertices'][i]) for i in (0,1,3,2)]]
     elif kind=='MESH':

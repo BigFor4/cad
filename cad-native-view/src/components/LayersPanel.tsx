@@ -11,26 +11,59 @@ function LayerTree({
   editor: ThreeEditorHandle | null;
 }) {
   const [page, setPage] = useState(0);
+  const { t } = useTranslation();
+  const actions = (node: EditorLayerNode) => (
+    <>
+      <button
+        className="icon-button"
+        aria-label={t(node.visible ? 'layers.hideNode' : 'layers.showNode', { name: node.name })}
+        aria-pressed={node.mixed ? 'mixed' : Boolean(node.visible)}
+        onClick={(e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          editor?.setLayerNodeVisible(node.id, !node.visible || Boolean(node.mixed));
+        }}
+      >
+        <Icon name={node.visible ? 'eye' : 'eyeOff'} size={14} />
+      </button>
+      <button
+        className="layer-name-button"
+        title={node.name}
+        onClick={(e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          editor?.selectLayerNode(node.id);
+        }}
+      >
+        {node.name}
+      </button>
+      <button
+        className="icon-button"
+        aria-label={t('layers.zoomNode', { name: node.name })}
+        onClick={(e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          editor?.zoomLayerNode(node.id);
+        }}
+      >
+        <Icon name="fit" size={14} />
+      </button>
+    </>
+  );
   return (
     <div className="layer-tree" role="group">
       {nodes.slice(page * 100, (page + 1) * 100).map((node) =>
         node.children ? (
           <details key={node.id}>
             <summary>
-              <button onClick={() => editor?.selectLayerNode(node.id)}>{node.name}</button>{' '}
-              <span>{node.children.length}</span>
+              {actions(node)} <span>{node.children.length}</span>
             </summary>
             <LayerTree nodes={node.children} editor={editor} />
           </details>
         ) : (
-          <button
-            className="layer-tree-entity"
-            key={node.id}
-            title={node.name}
-            onClick={() => editor?.selectLayerNode(node.id)}
-          >
-            {node.name}
-          </button>
+          <div className="layer-tree-entity" key={node.id} title={node.name}>
+            {actions(node)}
+          </div>
         ),
       )}
       {nodes.length > 100 && (

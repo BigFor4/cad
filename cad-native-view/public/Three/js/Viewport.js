@@ -8048,11 +8048,11 @@ function Viewport( editor ) {
 		if ( object ) { event.preventDefault(); openTextEditorForObject( object ); }
 	} );
 
-	container.dom.addEventListener( 'auxclick', event => { if ( event.button === 1 ) { event.preventDefault(); if ( event.detail === 2 ) editor.setView( 'fit' ); } } );
+	container.dom.addEventListener( 'auxclick', event => { if ( event.button === 1 ) event.preventDefault(); } );
 	container.dom.addEventListener( 'dblclick', function ( event ) {
 		if ( event.button !== 1 || event.target !== renderer?.domElement && event.target !== container.dom ) return;
 		event.preventDefault();
-		editor.setView( 'fit' );
+		// Middle button never fits or zooms: wheel and explicit view controls only.
 	} );
 
 	signals.geometryChanged.add( function ( object ) {

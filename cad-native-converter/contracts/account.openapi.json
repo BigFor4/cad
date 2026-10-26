@@ -1329,6 +1329,28 @@
           }
         ]
       }
+    },
+    "/v1/events": {
+      "get": {
+        "operationId": "watchUserJobs",
+        "summary": "Authenticated user job events",
+        "x-websocket": true,
+        "description": "RFC 6455 server push with session cookie and allowed Origin. No client subscriptions. ready requires an HTTP snapshot; job.updated includes jobId, status, generation and monotonic revision. In-process, single API instance; reconnect/resnapshot after interruption.",
+        "responses": {
+          "101": {
+            "description": "Upgrade to job-events-v1 WebSocket"
+          },
+          "401": {
+            "description": "Session missing or expired"
+          },
+          "403": {
+            "description": "Origin rejected"
+          },
+          "429": {
+            "description": "User connection limit"
+          }
+        }
+      }
     }
   }
 }

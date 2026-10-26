@@ -11,7 +11,8 @@ import { CommandPalette } from './components/CommandPalette';
 import { DrawingToolsMenu } from './components/DrawingToolsMenu';
 import { DraftingStatusControls } from './components/DraftingStatusControls';
 import { FileLibrary } from './components/FileLibrary';
-import { localizedError, navigate, postAccount } from './lib/accountClient';
+import { localizedError, navigate, postAccount, accountRequest } from './lib/accountClient';
+import { jobEvents } from './lib/jobEvents';
 import { CadNativeError, cadNativeClient } from './lib/cadNativeClient';
 import { createThreeEditor } from './lib/threeEditor';
 import { i18n, locales, useTranslation } from './i18n';
@@ -25,7 +26,7 @@ import {
   progressAtom,
 } from './state/workspace';
 import type { EditorPoint, EditorSnapshot, ThreeEditorHandle } from './types/editor';
-import type { NativeFidelityReport, NativeTargetFormat } from './types/converter';
+import type { NativeFidelityReport, NativeTargetFormat, NativeJob } from './types/converter';
 
 function download(blob: Blob, filename: string) {
   const url = URL.createObjectURL(blob);
@@ -312,6 +313,44 @@ export default function App() {
     // A route opens once when the editor becomes available; modal selections call openFile directly.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [editor]);
+
+  const reloadFromEvent = useRef<(jobId: string, revision: number) => void>(() => {});
+  useEffect(() => {
+    reloadFromEvent.current = (id, revision) => {
+      if (!document || document.job.id !== id || revision <= (document.job.revision ?? 0) || busy)
+        return;
+      if (dirty) {
+        setMessage(t('account.rebuildReady'));
+        return;
+      }
+      const identifier = window.location.pathname.match(/^\/viewer\/([a-f0-9]{32})$/)?.[1];
+      if (identifier)
+        void openFile(
+          identifier,
+          new URLSearchParams(window.location.search).get('version') || undefined,
+        );
+    };
+  });
+  useEffect(() => {
+    if (!document?.job.id) return;
+    const id = document.job.id;
+    let cancelled = false;
+    const stop = jobEvents().subscribe((event) => {
+      if (event.type === 'job.updated' && event.jobId === id && event.status === 'succeeded')
+        reloadFromEvent.current(id, event.revision ?? 0);
+      if (event.type === 'ready')
+        void accountRequest<NativeJob>('/v1/jobs/' + id)
+          .then((job) => {
+            if (!cancelled && job.status === 'succeeded')
+              reloadFromEvent.current(id, job.revision ?? 0);
+          })
+          .catch(() => {});
+    });
+    return () => {
+      cancelled = true;
+      stop();
+    };
+  }, [document?.job.id]);
 
   function cancelOperation() {
     operationRef.current?.abort();

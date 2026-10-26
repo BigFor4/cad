@@ -192,6 +192,7 @@ class Handler(BaseHTTPRequestHandler):
         self.connection.settimeout(30)
 
     def json_response(self, status, body):
+        self.response_status=status
         payload = json.dumps(body, ensure_ascii=False, allow_nan=False).encode('utf-8')
         self.send_response(status)
         self.send_header('Content-Type', 'application/json; charset=utf-8')
@@ -385,6 +386,9 @@ class Handler(BaseHTTPRequestHandler):
         self.response_cookie = None
         try:
             self.dispatch()
+            if self.command in ('POST','DELETE') and not self.path.startswith('/auth/') and getattr(self,'response_status',500)<300 and hasattr(self.server.store,'events'):
+                session=getattr(self,'account_session',None)
+                if session:self.server.store.events.publish(session['userId'],{'type':'library.updated'})
         except ApiError as error:
             self.close_connection = True
             self.json_response(error.status, {'error': {'code': error.code, 'message': error.message}})

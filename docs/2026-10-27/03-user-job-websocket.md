@@ -1,5 +1,8 @@
 # D01 — WebSocket job events theo user
 
+> Cập nhật sau thực thi: xem [README trạng thái](README.md) và [báo cáo + bằng chứng](finish/implementation.md). Phần bên dưới giữ audit/thiết kế/gate ban đầu; không phải mọi mục đã được đóng.
+
+
 Trạng thái: **thiết kế, chưa triển khai**. Mục tiêu thay vòng GET job 500 ms ở FE bằng sự kiện từ BE; HTTP vẫn dùng cho snapshot, mutation và presigned download. Không tạo BE Node riêng, không mặc định dùng Socket.IO protocol trên endpoint WebSocket thuần.
 
 ## Kiến trúc và nơi thay đổi
@@ -22,30 +25,25 @@ BE hiện là Python HTTP server và worker subprocess. Ưu tiên triển khai t
 - Nếu FE subscribe job IDs, BE kiểm owner của **từng job**; job/file/version của người khác trả lỗi không lộ trạng thái/tên. User-room message cũng phải được kiểm trước khi phát, không broadcast rồi để FE lọc.
 - Logout/session hết hạn/revoke đóng kết nối hoặc hủy quyền nhận sự kiện kịp thời. User đổi tài khoản phải giải phóng socket/subscriptions cũ. Nhiều tab cùng user được phép có kết nối riêng, không bị coi là nhiều user.
 
-## Contract đề xuất
+## Contract đang chạy — single API instance
 
-Client: `subscribe`/`unsubscribe` danh sách job giới hạn; `resume` bằng cursor nếu được hỗ trợ. Server: `ready`, `subscribed` hoặc snapshot, `job.updated`, `resync-required`, `error`; dùng ping/pong/heartbeat để biết mất kết nối, không gửi GET job chỉ để giữ socket sống.
-
-Ví dụ **event dự kiến**, không phải endpoint đã chạy:
+`GET /v1/events` upgrade WebSocket RFC 6455 sau khi xác thực cookie + Origin. Server tự gắn phòng owner; **không có client subscribe/resume/cursor**. Browser không gửi app message; client data đóng 1003. Server gửi `ready`, `job.updated`, `library.updated`; ping/pong là control frames.
 
 ```json
-{
-  "type": "job.updated",
-  "schemaVersion": "job-events-v1",
-  "eventId": "opaque-owner-cursor",
-  "userId": "authenticated-owner-id",
-  "jobId": "existing-job-id",
-  "sourceVersionId": "immutable-version-id",
-  "generation": 3,
-  "revision": 12,
-  "status": "succeeded",
-  "updatedAt": "2026-10-27T09:00:00Z"
-}
+{"type":"ready","schemaVersion":"job-events-v1","userId":"authenticated-owner-id","recovery":"http-snapshot"}
 ```
 
-`generation`/`revision` là **field đề xuất**, cần thêm schema/migration và test, chưa có sẵn. Generation tăng khi rebuild/retry bắt đầu chu kỳ mới; revision tăng đơn điệu theo job, kể cả rebuild giữ nguyên job ID. Chốt chính xác semantics retry trước triển khai; không lấy timestamp đơn lẻ làm thứ tự chắc chắn.
+```json
+{"type":"job.updated","schemaVersion":"job-events-v1","jobId":"existing-job-id","sourceVersionId":"immutable-version-id","generation":3,"revision":9,"status":"succeeded"}
+```
 
-Event chỉ chứa record nhỏ/trạng thái và lỗi đã làm sạch. Không chứa nguồn/geometry/artifact metadata lớn, password/cookie, log stack hoặc presigned URL. Sau terminal event hợp lệ, FE đọc job/report cần thiết một lần, lấy URL mới bằng API đã xác thực rồi tải trực tiếp MinIO.
+Job mới generation/revision 1; rebuild tăng cả hai một lần; claim/retry của worker tăng revision, giữ generation; terminal tăng revision. Record cũ thiếu các field bắt đầu từ 0 khi đọc và được `$inc` ở chuyển trạng thái tiếp theo, không cần đổi key. Xóa source khi job queued cũng phát failed sau DB write. `library.updated` yêu cầu refresh list/version; event chỉ chứa record nhỏ, không gồm file, geometry, lỗi chi tiết, token hoặc presigned URL.
+
+FE chia sẻ socket mỗi API base trong tab. Sau ready/reconnect, HTTP job snapshot là nguồn chính thức; event matching đánh thức việc đọc snapshot thay vì áp trực tiếp status event có thể cũ. Viewer so sánh revision trước khi tự mở lại; có edit chưa xuất thì chỉ thông báo. Abort/timeout gỡ waiter, không hủy worker.
+
+Giới hạn: 8 socket/user, outbound queue 128, frame/message client tối đa 4 KiB, socket read/send timeout 2 giây, ping 15 giây, pong deadline 45 giây, recheck session mỗi 3 giây. Slow consumer đóng 1013 để reconnect/snapshot. Logout/expired đóng 1008. FE retry từ 500 ms tới 15 giây kèm jitter; ready mới reset backoff.
+
+Chưa có durable journal/outbox, multi-instance broker, eventId, replay, resync-required hoặc cursor expiry. Các ý tưởng đó là backlog khi mở rộng nhiều process; không phải endpoint/field đã được triển khai. WebSocket hiện chỉ có account mode, không có trong `--local-storage` adapter. Runtime contract xem `/openapi-account.json` và `/v1/capabilities.jobEvents`.
 
 ## Persistence, thứ tự và race
 

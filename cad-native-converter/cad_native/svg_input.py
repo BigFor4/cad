@@ -125,6 +125,7 @@ def read(path):
             try:paths=path_points(a.get('d',''))
             except DwgError as error:issues.append({'code':str(error)});emit(None,m,{},layer)
         elif tag=='text':
+            if rgb(style.get('fill','black')) is None:return
             text=''.join(node.itertext());tm=multiply(m,translate([numeric(a.get('x')),numeric(a.get('y')),0]));invert=list(IDENTITY);invert[5]=-1;tm=multiply(tm,invert)
             emit({'kind':'TEXT','text':text,'insertion':[0,0,0],'height':numeric(style.get('font-size'),12.)*.7,'normal':[0,0,1]},tm,{'rgb':rgb(style.get('fill','black')) or 0},layer)
             entities[-1]['textStyle']={'fontName':style.get('font-family','Arial').split(',')[0],'widthFactor':1.}
@@ -132,12 +133,19 @@ def read(path):
         elif tag not in ('svg','g','title','desc','metadata','defs'):
             issues.append({'code':'SVG_ELEMENT_UNSUPPORTED','tag':tag});emit(None,m,{},layer);return
         fill=rgb(style.get('fill','black'));stroke=rgb(style.get('stroke','none'))
+        # Hide only an initial root-level full-canvas white paper rectangle.
+        # Real white geometry and smaller masks remain part of the drawing.
+        if tag=='rect' and depth==1 and not entities and fill==0xffffff and stroke is None and tuple(m)==tuple(flip):
+            viewport=numbers(root.get('viewBox','')) or [0.,0.,numeric(root.get('width')),numeric(root.get('height'))]
+            bounds=[numeric(a.get(k)) for k in ('x','y','width','height')]
+            if len(viewport)==4 and min(viewport[2:])>0 and all(abs(x-y)<1e-7 for x,y in zip(bounds,viewport)):
+                issues.append({'code':'SVG_PAPER_BACKDROP_HIDDEN'});return
         if fill is not None and tag!='line':
             rings=[p for p in paths if len(p)>2]
             if rings:emit({'kind':'HATCH','solid':True,'elevation':0.,'paths':[{'kind':'polyline','vertices':p,'flags':2,'bulges':[]} for p in rings]},m,{'rgb':fill},layer)
         if stroke is not None:
             for points in paths:
-                emit({'kind':'LWPOLYLINE','vertices':points,'closed':False,'bulges':[]},m,{'rgb':stroke},layer)
+                emit({'kind':'LWPOLYLINE','vertices':points,'closed':False,'bulges':[]},m,{'rgb':stroke,'strokeWidth':numeric(style.get('stroke-width','1')),'linecap':style.get('stroke-linecap','butt'),'linejoin':style.get('stroke-linejoin','miter')},layer)
         if tag not in ('defs','metadata','title','desc'):
             for child in node:visit(child,m,style,layer,depth+1)
     visit(root,flip,{},'svg',0)

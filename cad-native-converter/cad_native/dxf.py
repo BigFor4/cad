@@ -47,10 +47,10 @@ def read(path):
     layers={};styles={};issues=[];entities=[]
     for r in records:
         if r['section']=='TABLES' and r['type']=='LAYER':
-            name=string(get(r,2,'0'));layers[name]={'id':name,'name':name,'flags':int(num(r,70)),'color':{'aci':int(num(r,62,7))}}
+            name=string(get(r,2,'0'));layers[name]={'id':name,'name':name,'flags':int(num(r,70)),'color':{'aci':int(num(r,62,7))},'lineweightMm':max(0.,num(r,370,25))/100}
         if r['section']=='TABLES' and r['type']=='STYLE':styles[get(r,2,'STANDARD')]={'fontName':get(r,3,'Arial'),'widthFactor':num(r,41,1.)}
     layers.setdefault('0',{'id':'0','name':'0'})
-    allowed={'LINE','ARC','CIRCLE','ELLIPSE','POINT','TEXT','MTEXT','LWPOLYLINE','SOLID','TRACE','3DFACE'}
+    allowed={'LINE','ARC','CIRCLE','ELLIPSE','SPLINE','POINT','TEXT','MTEXT','LWPOLYLINE','SOLID','TRACE','3DFACE'}
     for index,r in enumerate(records):
         if r['section']=='BLOCKS' and r['type'] not in ('BLOCK','ENDBLK'):issues.append({'code':'DXF_BLOCK_CONTENT_NOT_EXPANDED','type':r['type']});continue
         if r['section']!='ENTITIES':continue
@@ -69,12 +69,19 @@ def read(path):
             if kind=='3DFACE':g={'kind':'MESH','vertices':vertices,'indices':[0,1,2,0,2,3]}
             else:g['vertices']=vertices;matrix=list(ocs(normal))
         elif kind=='LWPOLYLINE':
-            vertices=[];bulges=[]
+            vertices=[];bulges=[];widths=[]
             for code,value in r['pairs']:
-                if code==10:vertices.append([float(value),0.,num(r,38)]);bulges.append(0.)
+                if code==10:vertices.append([float(value),0.,num(r,38)]);bulges.append(0.);widths.append([num(r,43)]*2)
                 elif code==20 and vertices:vertices[-1][1]=float(value)
                 elif code==42 and vertices:bulges[-1]=float(value)
-            g.update(vertices=vertices,bulges=bulges,closed=bool(int(num(r,70))&1),constantWidth=num(r,43));matrix=list(ocs(normal))
+                elif code in (40,41) and vertices:widths[-1][code-40]=float(value)
+            g.update(vertices=vertices,bulges=bulges,widths=widths,closed=bool(int(num(r,70))&1),constantWidth=num(r,43));matrix=list(ocs(normal))
+        elif kind=='SPLINE':
+            controls=[]
+            for code,value in r['pairs']:
+                if code==10:controls.append([float(value),0.,0.])
+                elif code in (20,30) and controls:controls[-1][code//10-1]=float(value)
+            flags=int(num(r,70));g.update(degree=int(num(r,71)),controlPoints=controls,knots=[float(v) for c,v in r['pairs'] if c==40],weights=[float(v) for c,v in r['pairs'] if c==41] or [1.]*len(controls),rational=bool(flags&4),closed=bool(flags&1),periodic=bool(flags&2))
         else:
             content=''.join(v for c,v in r['pairs'] if c==3)+get(r,1,'')
             g.update(text=string(content),insertion=point(r),height=num(r,40,1.),normal=normal,rotation=math.radians(num(r,50)),widthFactor=num(r,41,1.))
@@ -84,6 +91,9 @@ def read(path):
             'matrix':matrix,'geometry':g,'style':{'aci':abs(int(num(r,62,7))),**({'rgb':int(num(r,420))} if get(r,420) is not None else {})},
             'textStyle':styles.get(get(r,7,'STANDARD'),{}),'visible':not int(num(r,60)) and layers[layer].get('color',{}).get('aci',7)>=0,
             'decodeStatus':'decoded','nativeType':kind,'origin':'dxf-subset'})
+        style=entities[-1]['style'];aci=abs(int(num(r,62,256)))
+        style['aci']=aci;style['resolvedAci']=abs(layers[layer].get('color',{}).get('aci',7)) if aci==256 else aci
+        weight=num(r,370,-1);style['lineweightMm']=weight/100 if weight>=0 else layers[layer].get('lineweightMm',.25)
     return {'schemaVersion':'cad-scene-0.2','source':{'format':'DXF','version':version},'units':{'unit':next((k for k,v in UNITS.items() if v==unit),'drawing-unit'),'status':'header'},
         'layers':list(layers.values()),'entities':entities,'issues':issues,'complete':False,'autocadComparisonVerified':False}
 
@@ -102,6 +112,8 @@ def write(scene,path,tolerance=1.):
         if not active_visible:put((60,1))
         if 'resolvedRgb' in active_style or 'rgb' in active_style:put((420,int(active_style.get('resolvedRgb',active_style.get('rgb')))&0xFFFFFF))
         else:put((62,int(active_style.get('resolvedAci',active_style.get('aci',7)))))
+        from .stroke import millimetres
+        put((370,round(millimetres(active_style)*100)))
         put((100,subclass))
     layer_names={};used=set()
     for layer in scene['layers']:
@@ -118,6 +130,15 @@ def write(scene,path,tolerance=1.):
         layer=layer_names[entity['layerId']]
         active_style=entity.get('style',{});active_visible=entity.get('visible',True)
         if p['status']=='unsupported':issues.append({'code':'DXF_ENTITY_OMITTED','id':entity['id'],'type':entity.get('nativeType')});continue
+        g=entity.get('geometry') or {}
+        if g.get('kind')=='SPLINE' and g.get('controlPoints'):
+            m=entity.get('matrix',IDENTITY);weights=g.get('weights',[1.]*len(g['controlPoints']))
+            rational=bool(g.get('rational') or any(abs(w-1)>1e-12 for w in weights))
+            start('SPLINE',layer,'AcDbSpline');put((70,int(bool(g.get('closed')))|2*int(bool(g.get('periodic')))|4*int(rational)),(71,g['degree']),(72,len(g['knots'])),(73,len(g['controlPoints'])),(74,0))
+            for knot in g['knots']:put((40,knot))
+            if rational:
+                for w in weights:put((41,w))
+            for control in g['controlPoints']:pt(10,transform(m,control))
         for segment in p['segments']:
             start('LINE',layer,'AcDbLine');pt(10,segment['start']);pt(11,segment['end'])
         if (entity.get('geometry') or {}).get('kind') in ('LINE_SEGMENTS','HATCH','LEADER'):

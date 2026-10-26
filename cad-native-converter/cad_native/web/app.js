@@ -3,7 +3,7 @@ const $ = id => document.getElementById(id);
 let selected, operations = [], lastDocumentId=null, refreshCapabilities=()=>{}, accountMode=false;
 function operationLabel(operation) {
  const path=operation.path;
- const key=path.endsWith('/login')?'login':path.endsWith('/logout')?'logout':path.endsWith('/active')?'active':path.endsWith('/rebuild')?'rebuild':path.endsWith('/downloads')?'download':path.endsWith('/complete-upload')?'verify':path==='/v1/conversions'?'convert':operation.method;
+ const key=operation['x-websocket']?'events':path.endsWith('/login')?'login':path.endsWith('/logout')?'logout':path.endsWith('/active')?'active':path.endsWith('/rebuild')?'rebuild':path.endsWith('/downloads')?'download':path.endsWith('/complete-upload')?'verify':path==='/v1/conversions'?'convert':operation.method;
  return tr(key);
 }
 const artifactNames = ['drawing.json','layers.json','blocks.json','inserts.json','report.json','preview.svg','output.svg','output.dxf','output.pdf','view.cadview','metrics.json'];
@@ -16,12 +16,15 @@ function resolvePath() {
 }
 function updateCurl() {
   if (!selected) return;
+  if(selected['x-websocket']){$('curl').textContent="new WebSocket(location.origin.replace(/^http/, 'ws') + '/v1/events')";return;}
   const tokenHeader = accountMode ? ' -b cookies.txt -c cookies.txt -H "X-CAD-Request: 1"' : selected.path.startsWith('/v1/') ? ' -H "Authorization: Bearer $CAD_API_TOKEN"' : '';
   const json=Boolean(selected.requestBody?.content?.['application/json']);
   $('curl').textContent = `curl -X ${selected.method.toUpperCase()} '${location.origin}${resolvePath()}'${tokenHeader}` + (selected.method === 'post' ? json ? " -H 'Content-Type: application/json' --data-binary '@request.json'" : " -H 'Content-Type: application/octet-stream' --data-binary '@source-file'" : '');
 }
 function selectOperation(operation) {
   selected = operation;
+  $('execute').disabled=Boolean(operation['x-websocket']);
+  $('response').textContent=operation['x-websocket']?tr('eventsInfo'):'';
   $('selected-title').textContent = operationLabel(operation);
   $('selected-route').textContent = `${operation.method.toUpperCase()} ${operation.path}`;
   $('parameters').replaceChildren();

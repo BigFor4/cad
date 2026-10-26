@@ -56,11 +56,12 @@ Mở **http://127.0.0.1:5173**. Chọn hoặc kéo thả `.dwg`, `.dxf`, `.cadvi
 
 ```text
 React/Jotai → /cad-api (Vite proxy) → cad-native-converter :8099
-  raw file upload → preflight → conversion → poll job → CADVIEW + report
+  raw file upload → preflight → conversion → WebSocket job.updated + HTTP snapshot → CADVIEW + report
 CADVIEW → public/cad-native/threejsview.mjs → public/Three → viewport
 viewport snapshot → upload THREEJSVIEW → conversion → SVG / DXF / CADVIEW
 ```
 
+- `src/lib/jobEvents.ts`: một WebSocket theo tài khoản mỗi tab, reconnect có backoff; đọc HTTP snapshot khi ready để khôi phục sự kiện bỏ lỡ.
 - `src/lib/cadNativeClient.ts`: client trực tiếp cho `/v1/documents`, `/v1/conversions/preflight`, `/v1/conversions`, `/v1/jobs` và artifacts. Dùng đúng key `formatForm` của converter.
 - `src/lib/threeEditor.ts`: vòng đời Editor/Viewport, renderer, signal subscriptions, layer visibility, selection, commands, undo/redo và export snapshot. Scene/buffer Three.js nằm ngoài Jotai; atoms chỉ giữ trạng thái UI và metadata.
 - `src/state/workspace.ts`: document, layers/selection, settings, progress, error và command history.
@@ -86,7 +87,7 @@ Bridge chuyển WCS `(X,Y,Z)` sang hệ viewport `(-X,Z,Y)` và áp dụng biế
 - GRID / ORTHO / OSNAP điều khiển viewport; F3/F8/F10/F11/F12 điều khiển các chế độ drafting tương ứng. Undo/redo dùng history của Editor.
 - “Xuất bản vẽ” lấy snapshot hình học hiện tại, bao gồm chỉnh sửa và layer visibility, rồi convert và tải file. Tải báo cáo JSON riêng trong cùng hộp thoại.
 - Source upload được giữ bất biến ở converter. Chỉnh sửa trong trình duyệt chưa tự lưu; xuất snapshot để lưu kết quả. Reload làm mất phiên chỉnh sửa.
-- “Dừng chờ” hủy request/poll của frontend. Converter hiện chưa có endpoint hủy job đã nhận.
+- “Dừng chờ” hủy request và subscription chờ job của frontend. Converter hiện chưa có endpoint hủy job đã nhận.
 
 ## Phạm vi converter
 

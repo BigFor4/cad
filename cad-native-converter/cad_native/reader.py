@@ -60,6 +60,8 @@ def _read_native(path, max_input=128*1024*1024, progress=None, compact=False):
                 g.update(vertices=[[v['geometry']['point'][0],v['geometry']['point'][1],g['elevation']] for v in vertices],bulges=[v['geometry']['bulge'] for v in vertices],closed=bool(g['flags']&1),geometryAssemblyStatus='complete')
             else:
                 record['geometry']['geometryAssemblyStatus']='partial'
+    from .annotation import bind
+    annotation_scale=bind(objects)
     expanded, graph_issues = [],[]
     status = Counter(item['decodeStatus'] for item in objects.values())
     types = Counter(item['nativeType'] for item in objects.values())
@@ -84,6 +86,7 @@ def _read_native(path, max_input=128*1024*1024, progress=None, compact=False):
         report['display']=read_display_header(container)
     except DwgError as error:
         report['display']={'status':'unavailable','reason':str(error)}
+    report['display']['annotationScale']=annotation_scale
     return report
 
 

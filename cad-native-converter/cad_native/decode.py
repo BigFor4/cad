@@ -88,7 +88,18 @@ def decode(frame, modern=True):
     value = common(frame, modern)
     r, s, kind = frame.bits, frame.strings, frame.type
     value['decodeStatus'] = 'decoded'
-    if kind in ('3DSOLID','BODY','REGION','PLANESURFACE'):
+    if kind=='DICTIONARYVAR':
+        value.update(schemaNumber=r.u8(),value=s.tu())
+    elif kind=='SCALE':
+        value.update(scaleFlags=r.bs(),name=s.tu(),paperUnits=r.bd(),drawingUnits=r.bd(),unitScale=bool(r.read(1)))
+    elif kind=='ACDB_BLKREFOBJECTCONTEXTDATA_CLASS':
+        version=r.bs()
+        if version!=4:
+            value.update(decodeStatus='unsupported',unsupportedReason='Annotation context version unsupported')
+        else:
+            value.update(contextVersion=version,defaultContext=bool(r.read(1)),rotation=r.bd(),insertion=r.point(),scale=[r.bd() for _ in range(3)],scaleHandle=frame.reference())
+            if not all(math.isfinite(x) for x in [value['rotation'],*value['insertion'],*value['scale']]) or any(abs(x)<1e-12 for x in value['scale']):raise DwgError('Invalid annotation placement')
+    elif kind in ('3DSOLID','BODY','REGION','PLANESURFACE'):
         from .acis_display import read_entity
         try:
             geometry,coverage=read_entity(frame)

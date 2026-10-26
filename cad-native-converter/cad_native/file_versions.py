@@ -106,8 +106,7 @@ class FileVersions:
                 active=next((v for v in remaining if v['status']=='ready'),remaining[0])
                 self.db.files.update_one({'id':file['id'],'mutationToken':token},{'$set':{'activeVersionId':active['id']}})
             self.db.drawings.update_one({'id':version['id'],'ownerId':owner},{'$set':{'status':'deleted','deletedAt':stamp()}})
-            self.db.jobs.update_many({'sourceVersionId':version['id'],'status':'queued'},
-                {'$set':{'status':'failed','error':{'code':'DELETED','message':'Version deleted.'}}})
+            self.fail_queued(owner,[version['id']])
         finally:self.db.files.update_one({'id':file['id'],'mutationToken':token},{'$unset':{'mutationToken':'','mutationUntil':''}})
 
     def file_routes(self, handler, url, user):
@@ -142,8 +141,7 @@ class FileVersions:
                     self.db.files.update_one({'id':file['id'],'ownerId':owner},{'$set':{'status':'deleted'}})
                     self.db.drawings.update_many({'fileId':file['id'],'ownerId':owner},{'$set':{'status':'deleted','deletedAt':stamp()}})
                     ids=[v['id'] for v in self.db.drawings.find({'fileId':file['id']},{'id':1})]
-                    self.db.jobs.update_many({'sourceVersionId':{'$in':ids},'status':'queued'},
-                        {'$set':{'status':'failed','error':{'code':'DELETED','message':'File deleted.'}}})
+                    self.fail_queued(owner,ids)
                 handler.json_response(200,{'deleted':True})
             return True
         if action=='versions' and len(parts)==4 and method=='GET':

@@ -2,6 +2,7 @@ import { i18n, useTranslation } from '../i18n';
 import { useEffect, useState } from 'react';
 import { ActionsMenu, ManageVersions, DownloadDrawing, DeleteConfirmation } from './DrawingActions';
 import { cadNativeClient } from '../lib/cadNativeClient';
+import { jobEvents } from '../lib/jobEvents';
 import type { NativeJob } from '../types/converter';
 import {
   accountRequest,
@@ -43,7 +44,6 @@ export function FileLibrary({
       : navigate(`/viewer/${file.id}${version ? `?version=${encodeURIComponent(version)}` : ''}`);
   useEffect(() => {
     const controller = new AbortController();
-    let timer: ReturnType<typeof setTimeout>;
     const load = async () => {
       try {
         const result = await accountRequest<{
@@ -60,12 +60,17 @@ export function FileLibrary({
         if (!controller.signal.aborted)
           setError(cause instanceof Error ? cause.message : t('account.genericError'));
       }
-      if (!controller.signal.aborted) timer = setTimeout(() => void load(), 4000);
     };
     const debounce = setTimeout(() => void load(), 200);
+    let refresh: ReturnType<typeof setTimeout>;
+    const unsubscribe = jobEvents().subscribe(() => {
+      clearTimeout(refresh);
+      refresh = setTimeout(() => void load(), 150);
+    });
     return () => {
       controller.abort();
-      clearTimeout(timer);
+      unsubscribe();
+      clearTimeout(refresh);
       clearTimeout(debounce);
     };
   }, [query, status, page, picker, revision, t]);

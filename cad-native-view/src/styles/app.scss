@@ -1787,12 +1787,39 @@ kbd {
   padding: 5px 0;
 }
 .layer-tree-entity {
-  display: block;
+  display: flex;
+  align-items: center;
+  gap: 4px;
   padding: 5px 4px;
   white-space: nowrap;
   text-overflow: ellipsis;
   overflow: hidden;
   max-width: 100%;
+}
+.layer-tree summary {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.layer-tree summary::before {
+  content: '▸';
+  flex: none;
+  width: 10px;
+  color: #9aaab9;
+}
+.layer-tree details[open] > summary::before {
+  transform: rotate(90deg);
+}
+.layer-tree .layer-name-button {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: left;
+}
+.layer-tree .icon-button {
+  flex: none;
 }
 .layer-tree-pages {
   display: flex;

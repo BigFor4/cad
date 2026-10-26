@@ -1,7 +1,7 @@
 # Mục lục và trạng thái tài liệu
 
 Kế hoạch tiếp tục: **[2026-10-27 — yêu cầu mới và toàn bộ backlog còn mở](2026-10-27/README.md)**.
-Đọc thư mục ngày này trước khi triển khai tiếp. Các mốc bằng chứng bên dưới giữ ngày lịch sử 24–25/10.
+Đã có [báo cáo thực thi và giới hạn](2026-10-27/finish/implementation.md); đọc bảng trạng thái trong thư mục ngày này trước khi triển khai tiếp. Các mốc bằng chứng bên dưới giữ ngày lịch sử 24–25/10.
 
 - **Việc ưu tiên:** [Plan ngày 27/10](2026-10-27/02-new-requests.md) — socket, PDF/nền, stroke/curve, pan, ký hiệu X, node con và Properties.
 - **Checklist tổng:** [IMPLEMENTATION_STATUS](IMPLEMENTATION_STATUS.md).

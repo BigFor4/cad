@@ -1,8 +1,0 @@
-{
-  "handle": "17CFA",
-  "nativeEndpoints": 34,
-  "referenceEndpoints": 34,
-  "maxNearestEndpointErrorWcs": 0.34754382373192017,
-  "referenceMapping": "(-x*1000,z*1000,y*1000)",
-  "sourceSha256": "0e66cbf4795b2c76e4448c47baf4896242fa88ededd351bef2b7e1f532cbf70c"
-}
