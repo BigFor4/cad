@@ -54,7 +54,7 @@ export function createView(decoded,THREE,{paper=false,fontFamily=family=>JSON.st
   }
   for(const item of manifest.texts || [])if(item.vectorRows){
     const objects=createVectorTextObjects(item,entities.get(item.entityId),decoded,THREE,rgb(item.style,paper),displayColor);
-    if(item.preparedParts?.length){const group=new THREE.Group();group.name='MTEXT '+String(entities.get(item.entityId)?.handle || item.entityId);group.userData.cadTextGroup={entityId:item.entityId};group.add(...objects);root.add(group);}else root.add(...objects);
+    if(item.preparedParts?.length){const group=new THREE.Group();group.name='MTEXT '+String(entities.get(item.entityId)?.handle || item.entityId);group.userData={cadTextGroup:{entityId:item.entityId},drawType:'drawing-group',entityType:'GROUP',cadLayerId:item.layerId,drawingEntityId:item.entityId,handle:entities.get(item.entityId)?.handle};group.add(...objects);root.add(group);}else root.add(...objects);
   }
   if(typeof document!=='undefined')for(const item of manifest.texts||[]){if(item.vectorRows)continue;const l=item.layout,b=l.inkBounds;if(!b||b[2]<=b[0]||b[3]<=b[1])continue;const pixelScale=Math.min(64/Math.max(item.geometry.height,1e-6),4096/Math.max(b[2]-b[0],b[3]-b[1]));const padding=4;
     const canvas=document.createElement('canvas');canvas.width=Math.ceil((b[2]-b[0])*pixelScale)+padding*2;canvas.height=Math.ceil((b[3]-b[1])*pixelScale)+padding*2;

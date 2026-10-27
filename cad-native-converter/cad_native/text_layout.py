@@ -175,7 +175,7 @@ def rich_characters(text, base):
 def layout(geometry, native_style=None):
     native_style=native_style or {}
     base={'family':native_style.get('fontName','Arial'),'bold':False,'italic':False,
-          'height':geometry.get('height',1.),'widthFactor':geometry.get('widthFactor',native_style.get('widthFactor',1.)),
+          'height':geometry.get('height',1.),'widthFactor':geometry.get('widthFactor',1. if geometry.get('kind')=='MTEXT' else native_style.get('widthFactor',1.)),
           'tracking':1.,'oblique':geometry.get('oblique',native_style.get('obliqueAngle',0.))}
     if not math.isfinite(base['height']) or base['height']<=0:raise ValueError('Invalid text height')
     chars,issues=rich_characters(geometry.get('text',''),base)
@@ -220,8 +220,6 @@ def layout(geometry, native_style=None):
                 lines[-1].append({**c,'x':x,'advance':advance});x+=advance;continue
             if not lines[-1] and c['char']==' ':continue
             if c['char']==' ' and width>0 and x+c['advance']>width:continue
-            if width>0 and lines[-1] and x+c['advance']>width:
-                lines.append([]);first=False;x=left(c,False)
             lines[-1].append({**c,'x':x});x+=c['advance']
     for line in lines:
         while line and line[-1]['char'] in ' \t':line.pop()
@@ -242,8 +240,15 @@ def layout(geometry, native_style=None):
             used.append(y);column+=1;y=0.
         reference=width if width>0 else max((c['x']+c['advance'] for c in line),default=0.)
         align=(line[0].get('paragraphAlign') if line else None)
-        if align is None:align=(attachment-1)%3 if geometry.get('kind')=='MTEXT' else geometry.get('horizontalAlign',0)
-        offset=(column*(width+geometry.get('columnGutter',0.)) if columns else 0.)-reference*(.5 if align in (1,4) else 1 if align==2 else 0)
+        if geometry.get('kind')=='MTEXT':
+            anchor=(attachment-1)%3
+            align=0 if align is None else align
+            content=max((c['x']+c['advance'] for c in line),default=0.)
+            offset=-reference*anchor/2+max(0.,reference-content)*align/2
+        else:
+            if align is None:align=geometry.get('horizontalAlign',0)
+            offset=-reference*(.5 if align in (1,4) else 1 if align==2 else 0)
+        offset+=column*(width+geometry.get('columnGutter',0.)) if columns else 0.
         baseline=-y-h if geometry.get('kind')=='MTEXT' else -y-base['height']*(.5 if align==4 else {2:.5,3:1}.get(geometry.get('verticalAlign',0),0))
         for c in line:c['x']+=offset;c['y']=baseline;c['column']=column
         y+=steps[index]

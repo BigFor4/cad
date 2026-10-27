@@ -280,6 +280,11 @@ export default function App() {
           return;
         }
       }
+      if (editor && !busy && (event.ctrlKey || event.metaKey) && ['z', 'y'].includes(event.key.toLowerCase())) {
+        event.preventDefault();
+        if (event.key.toLowerCase() === 'y' || event.shiftKey) editor.redo(); else editor.undo();
+        return;
+      }
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'o') {
         event.preventDefault();
         if (!busy && editor) setModal('files');
@@ -493,7 +498,7 @@ export default function App() {
         }}
       />
       <header className="app-header">
-        <a className="brand" href="/" aria-label="CAD Native">
+        <a className="brand" href="/files" aria-label="CAD Native">
           <span className="brand-mark">
             <Icon name="logo" size={26} />
           </span>

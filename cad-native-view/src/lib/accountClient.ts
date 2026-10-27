@@ -38,6 +38,7 @@ export interface StoredDrawing {
   formatForm: NativeSourceFormat;
   status: string;
   createdAt: string;
+  updatedAt?: string;
   currentJobId?: string;
   sourceVersionId?: string;
   fileId?: string;

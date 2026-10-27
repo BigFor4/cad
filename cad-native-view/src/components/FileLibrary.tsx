@@ -152,6 +152,7 @@ export function FileLibrary({
                 <th>{t('account.status')}</th>
                 <th>{t('account.size')}</th>
                 <th>{t('account.uploadedAt')}</th>
+                <th>{t('library.updatedAt', { defaultValue: 'Updated' })}</th>
                 <th>{t('account.actions')}</th>
               </tr>
             </thead>
@@ -159,7 +160,7 @@ export function FileLibrary({
               {data.items.map((file) => (
                 <tr key={file.id}>
                   <td>
-                    <strong>{file.filename}</strong>
+                    <button className="file-name-link" disabled={file.status !== 'ready'} onClick={() => open(file)}>{file.filename}</button>
                     <small>{file.formatForm}</small>
                   </td>
                   <td>
@@ -178,6 +179,7 @@ export function FileLibrary({
                       i18n.resolvedLanguage || i18n.language,
                     )}
                   </td>
+                  <td>{new Date(file.updatedAt || file.createdAt).toLocaleString(i18n.resolvedLanguage || i18n.language)}</td>
                   <td>
                     <ActionsMenu
                       label={t('library.fileActions', { name: file.filename })}
