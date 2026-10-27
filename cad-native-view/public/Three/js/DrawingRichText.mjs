@@ -1,38 +1,15 @@
 import { TEXT_FONT_FAMILIES, supportsDrawingFontStyle } from './TextFontFamilies.mjs'
 export function normalizeRichText (doc, defaults = {}) {
-  const positive=(value,fallback)=>Number.isFinite(Number(value))&&Number(value)>0?Number(value):fallback
   const normalizeRun = run => ({
     text: String(run.text || '').replace(/\r/g,''),
     fontFamily: TEXT_FONT_FAMILIES.includes(run.fontFamily) ? run.fontFamily : defaults.fontFamily || 'Arial',
-    textSize: positive(run.textSize ?? defaults.textSize,2),
+    textSize: Number(run.textSize ?? defaults.textSize)>0 ? Number(run.textSize ?? defaults.textSize) : 2, widthFactor:Number(run.widthFactor ?? defaults.widthFactor)>0?Number(run.widthFactor ?? defaults.widthFactor):1,
     color: /^#[0-9a-f]{6}$/i.test(run.color || '') ? run.color : defaults.textColor || defaults.color || '#ffffff',
     bold: supportsDrawingFontStyle(run.fontFamily || defaults.fontFamily, 'bold') && (run.bold ?? defaults.fontWeight === 'bold'), italic: supportsDrawingFontStyle(run.fontFamily || defaults.fontFamily, 'italic') && (run.italic ?? defaults.fontStyle === 'italic'), underline: run.underline ?? Boolean(defaults.fontUnderline)
   })
-  return { version:1, paragraphs:(doc?.paragraphs?.length ? doc.paragraphs : [{runs:[{text:String(doc?.text || '')}]}]).map(p=>({align:['left','center','right','justify'].includes(p.align) ? p.align : defaults.textAlign || 'left', lineSpacing:positive(p.lineSpacing,1.25),runs:(p.runs || []).map(normalizeRun)})) }
+  return { version:1, paragraphs:(doc?.paragraphs?.length ? doc.paragraphs : [{runs:[{text:String(doc?.text || '')}]}]).map(p=>({align:['left','center','right','justify'].includes(p.align) ? p.align : defaults.textAlign || 'left', lineSpacing:(Number(p.lineSpacing)>0?Number(p.lineSpacing):1.25),runs:(p.runs || []).map(normalizeRun)})) }
 }
 export function richTextValue (doc) { return doc.paragraphs.map(p=>p.runs.map(r=>r.text).join('')).join('\n') }
-// Apply a plain Properties edit without flattening unaffected formatted runs.
-export function replaceRichTextValue(doc, value) {
-  const entries=[]
-  doc.paragraphs.forEach((paragraph,index)=>{
-    if(index)entries.push({char:'\n',paragraph,run:paragraph.runs[0] || {}})
-    for(const run of paragraph.runs)for(const char of Array.from(run.text))entries.push({char,run,paragraph})
-  })
-  const next=Array.from(String(value).replace(/\r/g,''));let prefix=0,suffix=0
-  while(prefix<entries.length && prefix<next.length && entries[prefix].char===next[prefix])prefix++
-  while(suffix<entries.length-prefix && suffix<next.length-prefix && entries[entries.length-1-suffix].char===next[next.length-1-suffix])suffix++
-  const fallback=entries[Math.max(0,prefix-1)] || entries[0] || {run:doc.paragraphs[0]?.runs[0] || {},paragraph:doc.paragraphs[0] || {}}
-  const changed=[...entries.slice(0,prefix),...next.slice(prefix,next.length-suffix).map(char=>({...fallback,char})),...entries.slice(entries.length-suffix)]
-  const paragraphs=[];let paragraph={...doc.paragraphs[0],runs:[]};paragraphs.push(paragraph)
-  for(const entry of changed){
-    if(entry.char==='\n'){paragraph={...entry.paragraph,runs:[]};paragraphs.push(paragraph);continue}
-    const previous=paragraph.runs.at(-1),style={...entry.run,text:undefined}
-    if(previous && JSON.stringify({...previous,text:undefined})===JSON.stringify(style))previous.text+=entry.char
-    else paragraph.runs.push({...entry.run,text:entry.char})
-  }
-  for(const paragraph of paragraphs)if(!paragraph.runs.length)paragraph.runs.push({...fallback.run,text:''})
-  return {version:1,paragraphs}
-}
 export function plainRichText (text, defaults = {}) { return normalizeRichText({paragraphs:String(text).split('\n').map(text=>({runs:[{text}]}))},defaults) }
 
 // A single layout supplies both canvas rendering and PDF/DWG run positions.
@@ -83,6 +60,22 @@ export function richTextToMText (doc, baseHeight=2, heightScale = () => 1, fontN
     const hex=r.color.slice(1), rgb=parseInt(hex,16), bgr=((rgb&255)<<16)|(rgb&0xff00)|((rgb>>16)&255)
     const font=fontName(r).replace(/[;{}\\|]/g,'')
     const fontCode = !font ? '' : /\.ttf$/i.test(font) ? `\\F${font};` : `\\f${font}|b${r.bold?1:0}|i${r.italic?1:0}|c0|p34;`
-    return `{${fontCode}\\H${Number((r.textSize*heightScale(r)/baseHeight).toFixed(6))}x;\\c${bgr};${r.underline?'\\L':''}${escapeMText(r.text)}${r.underline?'\\l':''}}`
+    return `{${fontCode}\\W${r.widthFactor || 1};\\H${Number((r.textSize*heightScale(r)/baseHeight).toFixed(6))}x;\\c${bgr};${r.underline?'\\L':''}${escapeMText(r.text)}${r.underline?'\\l':''}}`
   }).join('')).join('\\P')
+}
+
+// Keep the common prefix/suffix (including their runs) when Properties changes
+// plain contents. Iterate code points so Unicode surrogate pairs stay intact.
+export function replaceRichTextValue(doc,value) {
+ const old=Array.from(richTextValue(doc)),next=Array.from(String(value));let prefix=0,suffix=0;
+ while(prefix<old.length && prefix<next.length && old[prefix]===next[prefix])prefix++;
+ while(suffix<old.length-prefix && suffix<next.length-prefix && old[old.length-1-suffix]===next[next.length-1-suffix])suffix++;
+ const chars=[],paragraphs=doc.paragraphs;
+ paragraphs.forEach((p,index)=>{if(index)chars.push({char:'\n',paragraph:p,run:p.runs[0] || {}});for(const run of p.runs)for(const char of Array.from(run.text))chars.push({char,paragraph:p,run});});
+ const seed=chars[Math.max(0,prefix-1)] || {paragraph:paragraphs[0] || {},run:paragraphs[0]?.runs[0] || {}};
+ const combined=[...chars.slice(0,prefix),...next.slice(prefix,next.length-suffix).map(char=>({...seed,char})),...(suffix?chars.slice(-suffix):[])];
+ const result=[{...paragraphs[0],runs:[]}];
+ for(const item of combined){if(item.char==='\n'){result.push({...item.paragraph,runs:[]});continue;}const runs=result.at(-1).runs,last=runs.at(-1),style={...item.run,text:''};if(last && JSON.stringify({...last,text:''})===JSON.stringify(style))last.text+=item.char;else runs.push({...style,text:item.char});}
+ if(!combined.length)result[0].runs=[{...seed.run,text:''}];
+ return {version:1,paragraphs:result};
 }

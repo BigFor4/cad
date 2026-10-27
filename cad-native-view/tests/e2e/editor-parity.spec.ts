@@ -188,7 +188,7 @@ test('native multiline Explode preserves text, styles and placement in export', 
   await page.getByRole('button', { name: 'Properties panel', exact: true }).click();
   const inspector = page.getByRole('complementary', { name: 'Properties panel' });
   await expect(inspector.getByRole('button', { name: 'Explode', exact: true })).toBeVisible();
-  await expect(inspector.getByRole('button', { name: 'Resize', exact: true })).toHaveCount(0);
+  await expect(inspector.getByRole('button', { name: 'Resize', exact: true })).toBeVisible();
   await page.evaluate(() => {
     const source = window.qaRuntime.selected;
     window.qaSource = source;

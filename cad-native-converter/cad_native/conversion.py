@@ -172,7 +172,7 @@ def convert(path,request,out,expected_sha256=None,progress=None,checkpoint=None)
         filename='output.pdf';details=pdf(scene,destination/filename,tolerance)
     elif target=='DXF':filename='output.dxf';details=dxf.write(scene,destination/filename,tolerance)
     else:
-        filename='view.cadview';view=write_view(scene,destination/filename,tolerance)
+        filename='view.cadview';view=write_view(scene,destination/filename,tolerance,compressed=True)
         details={'profile':view['profile'],'renderObjects':len(view['objects']),'snapEntities':len(view['snapData']['entities']),
             'embeddedFonts':len(view.get('fonts',[])),'fontResourceOmissions':view.get('fontResourceOmissions',{}),
             'issues':sorted({issue for text in view['texts'] for issue in text['layout']['issues']})}

@@ -373,7 +373,12 @@ export async function createThreeEditor(
   function drawingObjects() {
     const objects: DrawingObject[] = [];
     editor.scene.traverse((node: DrawingObject) => {
-      if (node.geometry && node.userData.cadRole !== 'helper') objects.push(node);
+      if (node.userData.cadRole === 'helper') return;
+      // Glyph outlines belong to one editable text entity. Listing each run
+      // separately breaks layer selection and makes resize inflate the count.
+      for (let parent = node.parent; parent && parent !== editor.scene; parent = parent.parent)
+        if (parent.userData.drawType === 'text') return;
+      if (node.geometry || node.userData.drawType === 'text') objects.push(node);
     });
     return objects;
   }
@@ -384,14 +389,14 @@ export async function createThreeEditor(
     return true;
   }
   function treeKey(object: DrawingObject) {
-    return `${layerId(object)}/${(object.userData.cadInstancePath || []).join('/')}/entity/${object.userData.handle || object.userData.cadEntityId || object.uuid}`;
+    return `${layerId(object)}/${(object.userData.cadTreePath || object.userData.cadInstancePath || []).join('/')}/entity/${object.userData.handle || object.userData.cadEntityId || object.uuid}`;
   }
   function nodeObjects(id: string) {
     return drawingObjects().filter(
       (object) =>
         treeKey(object) === id ||
-        `${layerId(object)}/${(object.userData.cadInstancePath || []).join('/')}` === id ||
-        `${layerId(object)}/${(object.userData.cadInstancePath || []).join('/')}`.startsWith(
+        `${layerId(object)}/${(object.userData.cadTreePath || object.userData.cadInstancePath || []).join('/')}` === id ||
+        `${layerId(object)}/${(object.userData.cadTreePath || object.userData.cadInstancePath || []).join('/')}`.startsWith(
           id + '/',
         ),
     );
@@ -400,7 +405,7 @@ export async function createThreeEditor(
     if (!objects.length) return;
     const group = new THREE.Group();
     for (const object of objects) {
-      const clone = object.clone(false);
+      const clone = object.clone(object.userData.drawType === 'text');
       clone.visible = true;
       object.updateWorldMatrix(true, false);
       object.matrixWorld.decompose(clone.position, clone.quaternion, clone.scale);
@@ -582,7 +587,8 @@ export async function createThreeEditor(
       geometry.attachment =
         object.userData.nativeTextPropertyEdits?.attachment ?? geometry.attachment;
     }
-    const layout = cad?.layout as { lines?: { char?: string }[][] } | undefined;
+    const layout = (object.userData.cadTextLayout || cad?.layout) as
+      { lines?: { char?: string }[][] } | undefined;
     const layoutText = layout?.lines
       ?.map((line) => line.map((character) => character.char || '').join(''))
       .join('\n');
@@ -752,8 +758,9 @@ export async function createThreeEditor(
           ? Number(imported.geometry.lineSpacingFactor) || 1
           : key === 'lineSpacingDistance'
             ? (Number(imported.geometry.height) || 2) *
-              (Number(imported.geometry.lineSpacingFactor) || 1)
-            : Number(imported.geometry.rectangleWidth) || 0;
+              (Number(imported.geometry.lineSpacingFactor) || 1) *
+              (5 / 3)
+            : Number(imported.geometry.width ?? imported.geometry.rectangleWidth) || 0;
       push({
         key,
         label: key === 'width' ? 'Defined width' : key,
@@ -846,12 +853,7 @@ export async function createThreeEditor(
     return {
       mode,
       format: authored ? 'rich' : imported.format,
-      canResize:
-        editable &&
-        !largeDisplay &&
-        !textInputActive &&
-        !canExplode() &&
-        (authored || mode === 'mtext'),
+      canResize: editable && !largeDisplay && !textInputActive && (authored || mode === 'mtext'),
       resizing,
       editableContents: authored || (mode === 'mtext' && imported.format !== 'unsupported'),
       issues: imported.issues,
@@ -1072,7 +1074,7 @@ export async function createThreeEditor(
         layer.children ||= [];
         let children = layer.children;
         let prefix = id;
-        const path: string[] = object.userData.cadInstancePath || [];
+        const path: string[] = object.userData.cadTreePath || object.userData.cadInstancePath || [];
         for (const member of path) {
           const key = `${prefix}/${member}`;
           let nodes = treeMaps.get(prefix);
@@ -1082,7 +1084,7 @@ export async function createThreeEditor(
           }
           let node = nodes.get(key);
           if (!node) {
-            node = { id: key, name: `INSERT ${member}`, children: [] };
+            node = { id: key, name: member.startsWith('MTEXT:') ? `MTEXT ${member.slice(6)}` : `INSERT ${member}`, children: [] };
             nodes.set(key, node);
             children.push(node);
           }
@@ -1171,15 +1173,24 @@ export async function createThreeEditor(
     editor.signals[name]?.add(handler);
     subscriptions.push(() => editor.signals[name]?.remove(handler));
   }
+  const sameSelectionEntity = (a: DrawingObject | null, b: DrawingObject | undefined) =>
+    a === b ||
+    Boolean(
+      a?.userData.drawingEntityId && a.userData.drawingEntityId === b?.userData.drawingEntityId,
+    );
   subscribe('objectSelected', (value) => {
     const next = value as DrawingObject | null;
-    if (editor.textBoundsEditMode && next !== selection[0]) editor.setTextBoundsEditMode?.(false);
+    if (editor.textBoundsEditMode && !sameSelectionEntity(next, selection[0]))
+      editor.setTextBoundsEditMode?.(false);
     selection = next ? [next] : [];
     scheduleSnapshot();
   });
   subscribe('selectionSetChanged', (value) => {
     const next = Array.isArray(value) ? (value as DrawingObject[]) : [];
-    if (editor.textBoundsEditMode && (next.length !== 1 || next[0] !== selection[0]))
+    if (
+      editor.textBoundsEditMode &&
+      (next.length !== 1 || !sameSelectionEntity(next[0], selection[0]))
+    )
       editor.setTextBoundsEditMode?.(false);
     selection = next;
     scheduleSnapshot();
@@ -1422,7 +1433,7 @@ export async function createThreeEditor(
       else
         editor.selectObjects(
           objects.filter((object) => {
-            const prefix = `${layerId(object)}/${(object.userData.cadInstancePath || []).join('/')}`;
+            const prefix = `${layerId(object)}/${(object.userData.cadTreePath || object.userData.cadInstancePath || []).join('/')}`;
             return prefix === id || prefix.startsWith(id + '/');
           }),
         );
@@ -1472,7 +1483,7 @@ export async function createThreeEditor(
       root.traverse((object: DrawingObject) => {
         if (!object.geometry) return;
         const entityId = String(object.userData.cadEntityId || object.userData.cadText?.id || '');
-        const entity = entities.get(entityId);
+        const entity = entities.get(entityId) || object.userData.cadText;
         object.userData.cadEntityId = entityId;
         object.userData.cadSourceEntity = entity;
         object.userData.cadDisplayOnly = Boolean(largeDisplay || entity?.displayOnly);
@@ -1482,7 +1493,7 @@ export async function createThreeEditor(
         if (object.userData.cadText) {
           const cad = object.userData.cadText,
             geometry = cad.geometry;
-          object.userData.text = String(geometry.text || '');
+          object.userData.text = String(cad.displayText ?? geometry.text ?? '');
           Object.assign(
             object.userData,
             fonts.resolveDrawingFontStyle(String(cad.textStyle?.fontName || 'Arial')) || {

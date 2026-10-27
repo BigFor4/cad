@@ -1,8 +1,18 @@
 import { Matrix4, Quaternion, Vector3 } from '../build/three.module.js'
+import {parseNativeMText} from './DrawingMTextParser.mjs'
+import {richTextValue,plainRichText} from './DrawingRichText.mjs'
 import { getNativeDrawingTransform } from './DrawingNativeSources.mjs'
 
 export function resolveImportedTextDescriptor(object, native = null) {
- const data={...object?.userData,...native},type=String(data.entityType||'').toUpperCase()
+ const data={...object?.userData,...native},cad=data.cadText
+ if(cad?.geometry && !data.nativeTextSourceHandle){
+  const g=cad.geometry,type=g.kind,defaults={...data,widthFactor:Number(g.widthFactor ?? cad.textStyle?.widthFactor)||1,textSize:g.height || data.textSize,textAlign:['left','center','right'][(Number(g.attachment || 1)-1)%3]}
+  const raw=String(g.text || ''),parsed=type==='MTEXT'?parseNativeMText(raw,defaults):{doc:plainRichText(cad.displayText ?? raw,defaults),reason:null}
+  return {sourceHandle:String(data.cadEntityId || data.handle || cad.id),entityType:type,text:richTextValue(parsed.doc),raw,
+   style:{...defaults,richText:parsed.doc,nativeTextContents:raw,nativeTextWrapping:type==='MTEXT',nativeTextUnsupported:parsed.reason,
+    nativeTextWidthFactor:1,nativeTextPropertyEdits:{attachment:g.attachment || 1,lineSpacingFactor:g.lineSpacingFactor || 1,...data.nativeTextPropertyEdits}},bounds:data.textBounds}
+ }
+ const type=String(data.entityType||'').toUpperCase()
  if(!['TEXT','MTEXT'].includes(type)||/Attribute/.test(data.dwgEntityType||'')||typeof data.text!=='string')return null
  return {sourceHandle:String(data.handle||data.dwgNativeSourceHandle||''),entityType:type,text:data.text,
   style:{...data,layerName:data.drawingLayerName||data.layerName||'0'},bounds:data.textBounds}

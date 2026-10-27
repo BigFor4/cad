@@ -87,14 +87,6 @@ const FONT_VARIANTS = {
 export const SCRIPT_FONT_FAMILIES = [ 'Dancing Script', 'Pacifico', 'Great Vibes', 'Patrick Hand', 'Lobster' ];
 const primaryFamilies = [ 'Arial', 'Times New Roman', 'Courier New', ...SCRIPT_FONT_FAMILIES ];
 export const TEXT_FONT_FAMILIES = [ ...primaryFamilies, ...Object.keys( FONT_FILES ).filter( family => ! primaryFamilies.includes( family ) ) ];
-export function resolveDrawingFontFamily( family ) {
-	const name=String(family||'Arial').replace(/^.*[\\/]/,'').replace(/\.(ttf|otf|shx)$/i,'').replace(/^@/,'');
-	const normalize=value=>value.toLowerCase().replace(/[\s_-]/g,'');
-	const resolved=resolveDrawingFontStyle(family);if(resolved)return resolved.fontFamily;
-	const key=normalize(name);
-	return TEXT_FONT_FAMILIES.find(value=>normalize(value)===key || normalize(FONT_FILES[value])===key)
-		|| (/^(arial|liberationsans|helvetica)/i.test(key)?'Arial':/^(times|liberationserif)/i.test(key)?'Times New Roman':/^(cour|liberationmono)/i.test(key)?'Courier New':'Arial');
-}
 export function supportsDrawingFontStyle( family, style ) {
   if ( ! SCRIPT_FONT_FAMILIES.includes( family ) ) return true;
   return style === 'bold' && family === 'Dancing Script';
@@ -141,4 +133,8 @@ export function resolveDrawingFontStyle(value) {
  const fontFamily=TEXT_FONT_FAMILIES.find(family=>compact(family)===compact(stem)||compact(FONT_FILES[family])===compact(stem))
  if(!fontFamily)return null
  return {fontFamily,fontWeight:/bold/i.test(variant?.[1] || '')?'bold':'normal',fontStyle:/italic|oblique/i.test(variant?.[1] || '')?'italic':'normal'}
+}
+
+export function resolveDrawingFontFamily(value) {
+ return resolveDrawingFontStyle(value)?.fontFamily || 'Arial';
 }

@@ -14,8 +14,8 @@ export async function loadDrawingOutlineFont (data) {
   return fonts.get(url)
 }
 
-// Export-only vector outlines. Rendering keeps its existing texture and native
-// DWG export keeps editable text; neither scene nor render geometry is changed.
+// Shared font contours for crisp authored text and PDF output. Native DWG
+// export keeps editable text; run positions and formatting remain in userData.
 export async function createDrawingPdfTextMeshes (object) {
   const data = object.userData, colors = new Map()
   // Native edits already have exact vector contours, including cap-height
@@ -64,7 +64,7 @@ export async function createDrawingPdfTextMeshes (object) {
       if (command.type === 'C') shape.bezierCurveTo(command.x1 * xScale + offset, -command.y1, command.x2 * xScale + offset, -command.y2, x, y)
       if (command.type === 'Z') shape.currentPath.closePath()
     }
-    const geometry = new ShapeGeometry(shape.toShapes(), 8)
+    const geometry = new ShapeGeometry(shape.toShapes(), 24)
     const position = geometry.attributes.position, indices = geometry.index
     for (let i = 0; i < (indices?.count ?? position.count); i++) {
       const j = indices ? indices.getX(i) : i

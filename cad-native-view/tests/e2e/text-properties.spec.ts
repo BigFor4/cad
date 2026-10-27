@@ -182,3 +182,27 @@ test('native ECS MTEXT Properties edits display text while retaining formatting 
   await page.evaluate(()=>window.qaRuntime.selectObjects([window.qaImportedText]));
   await expect(contents).toHaveValue('SMALL REV TRIANGLE FOR PAPERSPACE');
 });
+
+test('legacy native multiline text offers Resize and keeps content and formatting after a physical grip edit',async({page},info)=>{
+ await openTextFixture(page);
+ await page.evaluate(()=>{window.qaImportedText=window.qaRuntime.scene.getObjectByName('e639B:text');window.qaRuntime.selectObjects([window.qaImportedText]);window.qaRuntime.focusTop(window.qaImportedText);});
+ await page.getByRole('button',{name:'Properties panel',exact:true}).click();
+ const contents=page.getByLabel('Contents',{exact:true});
+ await expect(contents).toHaveValue('SMALL REV TRIANGLE FOR PAPERSPACE');
+ const before=await contents.inputValue();
+ const countBefore=await page.locator('.object-status').innerText();
+ await page.getByRole('button',{name:'Resize',exact:true}).click();
+ const grip=page.locator('.oda-text-width-grip');
+ await expect(grip).toBeVisible();
+ const box=await grip.boundingBox();
+ const x=box.x+box.width/2,y=box.y+box.height/2;
+ await page.mouse.click(x,y);await expect(page.getByText('Resize: move to the new bounds, then click to finish · Esc cancels',{exact:true})).toBeVisible();await page.mouse.move(x+50,y,{steps:6});await page.mouse.click(x+50,y);
+ await expect(page.getByRole('button',{name:'Undo',exact:true})).toBeEnabled();
+ await expect(contents).toHaveValue(before);
+ await expect(page.locator('.object-status')).toHaveText(countBefore);
+ const data=await page.evaluate(()=>({text:window.qaRuntime.selected.userData.text,runs:window.qaRuntime.selected.userData.richText.paragraphs.flatMap(p=>p.runs),lines:window.qaRuntime.selected.userData.dxfTextLines.map(l=>l.text).join('')}));
+ expect(data.text).toBe(before);expect(data.lines.replace(/\s/g,'')).toBe(before.replace(/\s/g,''));expect(data.runs.every(r=>r.bold)).toBe(true);
+ await page.mouse.move(700,90);await page.screenshot({path:info.outputPath('legacy-mtext-resized.png')});
+ await page.getByRole('button',{name:'Undo',exact:true}).click();
+ await page.evaluate(()=>window.qaRuntime.selectObjects([window.qaImportedText]));await expect(contents).toHaveValue(before);
+});

@@ -1,3 +1,7 @@
+import {createVectorTextObjects} from './vector-text.mjs';
+import {createPacketTextPart} from './packet-text-parts.mjs';
+import {parseNativeMText} from '../Three/js/DrawingMTextParser.mjs';
+import { richTextValue } from '../Three/js/DrawingRichText.mjs';
 import { richTextToMText } from '../Three/js/DrawingRichText.mjs';
 // Original adapter; the host supplies its own Three.js runtime. No CAD SDK imports.
 import {attachStroke} from './stroke-display.mjs';
@@ -48,10 +52,14 @@ export function createView(decoded,THREE,{paper=false,fontFamily=family=>JSON.st
     if(item.kind==='Line'||item.kind==='LineSegments')attachStroke(object,item.style,THREE);
     root.add(object);
   }
-  if(typeof document!=='undefined')for(const item of manifest.texts||[]){const l=item.layout,b=l.inkBounds;if(!b||b[2]<=b[0]||b[3]<=b[1])continue;const pixelScale=Math.min(64/Math.max(item.geometry.height,1e-6),2048/Math.max(b[2]-b[0],b[3]-b[1]));const padding=4;
+  for(const item of manifest.texts || [])if(item.vectorRows){
+    const objects=createVectorTextObjects(item,entities.get(item.entityId),decoded,THREE,rgb(item.style,paper),displayColor);
+    if(item.preparedParts?.length){const group=new THREE.Group();group.name='MTEXT '+String(entities.get(item.entityId)?.handle || item.entityId);group.userData.cadTextGroup={entityId:item.entityId};group.add(...objects);root.add(group);}else root.add(...objects);
+  }
+  if(typeof document!=='undefined')for(const item of manifest.texts||[]){if(item.vectorRows)continue;const l=item.layout,b=l.inkBounds;if(!b||b[2]<=b[0]||b[3]<=b[1])continue;const pixelScale=Math.min(64/Math.max(item.geometry.height,1e-6),4096/Math.max(b[2]-b[0],b[3]-b[1]));const padding=4;
     const canvas=document.createElement('canvas');canvas.width=Math.ceil((b[2]-b[0])*pixelScale)+padding*2;canvas.height=Math.ceil((b[3]-b[1])*pixelScale)+padding*2;
     const ctx=canvas.getContext('2d');ctx.fillStyle='#'+displayColor(rgb(item.style,paper)).toString(16).padStart(6,'0');
-    for(const line of l.lines)for(const c of line){ctx.save();ctx.translate((c.x-b[0])*pixelScale+padding,(b[3]-c.y)*pixelScale+padding);ctx.scale(c.widthFactor,1);ctx.font=`${c.italic?'italic ':''}${c.bold?'bold ':''}${c.fontSize*pixelScale}px ${fontFamily(c.family,c.fontHash)}`;ctx.fillText(c.char,0,0);ctx.restore();}
+    for(const line of l.lines)for(const c of line){if(c.char==='\t')continue;ctx.fillStyle='#'+displayColor(c.rgb ?? (c.colorCommand ? (c.colorCommand.kind==='c' ? ((Number(c.colorCommand.value)&255)<<16)|(Number(c.colorCommand.value)&0xff00)|((Number(c.colorCommand.value)>>>16)&255) : rgb({aci:Number(c.colorCommand.value)})) : rgb(item.style,paper))).toString(16).padStart(6,'0');ctx.save();ctx.translate((c.x-b[0])*pixelScale+padding,(b[3]-c.y)*pixelScale+padding);ctx.scale(c.widthFactor,1);ctx.font=`${c.italic?'italic ':''}${c.bold?'bold ':''}${c.fontSize*pixelScale}px ${fontFamily(c.family,c.fontHash)}`;ctx.fillText(c.char,0,0);if(c.underline)ctx.fillRect(0,c.fontSize*pixelScale*.12,c.glyphAdvance*pixelScale/Math.max(c.widthFactor,.001),Math.max(1,c.fontSize*pixelScale*.045));ctx.restore();}
     const width=canvas.width/pixelScale,height=canvas.height/pixelScale,geometry=new THREE.PlaneGeometry(width,height);geometry.translate(b[0]-padding/pixelScale+width/2,b[3]+padding/pixelScale-height/2,0);
     const texture=new THREE.CanvasTexture(canvas);const object=new THREE.Mesh(geometry,new THREE.MeshBasicMaterial({map:texture,transparent:true,side:THREE.DoubleSide,depthWrite:false,toneMapped:false}));
     const m=new THREE.Matrix4().fromArray(transpose(item.matrix));m.premultiply(new THREE.Matrix4().makeTranslation(-origin[0],-origin[1],-origin[2]));object.applyMatrix4(m);
@@ -62,7 +70,16 @@ export function createView(decoded,THREE,{paper=false,fontFamily=family=>JSON.st
     // alignment point a second time during snapshot/export.
     object.userData.markupTextOutline=true;object.userData.cadTextLayout=l;
     object.userData.cadTextRaster={left:b[0]-padding/pixelScale,top:b[3]+padding/pixelScale,pixelScale};
-    object.userData.cadText={...entities.get(item.entityId),geometry:{...item.geometry,insertion:[0,0,0],alignmentPoint:[0,0,0],normal:[0,0,1],xAxis:[1,0,0],rotation:0},displayText:item.displayText,textFormat:item.textFormat,textIssues:item.textIssues};root.add(object);
+    object.userData.cadText={...entities.get(item.entityId),geometry:{...item.geometry,insertion:[0,0,0],alignmentPoint:[0,0,0],normal:[0,0,1],xAxis:[1,0,0],rotation:0},displayText:item.displayText,textFormat:item.textFormat,textIssues:item.textIssues};
+    // Older stored packets lack displayText. Resolve logical paragraphs from
+    // the source, never expose controls or turn soft wraps into hard breaks.
+    const cad=object.userData.cadText;
+    if(typeof cad.displayText!=='string')cad.displayText=item.geometry.kind==='MTEXT'?richTextValue(parseNativeMText(String(item.geometry.text || ''),{textSize:item.geometry.height}).doc):String(item.geometry.text || '');
+    object.userData.text=cad.displayText;object.userData.cadPreparedTextParts=item.preparedParts;
+    if(item.preparedParts?.length){
+      const group=new THREE.Group();group.name='MTEXT '+String(cad.handle || cad.id);group.userData.cadTextGroup={entityId:cad.id,handle:cad.handle};
+      for(const part of item.preparedParts)group.add(createPacketTextPart(object,part,THREE));root.add(group);
+    }else root.add(object);
   }
   root.updateMatrixWorld(true);root.traverse(object=>{if(object.geometry)object.userData.cadInitialWorld=object.matrixWorld.clone();});return root;
 }
@@ -97,7 +114,7 @@ export function captureSnapshot(root,THREE,{includeHidden=true}={}) {
     const id=object.uuid,currentColor=object.material?.color?.getHex?.()??0xffffff,explicit=object.userData.textColor||object.userData.lineColor,style=explicit&&explicit!==object.userData.cadSourceColor?{rgb:parseInt(explicit.replace('#',''),16)}:currentColor===object.userData.cadOriginalDisplayColor?object.userData.cadOriginalStyle:{rgb:currentColor};
     const wcs=new THREE.Matrix4().fromArray(transpose(worldFromView));
     if(object.userData.cadText){
-      const textFrame=object.matrixWorld.clone(),raster=object.userData.cadTextRaster;
+      const textFrame=object.matrixWorld.clone(),raster=object.userData.cadTextRaster || object.userData.cadTextFrameBounds;
       if(raster){object.geometry.computeBoundingBox();const bounds=object.geometry.boundingBox;
         textFrame.multiply(new THREE.Matrix4().makeTranslation(bounds.min.x-raster.left,bounds.max.y-raster.top,0));}
       entities.push({...object.userData.cadText,layerId:layer,matrix:transpose(wcs.clone().multiply(textFrame).toArray()),visible,style,origin:'viewport-geometry-recovery'});return;}

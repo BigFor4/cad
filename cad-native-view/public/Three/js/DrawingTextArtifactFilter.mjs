@@ -380,10 +380,16 @@ function stripTextEdgeSegments (line, entries) {
   const kept = [], step = line.isLineSegments ? 2 : 1
   let removed = 0
   const a = new Vector3(), b = new Vector3()
+  // Mixed block lines can span the whole sheet. Query nearby fills per segment
+  // instead of comparing every segment with all text on that CAD layer.
+  const fillIndex = entries.length > 12 ? createDrawingBoundsIndex(entries) : null
+  const padding = entries.reduce((max, entry) => Math.max(max, entry.edgePadding ??= Math.max(entry.bounds.getSize(new Vector3()).length() * 1e-5, 1e-7)), 0)
+  const segmentBounds = new Box3()
   const visit = (first, second) => {
     a.fromBufferAttribute(position, first).applyMatrix4(line.matrixWorld)
     b.fromBufferAttribute(position, second).applyMatrix4(line.matrixWorld)
-    if (entries.some(entry => segmentMatchesTextEdge(a, b, entry))) removed++
+    const nearby = fillIndex ? fillIndex.query(segmentBounds.setFromPoints([a, b]), padding) : entries
+    if (nearby.some(entry => segmentMatchesTextEdge(a, b, entry))) removed++
     else kept.push(first, second)
   }
   for (let cursor = start; cursor + 1 < end; cursor += step) visit(geometry.index?.getX(cursor) ?? cursor, geometry.index?.getX(cursor + 1) ?? cursor + 1)

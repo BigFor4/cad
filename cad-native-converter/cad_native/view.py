@@ -206,14 +206,19 @@ def build_view(scene,tolerance=1.):
                 'visible':entity.get('visible',True),'positions':descriptor,'indices':indices,'style':entity.get('style',{})})
         line_paths=p['paths'];decorations=[];patterned=False
         pattern=patterns.get(entity.get('sourceId','')+':'+str(entity.get('style',{}).get('resolvedLinetypeHandle')))
-        if pattern and pattern.get('dashes') and line_paths and entity['geometry']['kind']!='HATCH':
+        wide_width=(entity.get('geometry') or {}).get('constantWidth',0.) if (entity.get('geometry') or {}).get('kind') in ('LWPOLYLINE','POLYLINE_2D') and not entity['geometry'].get('widths') else 0.
+        if pattern and pattern.get('dashes') and (line_paths or wide_width) and entity['geometry']['kind']!='HATCH':
             from .scene import primitive
             from .linetype import stroke
             from .geometry import transform
-            local=primitive({**entity,'matrix':list(IDENTITY)},tolerance)
+            local=primitive({**entity,'geometry':{**entity['geometry'],'constantWidth':0.,'widths':[]} if wide_width else entity['geometry'],'matrix':list(IDENTITY)},tolerance)
             scale=scene.get('display',{}).get('linetypeScale',1.)*entity.get('style',{}).get('linetypeScale',1.)
             paths,decorations=stroke(local['paths'],pattern,scale)
             line_paths=[[transform(entity['matrix'],point) for point in path] for path in paths]
+            if wide_width:
+                from .stroke import ribbon
+                p={**p,'fills':[[transform(entity['matrix'],point) for point in quad] for path in paths for quad in ribbon(path,wide_width,wide_width)]}
+                line_paths=[]
             patterned=True
         segmented=patterned or (entity.get('geometry') or {}).get('kind') in ('HATCH','LINE_SEGMENTS')
         if segmented:
@@ -229,12 +234,12 @@ def build_view(scene,tolerance=1.):
                     'kind':kind,'layerId':entity['layerId'],'visible':entity.get('visible',True),
                     'positions':add_buffer(points),'style':entity.get('style',{})})
         if p.get('text'):
-            from .text_layout import layout,text_matrix,display_text,text_format
+            from .text_layout import layout,text_matrix,display_text,text_format,prepared_text_parts
             text_layout=layout(entity['geometry'],entity.get('textStyle',{}))
             text.append({'entityId':entity['id'],'layerId':entity['layerId'],'visible':entity.get('visible',True),
                          'geometry':entity['geometry'],'matrix':list(text_matrix(entity)),
                          'style':entity.get('style',{}),'textStyle':entity.get('textStyle',{}),
-                         'layout':text_layout,'displayText':display_text(text_layout),'textFormat':text_format(entity['geometry'],text_layout),'textIssues':text_layout.get('issues',[])})
+                         'preparedParts':prepared_text_parts(entity['geometry'],text_layout),'layout':text_layout,'displayText':display_text(text_layout),'textFormat':text_format(entity['geometry'],text_layout),'textIssues':text_layout.get('issues',[])})
         for geometry in decorations:
             from .text_layout import layout,text_matrix,display_text,text_format
             text_style={'fontName':geometry['fontName'],'widthFactor':geometry.get('widthFactor',1.)}
@@ -243,6 +248,10 @@ def build_view(scene,tolerance=1.):
                 'geometry':geometry,'matrix':list(text_matrix({**entity,'geometry':geometry})),
                 'style':entity.get('style',{}),'textStyle':text_style,'layout':text_layout,'decoration':True,
                 'displayText':display_text(text_layout),'textFormat':'plain' if geometry.get('kind')!='MTEXT' else text_format(geometry,text_layout),'textIssues':text_layout.get('issues',[])})
+    from .text_vectors import compile_rows
+    for item in text:
+        origins={p['index']:p['origin'] for p in item.get('preparedParts',[])}
+        item['vectorRows']=compile_rows(item['layout'],add_buffer,origins)
     cached=[entity for entity in scene['entities'] if entity.get('displayProvenance')=='native-cached-proxy']
     packet_scene={**scene,'entities':[{**e,'geometry':None} if e.get('packetGeometry')=='display-only' else e for e in scene['entities']]}
     # Ship the exact permitted font faces used for metrics. A bundled browser
@@ -269,7 +278,7 @@ def build_view(scene,tolerance=1.):
                        'viewToWcs':list(IDENTITY),'gpuPositions':'Float32 WCS relative to origin'},
         'objects':objects,'texts':text,'fonts':list(fonts.values()),'fontResourceOmissions':font_omissions,'metrics':metrics,'snapData':snaps,
         'complete':False,'autocadComparisonVerified':False,
-        'limitations':['Dynamic snap solver, text glyph meshes and native replay are not implemented.','Profile differs from native-scene-v3; use the explicit bridge.']}
+        'limitations':['Dynamic snap solver and native replay are not implemented.','Profile differs from native-scene-v3; use the explicit bridge.']}
     return manifest,parts
 
 

@@ -4,13 +4,6 @@ import {loadDrawingOutlineFont} from './DrawingPdfText.mjs'
 import {drawingCadFontHeight} from './DrawingNativeTextMetrics.mjs'
 
 export const isAuthoredText = object => Boolean(object?.userData?.editData?.type==='textBox' && typeof object.userData.text==='string' && !object.userData.nativeTextSourceHandle && !object.userData.dwgNativeSourceHandle && !object.userData.handle)
-export function syncAuthoredTextDefaults(data) {
- if(data.nativeTextSourceHandle)return
- const run=data.richText?.paragraphs?.flatMap(p=>p.runs).find(r=>r.text)
- if(!run)return
- Object.assign(data,{textSize:run.textSize,fontFamily:run.fontFamily,textColor:run.color,
-  fontWeight:run.bold?'bold':'normal',fontStyle:run.italic?'italic':'normal',fontUnderline:Boolean(run.underline)})
-}
 export async function prepareAuthoredTextProperties(object) {
  const data=object.userData,font=await loadDrawingOutlineFont(data)
  if(!getExplicitDrawingLayerName(object))data.layerName=data.drawingLayerName='0'

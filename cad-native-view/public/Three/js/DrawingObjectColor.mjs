@@ -4,7 +4,6 @@ import { isDrawingTextEntity } from './DrawingLayerMetadata.mjs';
 export function getDrawingObjectColor( root ) {
 	const explicit = root?.userData?.textColor || root?.userData?.lineColor;
 	if ( explicit ) return explicit;
-	if ( root?.userData?.cadSourceColor ) return root.userData.cadSourceColor;
 	let result = null;
 	root?.traverse( object => {
 		if ( result || object.userData?.textBoxFrame ) return;
@@ -25,8 +24,7 @@ export function getDrawingObjectColor( root ) {
 export function setDrawingObjectColor( root, value ) {
 
 	const color = new Color( value );
-	const displayColor = root.userData?.cadDarkInk && color.getHex() === 0 ? new Color( 0xe1e6eb ) : color;
-	const hex = displayColor.getHex();
+	const hex = color.getHex();
 	const rootIsText = isDrawingTextEntity( root );
 	const recoloredCanvases = new Set();
 	root.traverse( object => {
@@ -44,7 +42,7 @@ export function setDrawingObjectColor( root, value ) {
 			const copies = ( Array.isArray( original ) ? original : [ original ] ).map( material => {
 				const copy = material.clone();
 				copy.vertexColors = false;
-				copy.color?.set( displayColor );
+				copy.color?.set( color );
 				return copy;
 			} );
 			object.odaMergedOriginalMaterial = Array.isArray( original ) ? copies : copies[ 0 ];
@@ -70,7 +68,7 @@ export function setDrawingObjectColor( root, value ) {
 				material.map.colorSpace = SRGBColorSpace;
 				material.map.needsUpdate = true;
 				material.color?.set( 0xffffff );
-			} else material.color?.set( isFrame && object.visible ? 0xff7a00 : displayColor );
+			} else material.color?.set( isFrame && object.visible ? 0xff7a00 : color );
 			material.needsUpdate = true;
 		}
 	} );

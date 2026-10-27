@@ -266,9 +266,11 @@ async function restoreNativeCurveLineProgressive (object, paths) {
   return result.value
 }
 
+const fillPathCache = new WeakMap()
 function restoreFill (object, paths) {
   if (!object.isMesh || Array.isArray(object.material) || object.material?.vertexColors) return false
-  const fills = paths.filter(p => p.fill && p.closed)
+  let fills = fillPathCache.get(paths)
+  if (!fills) { fills = paths.filter(p => p.fill && p.closed); fillPathCache.set(paths, fills) }
   if (!fills.length) return false
   const bounds = new Box3().setFromObject(object)
   for (const path of fills) {

@@ -13,13 +13,15 @@ function Player( editor ) {
 	//
 
 	const player = new APP.Player();
+	let playing = false;
 	container.dom.appendChild( player.dom );
 
-	window.addEventListener( 'resize', function () {
+	const resize = function () {
 
 		player.setSize( container.dom.clientWidth, container.dom.clientHeight );
 
-	} );
+	};
+	window.addEventListener('resize', resize);
 
 	signals.windowResize.add( function () {
 
@@ -34,6 +36,7 @@ function Player( editor ) {
 		player.load( editor.toJSON() );
 		player.setSize( container.dom.clientWidth, container.dom.clientHeight );
 		player.play();
+		playing = true;
 
 	} );
 
@@ -41,11 +44,18 @@ function Player( editor ) {
 
 		container.setDisplay( 'none' );
 
-		player.stop();
+		if (playing) player.stop();
+		playing = false;
 		player.dispose();
 
 	} );
 
+	container.dispose = function () {
+		window.removeEventListener('resize', resize);
+		if (playing) player.stop();
+		playing = false;
+		player.dispose();
+	};
 	return container;
 
 }

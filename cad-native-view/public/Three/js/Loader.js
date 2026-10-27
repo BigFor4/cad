@@ -1,4 +1,6 @@
 import { attachDrawingEntityDescriptors } from './DrawingEntityDescriptor.mjs';
+import { updateDrawingSourceMatrixWorld } from './DrawingSourceTransforms.mjs';
+import { packDrawingScene, unpackDrawingScene } from './DrawingPreparedScene.mjs';
 import * as THREE from '../build/three.module.js';
 
 import { TGALoader } from '../examples/jsm/loaders/TGALoader.js';
@@ -129,12 +131,33 @@ function Loader(editor) {
 		}
 	};
 
-	this.loadGltfFromBuffers = async function (gltfContents, binContents, binName, filename = 'Open Cloud geometry', cdaTree = null, onBuffersConsumed = null, nativeAppearance = null) {
+	this.loadPreparedDrawing = async function (snapshot, filename, signal) {
+		const started = performance.now();
+		const report = phase => {
+			if (signal?.aborted) throw new DOMException('Drawing load cancelled', 'AbortError');
+			if (/odaPerf=1/.test(window.location.search)) console.info(`[ODA prepared load] ${phase} ${Math.round(performance.now() - started)}ms`);
+		};
+		const scene = await unpackDrawingScene(snapshot, signal);
+		report('scene-restored');
+		scene.name = filename;
+		await optimizeGltfScene(scene, report, null, false, true);
+		report('optimization-finished');
+		scene.userData.dwgPreparedImport = true;
+		editor.addObject(scene);
+		editor.scene.background = new THREE.Color(scene.userData.odaDrawingBackground ?? 0x212830);
+		captureNativeDrawingSources(scene);
+		editor.focusTop(scene);
+		report('scene-focused');
+		return scene;
+	};
+
+	this.loadGltfFromBuffers = async function (gltfContents, binContents, binName, filename = 'Open Cloud geometry', cdaTree = null, onBuffersConsumed = null, nativeAppearance = null, signal = null, onPrepared = null) {
 		if ( gltfContents == null ) {
 			throw new Error( `GLTF data for ${ filename } is unavailable. Reopen the drawing and wait for it to finish loading.` );
 		}
 		const loadStarted = performance.now();
 		const reportLoadPhase = (phase, detail = '') => {
+			if (signal?.aborted) throw new DOMException('Drawing load cancelled', 'AbortError');
 			if (!/odaPerf=1/.test(window.location.search)) return;
 			console.info(`[ODA GLTF load] ${phase} ${Math.round(performance.now() - loadStarted)}ms ${detail}`);
 		};
@@ -161,7 +184,10 @@ function Loader(editor) {
 			if (gltfContents.nodes?.length > 20000) {
 				loader.register(parser => {
 					const queue = createDrawingTaskQueue();
-					return { name: 'ODA_responsive_mesh_loading', loadMesh: index => queue.run(() => parser.loadMesh(index)) };
+					return { name: 'ODA_responsive_mesh_loading', loadMesh: index => queue.run(() => {
+						if (signal?.aborted) throw new DOMException('Drawing load cancelled', 'AbortError');
+						return parser.loadMesh(index);
+					}) };
 				});
 			}
 			reportLoadPhase('parser-started');
@@ -191,6 +217,8 @@ function Loader(editor) {
 					scene.name = filename;
 					attachCdaTree(scene, cdaTree);
 					scene.animations.push(...animations);
+					nativeAppearance = await nativeAppearance;
+					reportLoadPhase('appearance-ready');
 					attachNativeDrawingTypes(scene, nativeAppearance);
 					await restoreNativeCurveGeometryProgressive(scene, nativeAppearance, reportLoadPhase);
 					reportLoadPhase('source-geometry-compacted', `${compactImportedAccessors(scene)} nodes`);
@@ -201,7 +229,7 @@ function Loader(editor) {
 					restoreNativeDrawingGeometry(scene, nativeAppearance);
 					reportLoadPhase('pivot-normalization-finished', `${Math.round(performance.now() - normalizeStarted)}ms`);
 					const optimizeStarted = performance.now();
-					await optimizeGltfScene(scene, reportLoadPhase, nativeAppearance);
+					await optimizeGltfScene(scene, reportLoadPhase, nativeAppearance, false, onPrepared);
 					reportLoadPhase('optimization-finished', `${Math.round(performance.now() - optimizeStarted)}ms`);
 					const addSceneStarted = performance.now();
 					// OpenCloud imports clear the editor history after loading. Avoid
@@ -1361,9 +1389,10 @@ function Loader(editor) {
 	// Mirror WebViewer's post-load optimization: merge by primitive class and
 	// material, retain each source entity for layer operations and selection, and
 	// keep per-entity visibility in a GPU attribute on the merged geometry.
-	async function optimizeGltfScene(layer, reportProgress = () => {}, nativeAppearance = null, nativeVectors = false) {
+	async function optimizeGltfScene(layer, reportProgress = () => {}, nativeAppearance = null, nativeVectors = false, prepared = false, onPrepared = null) {
 		const optimizeStarted = performance.now();
 		layer.updateMatrixWorld(true);
+		if (!prepared) {
 		attachNativeDrawingTypes(layer, nativeAppearance);
 		if (!nativeVectors) {
 		prepareImportedTextRendering(layer);
@@ -1376,6 +1405,8 @@ function Loader(editor) {
 		const preparedTextMeshes = prepareViewportTextMeshes(layer);
 		await applyNativeDrawingAppearanceProgressive(layer, nativeAppearance);
 		if (preparedTextMeshes) reportProgress('text-meshes-prepared', `${preparedTextMeshes} viewport text meshes`);
+		if (onPrepared) onPrepared(packDrawingScene(layer));
+		}
 		}
 		const candidates = [];
 		const isEffectivelyVisible = object => {
@@ -1605,6 +1636,7 @@ function Loader(editor) {
 					}
 					source.material = invisibleMaterial;
 					source.visible = false;
+					source.updateMatrixWorld = updateDrawingSourceMatrixWorld;
 				});
 				mergedGeometry.computeBoundingBox();
 				mergedGeometry.computeBoundingSphere();

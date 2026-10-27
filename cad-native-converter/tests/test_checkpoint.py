@@ -81,6 +81,16 @@ class CheckpointTests(unittest.TestCase):
             self.assertNotIn('tile-0000.cadview',written)
             self.assertEqual(len(written),len(result['largeDisplay']['tiles'])-1)
 
+    def test_inline_text_colors_are_scoped_and_do_not_leak_into_contents(self):
+        raw=r'{\C1;RED}{\c65280;GREEN} NORMAL'
+        result=layout({'kind':'MTEXT','text':raw,'height':250.})
+        chars=[c for line in result['lines'] for c in line]
+        self.assertEqual(display_text(result),'REDGREEN NORMAL')
+        self.assertTrue(all(c['rgb']==0xff0000 for c in chars[:3]))
+        self.assertTrue(all(c['rgb']==0x00ff00 for c in chars[3:8]))
+        self.assertTrue(all('rgb' not in c for c in chars[8:]))
+        self.assertNotIn('INLINE_TEXT_COLOR_NOT_RENDERED',result['issues'])
+
     def test_display_text_keeps_logical_paragraphs_not_soft_wraps(self):
         raw=r'{\fArial|b1|i0|c0|p34;SMALL REV TRIANGLE FOR PAPERSPACE}'
         result=layout({'kind':'MTEXT','text':raw,'height':250.,'rectangleWidth':900.})

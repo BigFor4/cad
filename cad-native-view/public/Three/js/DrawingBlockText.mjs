@@ -2,6 +2,12 @@ import {parseNativeMText} from './DrawingMTextParser.mjs'
 import {richTextValue,escapeDrawingUnicode} from './DrawingRichText.mjs'
 
 const recordCache = new WeakMap()
+export function hasInlineMTextColors (contents) {
+  return /\\[Cc]\d+;?/i.test(String(contents))
+}
+export function hiddenMTextContents (lines) {
+  return lines.map(line => ' '.repeat(Math.max(1, [...String(line)].length))).join('\\P')
+}
 export function blockTextEntries(appearance, rootHandle) {
   const entries = appearance?.entries, root = entries?.[String(rootHandle)]
   if (!root?.block) return []
@@ -15,6 +21,28 @@ export function blockTextEntries(appearance, rootHandle) {
     recordCache.set(appearance, records)
   }
   const result = []
+  const definitions = (records.get(root.block) || [])
+    .filter(({entry}) => entry.type === 'AcDbAttributeDefinition')
+    .map(({entry}) => entry.attributeDefinition)
+    .filter(Boolean)
+  for (const attribute of root.attributes || []) {
+    const defaultText = definitions.find(definition => definition.tag === attribute.tag)?.text
+    const value = String(attribute.text || defaultText || '')
+    result.push({
+      handle: String(attribute.handle),
+      instancePath: [String(rootHandle)],
+      entityType: 'TEXT',
+      isAttribute: true,
+      canSplit: false,
+      value,
+      raw: value,
+      payloadIndex: 0,
+      reason: null,
+      bounds: null,
+      blockTransform: root.blockTransform,
+      tag: attribute.tag || ''
+    })
+  }
   const visit = (block, path, stack) => {
     if (stack.has(block)) return
     const next = new Set(stack).add(block)
@@ -23,15 +51,18 @@ export function blockTextEntries(appearance, rootHandle) {
       if (!['AcDbText', 'AcDbMText'].includes(entry.type)) continue
       const properties = entry.nativeTextProperties?.properties || []
       const raw = String(properties.find(p => p.label === 'Contents')?.value ?? entry.mtextContents ?? '')
+      if (!raw) continue
       const parsed = entry.type === 'AcDbMText' ? parseNativeMText(raw) : null
       const value = parsed ? richTextValue(parsed.doc) : raw
+      if (!value.trim()) continue
       // Preserve the native control prefix/suffix verbatim. A text payload split
       // by inline controls needs the richer child editing context instead.
       const payloadIndex = value ? raw.indexOf(value) : -1
       let reason = null
       if (path.length > 1) reason = 'Nested block text needs a separate instance context.'
       else if (parsed?.reason || (parsed && (payloadIndex < 0 || payloadIndex !== raw.lastIndexOf(value)))) reason = 'This text needs the full rich text editing context.'
-      result.push({handle, instancePath:path, entityType:parsed ? 'MTEXT' : 'TEXT', value, raw, payloadIndex, reason, bounds:entry.textBounds, blockTransform:root.blockTransform})
+      const canSplit = entry.type === 'AcDbMText' && path.length === 1 && value.split(/\r?\n/).length > 1
+      result.push({handle, instancePath:path, entityType:parsed ? 'MTEXT' : 'TEXT', nativeType:entry.type, canSplit, reason, value, raw, payloadIndex, bounds:entry.textBounds, blockTransform:root.blockTransform})
     }
   }
   visit(root.block, [String(rootHandle)], new Set())

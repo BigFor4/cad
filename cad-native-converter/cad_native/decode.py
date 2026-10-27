@@ -322,6 +322,7 @@ def decode(frame, modern=True):
                 g['columnType'] = column_type
                 if column_type:
                     n = count(r.bl())
+                    g['columnCount'] = n
                     g.update(columnWidth=r.bd(),columnGutter=r.bd(),columnAutoHeight=bool(r.read(1)),columnFlowReversed=bool(r.read(1)))
                     if not g['columnAutoHeight'] and column_type == 2:
                         g['columnHeights'] = [r.bd() for _ in range(n)]

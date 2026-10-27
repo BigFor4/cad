@@ -134,7 +134,8 @@ def rich_characters(text, base):
             code=text[i+1:i+5]
             if len(code)==4 and all(c in '0123456789abcdefABCDEF' for c in code):
                 out.append((chr(int(code,16)),dict(style)));i+=5;continue
-        if command in 'LlOoKk':issues.add('TEXT_DECORATION_NOT_RENDERED');continue
+        if command in 'Ll':style['underline']=command=='L';continue
+        if command in 'OoKk':issues.add('TEXT_DECORATION_NOT_RENDERED');continue
         end=text.find(';',i)
         if end<0:issues.add('UNKNOWN_TEXT_COMMAND');continue
         value=text[i:end];i=end+1
@@ -144,11 +145,25 @@ def rich_characters(text, base):
                 for field in fields[1:]:
                     if field.startswith('b'):style['bold']=field[1:]=='1'
                     if field.startswith('i'):style['italic']=field[1:]=='1'
+            elif command=='p':
+                if value.startswith('x'):style.update(leftIndent=0.,firstIndent=0.,paragraphAlign=None);value=value[1:]
+                for field in value.split(','):
+                    if field.startswith('l'):style['leftIndent']=float(field[1:])*base['height']
+                    elif field.startswith('i'):style['firstIndent']=float(field[1:])*base['height']
+                    elif field.startswith('q'):style['paragraphAlign']={'l':0,'c':1,'r':2}.get(field[1:])
+                    elif field:issues.add('TEXT_PARAGRAPH_FEATURE_UNSUPPORTED')
             elif command=='H':style['height']=float(value.rstrip('x'))*(base['height'] if value.endswith('x') else 1)
             elif command=='W':style['widthFactor']=float(value.rstrip('x'))
             elif command=='T':style['tracking']=float(value.rstrip('x'))
             elif command=='Q':style['oblique']=math.radians(float(value))
-            elif command in 'Cc':style['colorCommand']={'kind':command,'value':value};issues.add('INLINE_TEXT_COLOR_NOT_RENDERED')
+            elif command in 'Cc':
+                number=int(value)
+                if command=='c':style['rgb']=((number&255)<<16)|(number&0xff00)|((number>>16)&255)
+                elif number in (0,256):style.pop('rgb',None)
+                elif 1<=number<=255:
+                    from .svg import color
+                    style['rgb']=int(color({'aci':number})[1:],16)
+                else:issues.add('INVALID_TEXT_FORMAT')
             elif command=='S':
                 issues.add('STACKED_TEXT_APPROXIMATED')
                 out.extend((char,dict(style)) for char in value.replace('^','/').replace('#','/'))
@@ -164,7 +179,7 @@ def layout(geometry, native_style=None):
           'tracking':1.,'oblique':geometry.get('oblique',native_style.get('obliqueAngle',0.))}
     if not math.isfinite(base['height']) or base['height']<=0:raise ValueError('Invalid text height')
     chars,issues=rich_characters(geometry.get('text',''),base)
-    if geometry.get('columnType') or geometry.get('columns'):issues.add('TEXT_COLUMNS_NOT_RENDERED')
+    columns=bool(geometry.get('columnType'))
     if len(chars)>100000:raise ValueError('Text character limit')
     measured=[]
     for char,style in chars:
@@ -174,7 +189,7 @@ def layout(geometry, native_style=None):
         if style['oblique']:issues.add('TEXT_OBLIQUE_NOT_RENDERED')
         size=style['height']*(face.units/face.cap if face else 1.4)
         advance=(face.advance(char)/face.units if face else .6)*size*style['widthFactor']*style['tracking']
-        if face and not face.glyph(ord(char)) and char not in '\n\r':issues.add('MISSING_GLYPH')
+        if face and not face.glyph(ord(char)) and char not in '\n\r\t':issues.add('MISSING_GLYPH')
         measured.append({'char':char,**style,'family':family,'fontSize':size,'advance':advance,'fontHash':face.sha256 if face else None})
     for i,char in enumerate(measured):
         char['glyphAdvance']=char['advance']
@@ -183,54 +198,76 @@ def layout(geometry, native_style=None):
             if all(char[k]==following[k] for k in ('family','bold','italic','height','widthFactor')):
                 face,_,_=font(char['family'],char['bold'],char['italic'])
                 if face:char['advance']+=face.kerningPairs.get((face.glyph(ord(char['char'])),face.glyph(ord(following['char']))),0)/face.units*char['fontSize']*char['widthFactor']
-    width=geometry.get('rectangleWidth',0.) if geometry.get('kind')=='MTEXT' else 0.
-    lines=[[]];x=0.
-    tokens=[]
+    width=geometry.get('columnWidth',0.) if columns else geometry.get('rectangleWidth',0.) if geometry.get('kind')=='MTEXT' else 0.
+    lines=[[]];x=0.;first=True;tokens=[]
     for run in measured:
         if run['char']=='\r':continue
         if run['char']=='\n':tokens.append([run]);continue
-        if tokens and tokens[-1][-1]['char'] not in ' \n' and run['char']!=' ':tokens[-1].append(run)
+        if tokens and tokens[-1][-1]['char'] not in ' \n\t' and run['char'] not in ' \t':tokens[-1].append(run)
         else:tokens.append([run])
+    def left(c,initial):return c.get('leftIndent',0.)+(c.get('firstIndent',0.) if initial else 0.)
     for token in tokens:
-        if token[0]['char']=='\n':lines.append([]);x=0.;continue
+        c=token[0]
+        if c['char']=='\n':lines.append([]);x=0.;first=True;continue
+        if not lines[-1]:x=left(c,first)
         token_width=sum(c['advance'] for c in token)
-        if width>0 and x>0 and x+token_width>width and token[0]['char']!=' ':
-            lines.append([]);x=0.
+        if width>0 and lines[-1] and x+token_width>width and c['char'] not in ' \t':
+            lines.append([]);first=False;x=left(c,False)
         for c in token:
+            if c['char']=='\t':
+                stop=c.get('leftIndent',0.)
+                advance=stop-x if x<stop else (math.floor(x/max(c['height']*4,1e-9))+1)*c['height']*4-x
+                lines[-1].append({**c,'x':x,'advance':advance});x+=advance;continue
             if not lines[-1] and c['char']==' ':continue
-            if width>0 and x>0 and x+c['advance']>width:
-                lines.append([]);x=0.
+            if c['char']==' ' and width>0 and x+c['advance']>width:continue
+            if width>0 and lines[-1] and x+c['advance']>width:
+                lines.append([]);first=False;x=left(c,False)
             lines[-1].append({**c,'x':x});x+=c['advance']
     for line in lines:
-        while line and line[-1]['char']==' ':line.pop()
+        while line and line[-1]['char'] in ' \t':line.pop()
     spacing=geometry.get('lineSpacingFactor',1.)
     if not math.isfinite(spacing) or spacing<=0:raise ValueError('Invalid text line spacing')
     line_height=base['height']*5/3*spacing
-    if geometry.get('lineSpacingStyle',1)==1:line_height=max(line_height,max((c['height'] for c in measured),default=base['height'])*5/3*spacing)
-    total_height=base['height']+line_height*(len(lines)-1)
-    is_mtext=geometry.get('kind')=='MTEXT'
-    attachment=geometry.get('attachment',1)
-    vertical=(attachment-1)//3 if is_mtext else 0
-    top_offset=total_height*(.5 if vertical==1 else 1 if vertical==2 else 0)
-    actual_width=max((sum(c['advance'] for c in line) for line in lines),default=0.)
+    steps=[max(line_height,max((c['height'] for c in line),default=base['height'])*5/3*spacing) if geometry.get('lineSpacingStyle',1)==1 else line_height for line in lines]
+    count=geometry.get('columnCount') or max(1,round((geometry.get('rectangleWidth',width)+geometry.get('columnGutter',0.))/(width+geometry.get('columnGutter',0.)))) if columns else 1
+    if count>1000:raise ValueError('Text column limit')
+    heights=geometry.get('columnHeights',[])
+    column_height=(sum(steps)/count if geometry.get('columnAutoHeight') else geometry.get('rectangleHeight') or geometry.get('contextRectangleHeight') or sum(steps)/count) if columns else float('inf')
+    unaligned_width=max((max((c['x']+c['advance'] for c in line),default=0.) for line in lines),default=0.)
+    attachment=geometry.get('attachment',1);column=0;y=0.;used=[]
     for index,line in enumerate(lines):
-        align=(attachment-1)%3 if is_mtext else geometry.get('horizontalAlign',0)
-        reference=width if is_mtext and width>0 else actual_width
-        offset=-reference*(.5 if align in (1,4) else 1 if align==2 else 0)
-        vertical_align=geometry.get('verticalAlign',0)
-        baseline=top_offset-base['height']-line_height*index if is_mtext else -line_height*index-base['height']*(.5 if align==4 else {2:.5,3:1}.get(vertical_align,0))
-        for c in line:c['x']+=offset;c['y']=baseline
-    boxes=[]
+        h=max((c['height'] for c in line),default=base['height'])
+        limit=heights[min(column,len(heights)-1)] if heights else column_height
+        if columns and y>0 and y+h>limit+1e-8:
+            used.append(y);column+=1;y=0.
+        reference=width if width>0 else max((c['x']+c['advance'] for c in line),default=0.)
+        align=(line[0].get('paragraphAlign') if line else None)
+        if align is None:align=(attachment-1)%3 if geometry.get('kind')=='MTEXT' else geometry.get('horizontalAlign',0)
+        offset=(column*(width+geometry.get('columnGutter',0.)) if columns else 0.)-reference*(.5 if align in (1,4) else 1 if align==2 else 0)
+        baseline=-y-h if geometry.get('kind')=='MTEXT' else -y-base['height']*(.5 if align==4 else {2:.5,3:1}.get(geometry.get('verticalAlign',0),0))
+        for c in line:c['x']+=offset;c['y']=baseline;c['column']=column
+        y+=steps[index]
+    used.append(y)
+    total_height=max(used,default=base['height'])-steps[-1]+max((c['height'] for c in lines[-1]),default=base['height']) if lines else base['height']
+    total_height=max(total_height,base['height'])
+    top_offset=total_height*(.5 if (attachment-1)//3==1 else 1 if (attachment-1)//3==2 else 0) if geometry.get('kind')=='MTEXT' else 0
     for line in lines:
+        for c in line:c['y']+=top_offset
+    actual_width=max((c['x']+c['advance'] for line in lines for c in line),default=0.) if columns else unaligned_width
+
+    boxes=[];line_bounds=[]
+    for line in lines:
+        line_boxes=[]
         for char in line:
             face,_,_=font(char['family'],char['bold'],char['italic'])
             bounds=face.bounds(char['char']) if face else None
             if bounds:
                 factor=char['fontSize']/face.units
-                boxes.append([char['x']+bounds[0]*factor*char['widthFactor'],char['y']+bounds[1]*factor,
-                              char['x']+bounds[2]*factor*char['widthFactor'],char['y']+bounds[3]*factor])
+                box=[char['x']+bounds[0]*factor*char['widthFactor'],char['y']+bounds[1]*factor,char['x']+bounds[2]*factor*char['widthFactor'],char['y']+bounds[3]*factor]
+                boxes.append(box);line_boxes.append(box)
+        line_bounds.append([min(b[0] for b in line_boxes),min(b[1] for b in line_boxes),max(b[2] for b in line_boxes),max(b[3] for b in line_boxes)] if line_boxes else None)
     ink=[min(b[0] for b in boxes),min(b[1] for b in boxes),max(b[2] for b in boxes),max(b[3] for b in boxes)] if boxes else [0.,0.,0.,0.]
-    return {'lines':lines,'plainText':''.join(char for char,_ in chars).replace('\r',''),'width':actual_width,'inkBounds':ink,'inkWidth':ink[2]-ink[0],'height':total_height,'lineHeight':line_height,
+    return {'lines':lines,'lineBounds':line_bounds,'columnCount':column+1,'plainText':''.join(char for char,_ in chars).replace('\r',''),'width':actual_width,'inkBounds':ink,'inkWidth':ink[2]-ink[0],'height':total_height,'lineHeight':line_height,
             'fontStatus':'substituted' if 'FONT_SUBSTITUTED' in issues else 'resolved-system-font',
             'issues':sorted(issues),'status':'font-metrics-positioned; advanced shaping not implemented'}
 
@@ -259,3 +296,35 @@ def text_matrix(entity):
         c,s=math.cos(g.get('rotation',0.)),math.sin(g.get('rotation',0.))
         orientation=(c,-s,0.,0.,s,c,0.,0.,0.,0.,1.,0.,0.,0.,0.,1.)
     return multiply(multiply(entity['matrix'],translate(insertion)),orientation)
+
+
+def prepared_text_parts(geometry, result):
+    """Compile independently editable visual rows once, at conversion time.
+
+    Parent source geometry is retained in the scene. Each row carries native
+    coordinates and its own rich contents; the browser only crops a shared atlas.
+    """
+    if geometry.get('kind')!='MTEXT' or len(result['lines'])<2:return []
+    parts=[]
+    for index,line in enumerate(result['lines']):
+        bounds=result.get('lineBounds',[None]*len(result['lines']))[index]
+        if not line or not bounds:continue
+        height=max(c['height'] for c in line);origin=[line[0]['x'],max(c['y']+c['height'] for c in line)]
+        runs=[]
+        for char in line:
+            style={k:char.get(k) for k in ('family','height','widthFactor','bold','italic','underline','rgb')}
+            if runs and runs[-1][0]==style:runs[-1][1]+=char['char']
+            else:runs.append([style,char['char']])
+        raw=[]
+        slash=chr(92)
+        for style,value in runs:
+            value=value.replace(slash,slash+slash).replace('{',slash+'{').replace('}',slash+'}')
+            color=style['rgb'];bgr=((color&255)<<16)|(color&0xff00)|((color>>16)&255) if color is not None else None
+            raw.append('{'+slash+'f'+style['family']+'|b'+str(int(bool(style['bold'])))+'|i'+str(int(bool(style['italic'])))+';'+slash+'H'+str(style['height']/height)+'x;'+slash+'W'+str(style['widthFactor'])+';'+(slash+'c'+str(bgr)+';' if bgr is not None else '')+(slash+'L' if style['underline'] else '')+value+'}')
+        g={k:v for k,v in geometry.items() if not k.startswith(('column','context'))}
+        g.update(kind='MTEXT',text=''.join(raw),height=height,attachment=1,columnType=0,insertion=[0,0,0],alignmentPoint=[0,0,0],normal=[0,0,1],xAxis=[1,0,0],rotation=0,rectangleWidth=max(.001,line[-1]['x']+line[-1]['advance']-origin[0]),rectangleHeight=bounds[3]-bounds[1])
+        local=[{**c,'x':c['x']-origin[0],'y':c['y']-origin[1]} for c in line]
+        ink=[bounds[0]-origin[0],bounds[1]-origin[1],bounds[2]-origin[0],bounds[3]-origin[1]]
+        parts.append({'index':index,'origin':origin,'bounds':bounds,'geometry':g,'displayText':''.join(c['char'] for c in line),
+                      'layout':{**result,'lines':[local],'lineBounds':[ink],'inkBounds':ink,'columnCount':1,'plainText':''.join(c['char'] for c in line)}})
+    return parts

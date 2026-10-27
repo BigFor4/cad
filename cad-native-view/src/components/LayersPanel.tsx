@@ -84,6 +84,7 @@ function LayerTree({
 
 export function LayersPanel({
   snapshot,
+  drawingName,
   editor,
   disabled,
   onClose,
@@ -94,6 +95,7 @@ export function LayersPanel({
   onWidthReset,
 }: {
   snapshot: EditorSnapshot;
+  drawingName?: string;
   editor: ThreeEditorHandle | null;
   disabled: boolean;
   onClose: () => void;
@@ -114,11 +116,7 @@ export function LayersPanel({
   const visibleCount = snapshot.layers.filter((layer) => layer.visible).length;
 
   return (
-    <aside
-      className="layers-panel side-panel"
-      aria-label={t('common.layers')}
-      style={{ width }}
-    >
+    <aside className="layers-panel side-panel" aria-label={t('common.layers')} style={{ width }}>
       <div className="panel-heading">
         <span>
           <Icon name="layers" /> {t('common.layers')}
@@ -171,77 +169,92 @@ export function LayersPanel({
         </button>
       </div>
       <div className="layer-list">
-        {filtered.map((layer) => (
-          <div key={layer.id}>
-            <div
-              className={`layer-row ${layer.visible ? '' : 'is-hidden'} ${
-                snapshot.selection.some((object) => object.layer === layer.name)
-                  ? 'is-selected'
-                  : ''
-              }`}
-              key={layer.id}
-            >
-              <button
-                className="layer-visibility icon-button"
-                aria-label={t(layer.visible ? 'layers.hide' : 'layers.show', { name: layer.name })}
-                aria-pressed={layer.visible}
-                disabled={disabled}
-                onClick={() => editor?.setLayerVisible(layer.id, !layer.visible)}
+        <details className="layer-drawing-root" open>
+          <summary
+            style={{
+              padding: '8px 12px',
+              overflow: 'hidden',
+              textOverflow: 'ellipsis',
+              whiteSpace: 'nowrap',
+            }}
+            title={drawingName}
+          >
+            {drawingName || 'CAD'} <span className="count-badge">{snapshot.layers.length}</span>
+          </summary>
+          {filtered.map((layer) => (
+            <div key={layer.id}>
+              <div
+                className={`layer-row ${layer.visible ? '' : 'is-hidden'} ${
+                  snapshot.selection.some((object) => object.layer === layer.name)
+                    ? 'is-selected'
+                    : ''
+                }`}
+                key={layer.id}
               >
-                <Icon name={layer.visible ? 'eye' : 'eyeOff'} size={15} />
-              </button>
-              <span className="layer-swatch" style={{ background: layer.color }} />
-              <button
-                className="layer-name-button layer-name"
-                title={layer.name}
-                aria-label={`${t('layers.selectLayer', { name: layer.name })} · ${layer.count}`}
-                onClick={() => editor?.selectLayer(layer.id)}
-              >
-                {layer.name}
-              </button>
-              {!!layer.children?.length && (
                 <button
-                  className="icon-button layer-tree-toggle"
-                  aria-label={layer.name}
-                  aria-expanded={expanded.has(layer.id)}
-                  onClick={() =>
-                    setExpanded((previous) => {
-                      const next = new Set(previous);
-                      if (next.has(layer.id)) next.delete(layer.id);
-                      else next.add(layer.id);
-                      return next;
-                    })
-                  }
+                  className="layer-visibility icon-button"
+                  aria-label={t(layer.visible ? 'layers.hide' : 'layers.show', {
+                    name: layer.name,
+                  })}
+                  aria-pressed={layer.visible}
+                  disabled={disabled}
+                  onClick={() => editor?.setLayerVisible(layer.id, !layer.visible)}
                 >
-                  <Icon
-                    name="chevron"
-                    size={12}
-                    style={{ transform: expanded.has(layer.id) ? 'rotate(90deg)' : undefined }}
-                  />
+                  <Icon name={layer.visible ? 'eye' : 'eyeOff'} size={15} />
                 </button>
-              )}
-              <span className="layer-count">
-                {layer.count.toLocaleString(i18n.resolvedLanguage)}
-              </span>
-              <button
-                className="layer-visibility icon-button"
-                aria-label={t('layers.zoomTo', { name: layer.name })}
-                title={t('layers.zoomTo', { name: layer.name })}
-                disabled={disabled || layer.count === 0}
-                onClick={() => editor?.zoomLayer(layer.id)}
-              >
-                <Icon name="fit" size={15} />
-              </button>
+                <span className="layer-swatch" style={{ background: layer.color }} />
+                <button
+                  className="layer-name-button layer-name"
+                  title={layer.name}
+                  aria-label={`${t('layers.selectLayer', { name: layer.name })} · ${layer.count}`}
+                  onClick={() => editor?.selectLayer(layer.id)}
+                >
+                  {layer.name}
+                </button>
+                {!!layer.children?.length && (
+                  <button
+                    className="icon-button layer-tree-toggle"
+                    aria-label={layer.name}
+                    aria-expanded={expanded.has(layer.id)}
+                    onClick={() =>
+                      setExpanded((previous) => {
+                        const next = new Set(previous);
+                        if (next.has(layer.id)) next.delete(layer.id);
+                        else next.add(layer.id);
+                        return next;
+                      })
+                    }
+                  >
+                    <Icon
+                      name="chevron"
+                      size={12}
+                      style={{ transform: expanded.has(layer.id) ? 'rotate(90deg)' : undefined }}
+                    />
+                  </button>
+                )}
+                <span className="layer-count">
+                  {layer.count.toLocaleString(i18n.resolvedLanguage)}
+                </span>
+                <button
+                  className="layer-visibility icon-button"
+                  aria-label={t('layers.zoomTo', { name: layer.name })}
+                  title={t('layers.zoomTo', { name: layer.name })}
+                  disabled={disabled || layer.count === 0}
+                  onClick={() => editor?.zoomLayer(layer.id)}
+                >
+                  <Icon name="fit" size={15} />
+                </button>
+              </div>
+              {expanded.has(layer.id) && <LayerTree nodes={layer.children || []} editor={editor} />}
             </div>
-            {expanded.has(layer.id) && <LayerTree nodes={layer.children || []} editor={editor} />}
-          </div>
-        ))}
-        {!filtered.length && (
-          <div className="panel-empty">
-            <Icon name={query ? 'search' : 'layers'} size={28} />
-            <p>{query ? t('layers.noResults') : t('layers.empty')}</p>
-          </div>
-        )}
+          ))}
+          {!filtered.length && (
+            <div className="panel-empty">
+              <Icon name={query ? 'search' : 'layers'} size={28} />
+              <p>{query ? t('layers.noResults') : t('layers.empty')}</p>
+            </div>
+          )}
+        </details>
       </div>
       <div className="panel-footnote">
         <span className="tiny-dot" /> {t('layers.preserveEmpty')}

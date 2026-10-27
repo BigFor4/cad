@@ -813,6 +813,7 @@ export default function App() {
 
       <main className="editor-layout">
         <LayersPanel
+          drawingName={document?.filename}
           snapshot={snapshot}
           editor={editor}
           disabled={busy}

@@ -8,7 +8,7 @@ export function enhanceDrawingFontSelect (select) {
   popup.id = `oda-font-options-${++nextId}`
   popup.className = 'oda-font-options'
   popup.setAttribute('role', 'listbox')
-  popup.setAttribute('aria-label', select.getAttribute('aria-label') || select.labels?.[0]?.textContent || '')
+  popup.setAttribute('aria-label', `${select.getAttribute('aria-label')} previews`)
   popup.style.cssText = 'display:none;position:fixed;z-index:20000;overflow:auto;background:#202830;border:1px solid #748695;border-radius:3px;box-shadow:0 4px 16px #0008;color:white;box-sizing:border-box;overscroll-behavior:contain;'
   document.body.appendChild(popup)
   select.setAttribute('aria-controls', popup.id)

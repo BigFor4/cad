@@ -1,7 +1,7 @@
 import { BufferGeometry, Float32BufferAttribute, Group, LineBasicMaterial, LineSegments, Matrix4, Mesh, MeshBasicMaterial, ShapeGeometry } from '../build/three.module.js'
 import { SVGLoader } from '../examples/jsm/loaders/SVGLoader.js'
 import { loadDrawingOutlineFont } from './DrawingPdfText.mjs'
-import { TEXT_FONT_FAMILIES } from './TextFontFamilies.mjs'
+import { resolveDrawingFontStyle } from './TextFontFamilies.mjs'
 import { decimalDrawingHandle } from './DrawingNativeHandles.mjs'
 import { nativeRectangleStroke, nativeWidePolylineGeometry } from './DrawingNativeGeometry.mjs'
 import { createNativeCurveReader } from './DrawingNativeCurves.mjs'
@@ -86,7 +86,11 @@ export function nativeBlockWidthMeshes (appearance, root, records, metadata, uni
 
 const inherited = (node, name, fallback) => {
   for (let current = node; current?.getAttribute; current = current.parentNode) {
-    const value = current.getAttribute(name) || current.style?.getPropertyValue(name)
+    // ODA puts unquoted TTF filenames (with dots) in inline CSS. CSSOM
+    // rejects those family values, so retain the raw declaration as well.
+    const declaration = (current.getAttribute('style') || '').split(';').find(value => value.slice(0, value.indexOf(':')).trim().toLowerCase() === name)
+    const inline = declaration?.slice(declaration.indexOf(':') + 1).trim()
+    const value = current.style?.getPropertyValue(name) || inline || current.getAttribute(name)
     if (value) return value
   }
   return fallback
@@ -98,7 +102,8 @@ async function textPaths (xml) {
   for (const text of [...xml.querySelectorAll('text')]) {
     if (text.querySelector('tspan')) throw new Error('This DrawingWeb SVG build emits unsupported nested text spans.')
     const family = inherited(text, 'font-family', 'Arial').split(',')[0].replace(/['"]/g, '').trim()
-    const style = { fontFamily: TEXT_FONT_FAMILIES.find(name => name.toLowerCase() === family.toLowerCase()) || 'Arial', fontWeight: inherited(text, 'font-weight', 'normal'), fontStyle: inherited(text, 'font-style', 'normal') }
+    const resolved = resolveDrawingFontStyle(family)
+    const style = { fontFamily: resolved?.fontFamily || 'Arial', fontWeight: inherited(text, 'font-weight', resolved?.fontWeight || 'normal'), fontStyle: inherited(text, 'font-style', resolved?.fontStyle || 'normal') }
     const font = await loadDrawingOutlineFont(style)
     const size = Number.parseFloat(inherited(text, 'font-size', '12'))
     const value = text.textContent || '', advance = font.getAdvanceWidth(value, size)
@@ -168,6 +173,29 @@ export async function drawingSvgGeometry (svg, transform, metadata, markerColor)
   })
 }
 
+// Freshly written DWGs can retain the unset +/-1e20 header extents. Recover
+// from native entities rather than placing calibration markers at infinity.
+export function nativeModelSpaceExtents(pDb,Module) {
+ const valid=(min,max)=>[...min,...max].every(v=>Number.isFinite(v)&&Math.abs(v)<1e19)&&min.every((v,i)=>v<=max[i])
+ const a=pDb.getEXTMIN(),b=pDb.getEXTMAX();let min=xyz(a),max=xyz(b);close(a);close(b)
+ if(valid(min,max))return {min,max}
+ min=[Infinity,Infinity,Infinity];max=[-Infinity,-Infinity,-Infinity]
+ const id=pDb.getModelSpaceId(),opened=id.safeOpenObject(0,false),record=Module.OdDbBlockTableRecord.cast(opened),iterator=record.newIterator()
+ try{
+  for(iterator.start();!iterator.done();iterator.step()){
+   const entityId=iterator.objectId(),source=entityId.safeOpenObject(0,false),entity=Module.OdDbEntity.cast(source),bounds=new Module.OdGeExtents3d();let low,high
+   try{
+    const status=entity.getGeomExtents(bounds)
+    if(status!==undefined&&Number(status?.value??status)!==0)continue
+    low=bounds.minPoint();high=bounds.maxPoint();const lo=xyz(low),hi=xyz(high)
+    if(valid(lo,hi))for(let i=0;i<3;i++){min[i]=Math.min(min[i],lo[i]);max[i]=Math.max(max[i],hi[i])}
+   }finally{for(const value of [high,low,bounds,entity,source,entityId])close(value)}
+  }
+ }finally{for(const value of [iterator,record,opened,id])close(value)}
+ if(!valid(min,max))throw new Error('The DWG contains no readable Model Space bounds.')
+ return {min,max}
+}
+
 export async function readLocalDwgScene ({ Module, appCore, pDb }, filename, appearance, units, onStatus = () => {}) {
   const started = performance.now(), stats = { svgExports: 0, svgExportMs: 0, svgGeometryMs: 0, svgTypes: {}, nativeEntities: 0, reusedBlocks: 0, reusedTexts: 0 }, blockCache = new Map(), nativePaths = createNativeCurveReader(appearance)
   const records = new Map()
@@ -180,9 +208,7 @@ export async function readLocalDwgScene ({ Module, appCore, pDb }, filename, app
   scene.userData.dwgLocalImport = true
   scene.userData.dwgUnrenderedNativeHandles = []
   let recordId, opened, record, iterator
-  const minPoint = pDb.getEXTMIN(), maxPoint = pDb.getEXTMAX()
-  const min = xyz(minPoint), max = xyz(maxPoint)
-  close(minPoint); close(maxPoint)
+  const {min,max} = nativeModelSpaceExtents(pDb,Module)
   // The editor uses a top view. Keep the original native entity as the export
   // source even when its display projection contains elevation offsets.
   const span = Math.max(max[0] - min[0], max[1] - min[1], 1)
@@ -266,6 +292,7 @@ export async function readLocalDwgScene ({ Module, appCore, pDb }, filename, app
     stats.sourceEntities = entities.length
     onStatus('Preparing DWG vector projection')
     await yieldDrawingTask()
+    appCore.ZoomExtents()
     appCore.exportSvg(output)
     console.info('[DWG load] Projection ready')
     const calibration = new DOMParser().parseFromString(fs.readFile(output, { encoding: 'utf8' }), 'image/svg+xml')

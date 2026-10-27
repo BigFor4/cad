@@ -1,7 +1,4 @@
 export const DRAWING_COMMAND_GUIDE = [
-        {category:'Modify',name:'Group layers',command:'GROUP',alias:'G',syntax:'Select at least two objects, then GROUP.',description:'Select and transform objects as one group. Explode separates them again.'},
-        {category:'Modify',name:'Explode',command:'EXPLODE',alias:'X',syntax:'Select a group or multiline text, then EXPLODE.',description:'Separate a group or text lines into individually editable objects.'},
-        {category:'View',name:'Previous view',command:'ZOOM PREVIOUS',alias:'ZP',syntax:'Return to the previous camera view.',description:'Restore the view before zooming.'},
  {category:'Modify',name:'Copy with base point',command:'COPYBASE',alias:'',syntax:'Select objects → COPYBASE → base point → Ctrl+V → insertion point.',description:'Keep an explicit clipboard base point.'},
  {category:'Modify',name:'Native properties',command:'PROPERTIES',alias:'CHPROP',syntax:'Select one native entity → PROPERTIES → Preview / Apply / Cancel.',description:'Edit exact supported native parameters.'},
  {category:'Modify',name:'Polyline edit',command:'PEDIT',alias:'',syntax:'Select a native polyline → PEDIT → choose a supported geometry operation.',description:'Move, insert or remove vertices and open or close the polyline.'},

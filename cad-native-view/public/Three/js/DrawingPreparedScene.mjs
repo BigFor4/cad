@@ -110,3 +110,120 @@ export async function decodePreparedDrawing (compressed) {
   }
   return { scene, appearance: metadata.appearance, snapData }
 }
+
+import * as THREE from '../build/three.module.js'
+import { yieldDrawingTask } from './DrawingYield.mjs'
+
+// IndexedDB preserves typed arrays. Three's JSON format expands every vertex
+// into JS numbers; keep exact binary attributes and shared resources instead.
+const TYPES = new Set(['Scene', 'Group', 'Object3D', 'Mesh', 'Line', 'LineSegments', 'LineLoop', 'Points'])
+const MATH_TYPES = ['Vector2','Vector3','Vector4','Quaternion','Euler','Matrix3','Matrix4','Color']
+function copyMetadata (value, revive = false) {
+  if (!value || typeof value !== 'object') return value
+  if (revive && MATH_TYPES.includes(value.__odaMath)) return new THREE[value.__odaMath]().fromArray(value.values)
+  const type = MATH_TYPES.find(type => value[`is${type}`])
+  if (!revive && type) return { __odaMath: type, values: value.toArray() }
+  if (ArrayBuffer.isView(value)) return value.slice()
+  if (!Array.isArray(value) && Object.getPrototypeOf(value) !== Object.prototype && Object.getPrototypeOf(value) !== null) throw new Error('Unsupported drawing metadata')
+  return Array.isArray(value) ? value.map(item => copyMetadata(item,revive)) : Object.fromEntries(Object.entries(value).map(([key,item]) => [key,copyMetadata(item,revive)]))
+}
+export function packDrawingScene (root) {
+  const nodes = [], geometries = [], materials = [], geometryIds = new Map(), materialIds = new Map()
+  let bytes = 0, attributeSerial = 0
+  const attributeCache = new WeakMap(), arrays = new WeakMap()
+  const attribute = source => {
+    if (attributeCache.has(source)) return attributeCache.get(source)
+    let array = source.array
+    if (!source.isInterleavedBufferAttribute) {
+      if (!arrays.has(array)) { arrays.set(array, array.slice()); bytes += array.byteLength }
+      array = arrays.get(array)
+    }
+    if (source.isInterleavedBufferAttribute) {
+      array = new source.data.array.constructor(source.count * source.itemSize)
+      for (let i = 0; i < source.count; i++) for (let k = 0; k < source.itemSize; k++) array[i * source.itemSize + k] = source.data.array[i * source.data.stride + source.offset + k]
+    }
+    if (source.isInterleavedBufferAttribute) bytes += array.byteLength
+    const result = { id: attributeSerial++, array, itemSize: source.itemSize, normalized: source.normalized, type: source.isFloat16BufferAttribute ? 'Float16BufferAttribute' : 'BufferAttribute', gpuType: source.gpuType, usage: source.usage }
+    attributeCache.set(source, result)
+    return result
+  }
+  const geometry = source => {
+    if (geometryIds.has(source)) return geometryIds.get(source)
+    if (source.isInstancedBufferGeometry || Object.keys(source.morphAttributes).length) throw new Error('Animated geometry cannot be cached')
+    const id = geometries.length
+    geometryIds.set(source, id)
+    geometries.push({ attributes: Object.fromEntries(Object.entries(source.attributes).map(([key, value]) => [key, attribute(value)])), index: source.index ? attribute(source.index) : null, groups: structuredClone(source.groups), drawRange: {...source.drawRange}, userData: copyMetadata(source.userData) })
+    return id
+  }
+  const material = source => {
+    if (Array.isArray(source)) return source.map(material)
+    if (materialIds.has(source)) return materialIds.get(source)
+    // Textured/animated imports keep using their ordinary GLTF path.
+    if (Object.values(source).some(value => value?.isTexture) || source.isShaderMaterial) throw new Error('Textured materials cannot be cached')
+    const id = materials.length
+    materialIds.set(source, id)
+    materials.push(source.toJSON())
+    return id
+  }
+  const visit = (object, parent) => {
+    if (!TYPES.has(object.type) || object.animations?.length || object.isInstancedMesh || object.isSkinnedMesh) throw new Error(`Unsupported drawing node: ${object.type}`)
+    const id = nodes.length
+    nodes.push({ parent, type: object.type, name: object.name, userData: copyMetadata(object.userData), position: object.position.toArray(), quaternion: object.quaternion.toArray(), scale: object.scale.toArray(), matrix: object.matrix.toArray(), matrixAutoUpdate: object.matrixAutoUpdate, visible: object.visible, renderOrder: object.renderOrder, layers: object.layers.mask, frustumCulled: object.frustumCulled, castShadow: object.castShadow, receiveShadow: object.receiveShadow, geometry: object.geometry ? geometry(object.geometry) : null, material: object.material ? material(object.material) : null })
+    for (const child of object.children) visit(child, id)
+  }
+  try { visit(root, -1) } catch (error) {
+    if (typeof window !== 'undefined' && /odaPerf=1/.test(window.location.search)) console.warn('[ODA prepared cache]', error.message)
+    return null
+  }
+  return { schema: 2, nodes, geometries, materials, bytes: bytes + nodes.length * 700 + materials.length * 2048 }
+}
+
+export async function unpackDrawingScene (snapshot, signal) {
+  if (snapshot?.schema !== 2 || !snapshot.nodes?.length) throw new Error('Invalid prepared drawing')
+  const check = () => { if (signal?.aborted) throw new DOMException('Drawing load cancelled', 'AbortError') }
+  const attributeCache = new Map()
+  const attribute = data => {
+    if (attributeCache.has(data.id)) return attributeCache.get(data.id)
+    const value = new THREE[data.type](data.array, data.itemSize, data.normalized)
+    value.gpuType = data.gpuType
+    value.setUsage(data.usage)
+    attributeCache.set(data.id,value)
+    return value
+  }
+  const geometries = [], materials = [], nodes = []
+  let slice = performance.now()
+  const pause = async () => {
+    check()
+    if (performance.now() - slice > 8) { await yieldDrawingTask(); slice = performance.now() }
+  }
+  for (const data of snapshot.geometries) {
+    const value = new THREE.BufferGeometry()
+    for (const [key, source] of Object.entries(data.attributes)) value.setAttribute(key, attribute(source))
+    if (data.index) value.setIndex(attribute(data.index))
+    value.groups = data.groups
+    value.drawRange = data.drawRange
+    value.userData = copyMetadata(data.userData,true)
+    geometries.push(value)
+    await pause()
+  }
+  const loader = new THREE.MaterialLoader()
+  for (const data of snapshot.materials) materials.push(loader.parse(data))
+  const material = id => Array.isArray(id) ? id.map(material) : materials[id]
+  for (const data of snapshot.nodes) {
+    check()
+    const value = data.geometry !== null ? new THREE[data.type](geometries[data.geometry], material(data.material)) : new THREE[data.type]()
+    value.name = data.name
+    value.userData = copyMetadata(data.userData,true)
+    value.position.fromArray(data.position); value.quaternion.fromArray(data.quaternion); value.scale.fromArray(data.scale)
+    value.matrix.fromArray(data.matrix); value.matrixAutoUpdate = data.matrixAutoUpdate
+    for (const key of ['visible', 'renderOrder', 'frustumCulled', 'castShadow', 'receiveShadow']) value[key] = data[key]
+    value.layers.mask = data.layers
+    if (data.geometry !== null) value.geometry = geometries[data.geometry]
+    if (data.material !== null) value.material = material(data.material)
+    nodes.push(value)
+    if (data.parent >= 0) nodes[data.parent].add(value)
+    if (nodes.length % 128 === 0) await pause()
+  }
+  nodes[0].updateMatrixWorld(true)
+  return nodes[0]
+}

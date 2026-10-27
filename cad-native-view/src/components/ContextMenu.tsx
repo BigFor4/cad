@@ -172,7 +172,7 @@ function OpenContextMenu({
                 <span>{t('menu.blockText')}</span>
               </button>
             )}
-            {snapshot.text?.canResize && !snapshot.canExplode && (
+            {snapshot.text?.canResize && (
               <button
                 role="menuitemcheckbox"
                 aria-checked={snapshot.text.resizing}

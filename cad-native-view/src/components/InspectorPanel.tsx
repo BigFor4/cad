@@ -431,7 +431,7 @@ export function InspectorPanel({
                   {t('menu.blockText')}
                 </button>
               )}
-              {snapshot.text?.canResize && !snapshot.canExplode && (
+              {snapshot.text?.canResize && (
                 <button
                   className="button secondary"
                   disabled={disabled}

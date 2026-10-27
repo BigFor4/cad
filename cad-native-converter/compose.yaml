@@ -39,9 +39,7 @@ services:
     stop_grace_period: 30s
     restart: unless-stopped
   mongo:
-    # 8.0.34 refuses Ubuntu's 7.0.0-38 kernel (upstream 7.0.14).
-    # Keep the tested image explicit; allow existing deployments to override it.
-    image: ${CAD_MONGO_IMAGE:-mongo:8.2.7}
+    image: ${CAD_MONGO_IMAGE:-mongo:8.0}
     ports: ["127.0.0.1:27018:27017"]
     volumes: ["mongo-data:/data/db"]
     healthcheck:
