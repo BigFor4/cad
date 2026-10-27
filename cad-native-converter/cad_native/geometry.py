@@ -182,6 +182,12 @@ def occurrences(objects, root_block=None, limit=1000000, external=None, source_i
                           [*path,h+':dimension'],(layer_source,layer_id),style,shown,(*ancestors,identity),source,overrides,True)
                 continue
             if g and g['kind'] in ('INSERT','MINSERT'):
+                if entity['nativeType']=='ACAD_TABLE':
+                    definition=database.get(entity.get('blockHandle'),{})
+                    if definition.get('nativeType')!='BLOCK_HEADER' or not definition.get('name','').startswith('*T'):
+                        issues.append({'code':'TABLE_DISPLAY_BLOCK_UNAVAILABLE','handle':h})
+                        continue
+                    entry['tableBlockExpanded']=True
                 attribute_delta=IDENTITY
                 context=entity.get('annotationContext')
                 if context:
@@ -204,7 +210,7 @@ def occurrences(objects, root_block=None, limit=1000000, external=None, source_i
                             entry['worldMatrix']=list(matrix)
                             entry['worldInsertion']=transform(matrix,definition['basePoint'])
                         entry.setdefault('insertInstances',[]).append({'row':row,'column':col,'worldMatrix':list(matrix)})
-                        visit(entity['blockHandle'],matrix,[*path,tag],(layer_source,layer_id),style,shown,(*ancestors,identity),source,overrides,display_only)
+                        visit(entity['blockHandle'],matrix,[*path,tag],(layer_source,layer_id),style,shown,(*ancestors,identity),source,overrides,display_only or entity.get('displayOnly',False))
                 # ATTRIB coordinates already live in the containing block's space.
                 for ah in entity.get('attributeHandles',[]):
                     attribute = database.get(ah)

@@ -9,6 +9,19 @@ def scale(a,k): return [v*k for v in a]
 def dot(a,b): return sum(x*y for x,y in zip(a,b))
 
 
+def linetype_resources(maps):
+    linetypes=[]
+    for source,database in maps.items():
+        for handle,record in database.items():
+            if record['nativeType']=='LTYPE' and record.get('decodeStatus')=='decoded':
+                dashes=[]
+                for dash in record.get('dashes',[]):
+                    face=database.get(dash.get('styleHandle'),{})
+                    dashes.append({**dash,'fontName':face.get('fontName','Arial'),'widthFactor':face.get('widthFactor',1.)})
+                linetypes.append({'id':source+':'+handle,'name':record['name'],'patternLength':record['patternLength'],'dashes':dashes})
+    return linetypes
+
+
 def from_drawing(report):
     documents=[report,*report.get('xrefDrawings',[])]
     maps={d['source']['sha256']:{o['handle']:o for o in d['objects']} for d in documents}
@@ -48,15 +61,7 @@ def from_drawing(report):
             entities.append({**parent,'id':parent['id']+f':proxy:{index}','geometry':part['geometry'],
                 'style':{**parent['style'],**part['style']},'nativeType':'PROXY_GRAPHICS','decodeStatus':'decoded',
                 'displayOnly':True,'displayProvenance':'native-cached-proxy','proxyOf':record['handle']})
-    linetypes=[]
-    for source,database in maps.items():
-        for handle,record in database.items():
-            if record['nativeType']=='LTYPE' and record.get('decodeStatus')=='decoded':
-                dashes=[]
-                for dash in record.get('dashes',[]):
-                    face=database.get(dash.get('styleHandle'),{})
-                    dashes.append({**dash,'fontName':face.get('fontName','Arial'),'widthFactor':face.get('widthFactor',1.)})
-                linetypes.append({'id':source+':'+handle,'name':record['name'],'patternLength':record['patternLength'],'dashes':dashes})
+    linetypes=linetype_resources(maps)
     display_issues=[{'code':'ACIS_EDGE_DISPLAY_ONLY','entities':sum(bool(e.get('acisDisplay')) for e in entities),
                      'message':'Native edges and analytic isocurves only; BRep surfaces and solid editing are not implemented.'}] if any(e.get('acisDisplay') for e in entities) else []
     return {'schemaVersion':'cad-scene-0.2','idScope':report['source']['sha256'],'source':report['source'],'units':report['units'],'linetypes':linetypes,

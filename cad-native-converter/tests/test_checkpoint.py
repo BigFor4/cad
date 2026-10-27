@@ -55,7 +55,7 @@ class CheckpointTests(unittest.TestCase):
             cp.capture=interrupted
             with self.assertRaises(InterruptedError):write_native(native_fixture(),output,tile_limit=50,checkpoint=cp)
             restored=Checkpoint(root,binding);calls=[];primitive=large_view.primitive
-            def count(entity,tolerance):calls.append(entity['handle']);return primitive(entity,tolerance)
+            def count(entity,tolerance,**kwargs):calls.append(entity['handle']);return primitive(entity,tolerance,**kwargs)
             with patch.object(large_view,'primitive',count):result=write_native(native_fixture(),output,tile_limit=50,checkpoint=restored)
             self.assertEqual(len(calls),120)
             self.assertEqual(result['largeDisplay']['sourceEntities'],220)

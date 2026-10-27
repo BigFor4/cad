@@ -1298,6 +1298,9 @@ function Viewport( editor ) {
 			currentSnapSourceId = drawingSnapSourceId(handle, instancePath);
 			if ( preparedSourceIds.has( currentSnapSourceId ) ) continue;
 			currentSnapSourceObject = object;
+			// Display-only tiles and helpers have no editable native snap identity.
+			// Scanning their tessellation expands millions of GPU vertices into JS objects.
+			if ( object.userData?.cadDisplayOnly || object.userData?.cadRole === 'helper' ) continue;
 			if ( ! isSelectionSourceVisible( object ) || object.userData?.odaMergedRender ) continue;
 			if ( nativeGeometryGrip && object.userData?.drawingDescriptor?.source?.handle === nativeGeometryGrip.source.userData.drawingDescriptor.source.handle ) continue;
 			const nativeSnaps = nativeGeometrySnapData( object );

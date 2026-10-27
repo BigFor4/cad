@@ -12,6 +12,21 @@ class BinaryTests(unittest.TestCase):
         self.assertEqual(stream.u8(),0xBC)
         with self.assertRaises(DwgError):stream.u8()
 
+    def test_bulk_unaligned_reads_match_independent_bit_oracle(self):
+        import random
+        data=random.Random(701).randbytes(8193)
+        bits=''.join(f'{value:08b}' for value in data)
+        for start in range(16):
+            for count in (0,1,2,4,8,31,128,4096):
+                stream=Bits(data,start)
+                expected=bytes(int(bits[p:p+8],2) for p in range(start,start+count*8,8))
+                self.assertEqual(stream.raw(count),expected)
+                self.assertEqual(stream.position,start+count*8)
+        stream=Bits(data,3,66)
+        with self.assertRaises(DwgError):stream.raw(8)
+        self.assertEqual(stream.position,3)
+        with self.assertRaises(DwgError):stream.raw(-1)
+
     def test_bitshort_constants(self):
         stream=Bits(bytes([0b10110000]))
         self.assertEqual(stream.bs(),0)

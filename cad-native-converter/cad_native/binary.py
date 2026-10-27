@@ -36,7 +36,21 @@ class Bits:
         return result
 
     def raw(self, count):
-        return bytes(self.read(8) for _ in range(count))
+        # A native double/string is a contiguous bit span, even when it starts
+        # between bytes. Read it in one bounded operation rather than calling
+        # the Python bit reader once for every byte of every entity.
+        end = self.position + count * 8
+        if count < 0 or end > self.end:
+            raise DwgError(f"Bit read outside stream at {self.position}, length {count * 8}, end {self.end}")
+        if not count:return b''
+        first, shift = divmod(self.position, 8)
+        if not shift:
+            result = self.data[first:first + count]
+        else:
+            value = int.from_bytes(self.data[first:first + count + 1], 'big')
+            result = ((value >> (8 - shift)) & ((1 << (count * 8)) - 1)).to_bytes(count, 'big')
+        self.position = end
+        return result
 
     def u8(self):
         return self.read(8)

@@ -1,3 +1,4 @@
+import { selectDetailTiles, DETAIL_BYTE_BUDGET } from './tileBudget';
 import type * as Three from 'three';
 import i18n from '../i18n';
 
@@ -134,7 +135,7 @@ interface NativeLayer {
 interface NativeDecoded {
   manifest: {
     largeDisplay?: {
-      tiles: { name: string; count: number; bounds: number[][] }[];
+      tiles: { name: string; count: number; bounds: number[][]; expandedBytes?: number }[];
       sourceEntities: number;
     };
     fonts?: { sha256: string; family: string; bold: boolean; italic: boolean; data: string }[];
@@ -1280,6 +1281,7 @@ export async function createThreeEditor(
   let tileTimer: ReturnType<typeof setTimeout> | undefined;
   const loadedTiles = new Map<string, Three.Group>();
   const loadingTiles = new Set<string>();
+  const tileBytes = new Map<string, number>();
   let wantedTiles = new Set<string>();
   async function preparePacketRoot(decoded: NativeDecoded): Promise<Three.Group> {
     const fontModule = (await loadRuntime())[9] as {
@@ -1340,8 +1342,10 @@ export async function createThreeEditor(
     return root;
   }
 
+  let tileViewRevision = 0;
   function scheduleTiles() {
     if (!largeDisplay || !tileLoader || disposed) return;
+    tileViewRevision++;
     if (tileTimer) clearTimeout(tileTimer);
     tileTimer = setTimeout(() => void refreshTiles(), 200);
   }
@@ -1356,10 +1360,11 @@ export async function createThreeEditor(
   async function refreshTilesPass() {
     if (!largeDisplay || !tileLoader || !importedRoot || disposed) return;
     const controller = tileController;
+    const viewRevision = tileViewRevision;
     editor.camera.updateMatrixWorld();
     const width = container.clientWidth,
       height = container.clientHeight;
-    const candidates = largeDisplay.tiles
+    const visibleCandidates = largeDisplay.tiles
       .map((tile) => {
         const projected = [];
         for (const x of [tile.bounds[0][0], tile.bounds[1][0]])
@@ -1382,8 +1387,8 @@ export async function createThreeEditor(
         };
       })
       .filter((t) => t.visible && t.size > 350)
-      .sort((a, b) => a.distance - b.distance)
-      .slice(0, 4);
+      .sort((a, b) => a.distance - b.distance);
+    const candidates = selectDetailTiles(visibleCandidates, tileBytes);
     const wanted = new Set(candidates.map((t) => t.tile.name));
     wantedTiles = wanted;
     for (const [name, root] of loadedTiles)
@@ -1399,16 +1404,23 @@ export async function createThreeEditor(
           (layerVisibility.get(String(object.userData.cadLayerId)) ?? true);
     });
     for (const { tile } of candidates) {
+      if (viewRevision !== tileViewRevision) break;
       if (loadedTiles.has(tile.name) || loadingTiles.has(tile.name)) continue;
       loadingTiles.add(tile.name);
       try {
         const data = await tileLoader(tile.name, controller.signal);
         if (controller.signal.aborted) return;
+        if (viewRevision !== tileViewRevision) break;
+        const compressed = data.byteLength >= 12 && new TextDecoder().decode(new Uint8Array(data, 0, 8)) === 'CADVIEWZ';
+        const expandedBytes = compressed ? new DataView(data).getUint32(8, true) : data.byteLength;
+        tileBytes.set(tile.name, expandedBytes);
+        const retainedBytes = [...loadedTiles.keys()].reduce((sum, name) => sum + (tileBytes.get(name) || 0), 0);
+        if (retainedBytes + expandedBytes > DETAIL_BYTE_BUDGET) continue;
         const decoded = bridge.decodeView(await bridge.unpackView(data));
         const root = await preparePacketRoot(decoded);
-        if (controller.signal.aborted || !wantedTiles.has(tile.name)) {
+        if (controller.signal.aborted || viewRevision !== tileViewRevision || !wantedTiles.has(tile.name)) {
           disposeObjects(root);
-          continue;
+          break;
         }
         const entities = new Map(decoded.manifest.scene.entities.map((e) => [e.id, e]));
         const names = new Map(layerDefinitions.map((l) => [l.id, l.name]));
@@ -1495,6 +1507,7 @@ export async function createThreeEditor(
       tileController.abort();
       tileController = new AbortController();
       loadedTiles.clear();
+      tileBytes.clear();
       loadingTiles.clear();
       largeDisplay = undefined;
       tileLoader = loadArtifact;
@@ -1552,7 +1565,7 @@ export async function createThreeEditor(
         };
         // Preserve analytic source metadata on fills too: one entity may have
         // multiple render primitives; the snapshot collector deduplicates them.
-        if (entity && !object.userData.cadText) {
+        if (!largeDisplay && entity && !object.userData.cadText) {
           object.userData.cadAnalytic = entity;
           object.userData.cadOriginalPositions = Array.from(
             object.geometry.getAttribute('position').array,
@@ -2551,6 +2564,7 @@ export async function createThreeEditor(
       tileController.abort();
       if (tileTimer) clearTimeout(tileTimer);
       loadedTiles.clear();
+      tileBytes.clear();
       for (const face of packetFontFaces) globalThis.document.fonts.delete(face);
       packetFontFaces.clear();
       if (disposed) return;

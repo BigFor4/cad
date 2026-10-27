@@ -9,7 +9,7 @@ from pathlib import Path
 from .binary import DwgError
 from .geometry import IDENTITY,occurrences
 from .reader import read_drawing
-from .scene import primitive
+from .scene import primitive,linetype_resources
 from .svg import color
 from .view import write_view
 
@@ -42,6 +42,7 @@ def write_large(path,destination,progress=None,tile_limit=6000,tolerance=1.,tole
 def write_native(native,destination,progress=None,tile_limit=6000,tolerance=1.,checkpoint=None):
     destination=Path(destination);destination.mkdir(parents=True,exist_ok=True)
     source=native['source']['sha256'];database={o['handle']:o for o in native['objects']}
+    linetypes=linetype_resources({source:database})
     layers=[{**l,'id':source+':'+l['handle']} for l in native['layers']];layer_ids={l['id'] for l in layers}
     default_layer=layers[0]['id'];counts=Counter();unsupported=Counter();rendered=0
     # Estimate a grid scale from source coordinates. Each tile records its actual
@@ -98,10 +99,10 @@ def write_native(native,destination,progress=None,tile_limit=6000,tolerance=1.,c
             if layer not in layer_ids:layer=default_layer
             counts[layer]+=1
             entity={'id':'e'+format(serial,'X'),'handle':record['handle'],'nativeType':kind,'decodeStatus':record['decodeStatus'],
-                'instancePath':entry['instancePath'],'layerId':layer,'geometry':g,'matrix':entry['worldMatrix'],
+                'sourceId':source,'instancePath':entry['instancePath'],'layerId':layer,'geometry':g,'matrix':entry['worldMatrix'],
                 'visible':entry['visible'],'style':entry['style'],'textStyle':database.get(record.get('styleHandle'),{}),
                 'dimensionBlockExpanded':entry.get('dimensionBlockExpanded',False),'leaderArrowExpanded':entry.get('leaderArrowExpanded',False),
-                'displayOnly':record.get('displayOnly',False),'acisDisplay':record.get('acisDisplay')}
+                'displayOnly':record.get('displayOnly',False) or entry.get('displayOnly',False),'acisDisplay':record.get('acisDisplay')}
             serial+=1
             p=primitive(entity,tolerance,static_snaps=False)
             if p['status']=='unsupported':unsupported[kind]+=1
@@ -173,7 +174,7 @@ def write_native(native,destination,progress=None,tile_limit=6000,tolerance=1.,c
                 continue
             with (work/name).open(encoding='utf8') as stream:entities=[json.loads(line) for line in stream]
             scene={'source':{'name':native['source']['name'],'format':'DWG','largeDetailTile':name},'layers':layers,'entities':entities,
-                'units':native['units'],'issues':graph,'linetypes':[],'display':native.get('display',{})}
+                'units':native['units'],'issues':graph,'linetypes':linetypes,'display':native.get('display',{})}
             write_view(scene,destination/name,tolerance=tolerance,compressed=True,static_snaps=False)
             if checkpoint:checkpoint.capture([destination/name],'writing',index+1,len(tiles))
             if progress:progress('tile',index+1,len(tiles))
@@ -187,7 +188,7 @@ def write_native(native,destination,progress=None,tile_limit=6000,tolerance=1.,c
         if len(metadata)>96*1024*1024 or size>512*1024*1024:raise DwgError('LARGE_OVERVIEW_EXPANSION_LIMIT')
         with (destination/'view.cadview').open('wb') as target:
             target.write(b'CADVIEWZ'+struct.pack('<I',size))
-            with gzip.GzipFile(fileobj=target,mode='wb',mtime=0) as zipped:
+            with gzip.GzipFile(fileobj=target,mode='wb',mtime=0,compresslevel=3) as zipped:
                 zipped.write(b'CADVIEW1'+struct.pack('<I',len(metadata))+metadata+bytes((-len(metadata))%4))
                 with (work/'overview.bin').open('rb') as raw:
                     while block:=raw.read(1024*1024):zipped.write(block)

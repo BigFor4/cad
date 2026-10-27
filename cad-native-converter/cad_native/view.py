@@ -299,7 +299,7 @@ def encode_compressed(path,manifest,parts):
     if len(metadata)>96*1024*1024 or size>512*1024*1024:raise DwgError('View expansion limit')
     with Path(path).open('wb') as target:
         target.write(b'CADVIEWZ'+struct.pack('<I',size))
-        with gzip.GzipFile(fileobj=target,mode='wb',mtime=0) as stream:
+        with gzip.GzipFile(fileobj=target,mode='wb',mtime=0,compresslevel=3) as stream:
             stream.write(MAGIC+struct.pack('<I',len(metadata))+metadata+bytes((-len(metadata))%4))
             for part in parts:stream.write(part)
 

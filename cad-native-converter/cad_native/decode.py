@@ -126,7 +126,7 @@ def decode(frame, modern=True):
         value['geometry'] = {'kind':kind,'center':r.point(),'majorAxis':r.point(),'normal':r.point(),'ratio':r.bd(),'startParameter':r.bd(),'endParameter':r.bd(),'coordinateSpace':'WCS'}
     elif kind == 'POINT':
         value['geometry'] = {'kind':kind,'point':r.point(),'thickness':r.thickness(),'normal':r.extrusion(),'xAxisAngle':r.bd(),'coordinateSpace':'WCS'}
-    elif kind in ('INSERT','MINSERT'):
+    elif kind in ('INSERT','MINSERT') or (kind=='ACAD_TABLE' and frame.version=='AC1021'):
         p = r.point()
         flags = r.read(2)
         if flags == 3:
@@ -137,7 +137,7 @@ def decode(frame, modern=True):
             scale = [r.double()] * 3
         else:
             x = r.double(); scale = [x,r.dd(x),r.dd(x)]
-        g = {'kind':kind,'insertion':p,'scale':scale,'rotation':r.bd(),'normal':r.point(),'coordinateSpace':'OCS'}
+        g = {'kind':'INSERT' if kind=='ACAD_TABLE' else kind,'insertion':p,'scale':scale,'rotation':r.bd(),'normal':r.point(),'coordinateSpace':'OCS'}
         attributes = r.read(1)
         number = count(r.bl()) if attributes else 0
         if kind == 'MINSERT':
@@ -147,6 +147,11 @@ def decode(frame, modern=True):
         value['attributeHandles'] = [frame.reference() for _ in range(number)]
         if attributes:
             value['sequenceEndHandle'] = frame.reference()
+        if kind=='ACAD_TABLE':
+            # R21 tables inherit INSERT. Only the documented placement and
+            # generated *T display block are read; cell data remains native.
+            value.update(displayOnly=True,decodeStatus='partial',
+                unsupportedReason='Table display block only; native cell editing/writing is not implemented')
     elif kind == 'LWPOLYLINE':
         flags = r.bs()
         width = r.bd() if flags & 4 else 0.0
