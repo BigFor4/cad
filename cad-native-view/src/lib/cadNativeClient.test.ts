@@ -96,7 +96,6 @@ describe('CadNativeClient direct converter contract', () => {
       .mockResolvedValueOnce(
         json({ drawing: { id: sourceId }, uploadUrl: 'https://objects.example/upload' }, 201),
       )
-      .mockResolvedValueOnce(new Response('', { status: 200 }))
       .mockResolvedValueOnce(json(source, 200))
       .mockResolvedValueOnce(json({ ready: true }))
       .mockResolvedValueOnce(json(job('queued'), 202))
@@ -110,6 +109,37 @@ describe('CadNativeClient direct converter contract', () => {
       .mockResolvedValueOnce(json(report))
       .mockResolvedValueOnce(new Response(packet));
     vi.stubGlobal('fetch', fetchMock);
+    let transfer: FakeXHR | undefined;
+    class FakeXHR {
+      status = 200;
+      withCredentials = true;
+      url = '';
+      method = '';
+      body: File | undefined;
+      upload = { onprogress: null as null | ((event: ProgressEvent) => void) };
+      onload: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      onabort: (() => void) | null = null;
+      constructor() {
+        transfer = this;
+      }
+      open(method: string, url: string) {
+        this.method = method;
+        this.url = url;
+      }
+      send(body: File) {
+        this.body = body;
+        Promise.resolve().then(() => {
+          this.upload.onprogress?.({ loaded: body.size, total: body.size } as ProgressEvent);
+          this.onload?.();
+        });
+      }
+      abort() {
+        this.onabort?.();
+      }
+    }
+    vi.stubGlobal('XMLHttpRequest', FakeXHR);
+
     const progress = vi.fn();
     const file = new File(['AC1032'], 'drawing.DWG');
     const promise = new CadNativeClient('/cad-api/').openDrawing(file, {
@@ -131,10 +161,11 @@ describe('CadNativeClient direct converter contract', () => {
       formatForm: 'DWG',
     });
     expect(uploadInit?.credentials).toBe('include');
-    expect(fetchMock.mock.calls[1][0]).toBe('https://objects.example/upload');
-    expect(fetchMock.mock.calls[1][1]?.body).toBe(file);
-    expect(fetchMock.mock.calls[1][1]?.credentials).toBe('omit');
-    expect(fetchMock.mock.calls[2][0]).toBe(`/cad-api/v1/drawings/${sourceId}/complete-upload`);
+    expect(transfer?.url).toBe('https://objects.example/upload');
+    expect(transfer?.method).toBe('PUT');
+    expect(transfer?.body).toBe(file);
+    expect(transfer?.withCredentials).toBe(false);
+    expect(fetchMock.mock.calls[1][0]).toBe(`/cad-api/v1/drawings/${sourceId}/complete-upload`);
     const request = {
       sourceVersionId: sourceId,
       formatForm: 'DWG',
@@ -142,20 +173,17 @@ describe('CadNativeClient direct converter contract', () => {
       mode: 'geometry',
       targetOptions: { profile: 'diagnostic-analytic-0.1' },
     };
-    expect(fetchMock.mock.calls[3][0]).toBe('/cad-api/v1/conversions/preflight');
+    expect(fetchMock.mock.calls[2][0]).toBe('/cad-api/v1/conversions/preflight');
+    expect(JSON.parse(String(fetchMock.mock.calls[2][1]?.body))).toEqual(request);
+    expect(fetchMock.mock.calls[3][0]).toBe('/cad-api/v1/conversions');
     expect(JSON.parse(String(fetchMock.mock.calls[3][1]?.body))).toEqual(request);
-    expect(fetchMock.mock.calls[4][0]).toBe('/cad-api/v1/conversions');
-    expect(JSON.parse(String(fetchMock.mock.calls[4][1]?.body))).toEqual(request);
-    expect(fetchMock.mock.calls[5][0]).toBe(`/cad-api/v1/jobs/${jobId}`);
-    expect(fetchMock.mock.calls[8][0]).toBe(`/cad-api/v1/jobs/${jobId}/artifacts/view.cadview`);
-    expect(progress.mock.calls.map(([value]) => value.stage)).toEqual([
-      'uploading',
-      'preflight',
-      'queued',
-      'running',
-      'downloading',
-      'ready',
-    ]);
+    expect(fetchMock.mock.calls[4][0]).toBe(`/cad-api/v1/jobs/${jobId}`);
+    expect(fetchMock.mock.calls[7][0]).toBe(`/cad-api/v1/jobs/${jobId}/artifacts/view.cadview`);
+    expect(
+      progress.mock.calls
+        .map(([value]) => value.stage)
+        .filter((stage, index, all) => index === 0 || stage !== all[index - 1]),
+    ).toEqual(['uploading', 'preflight', 'queued', 'running', 'downloading', 'ready']);
   });
 
   it('refreshes an expired MinIO URL without sending account cookies to storage', async () => {
@@ -328,21 +356,55 @@ describe('CadNativeClient direct converter contract', () => {
     await assertion;
   });
 
-  it.each([{generation:1,revision:9},{generation:2,revision:1}])('ignores an old HTTP terminal snapshot after a newer event: %j', async (stale) => {
+  it.each([
+    { generation: 1, revision: 9 },
+    { generation: 2, revision: 1 },
+  ])('ignores an old HTTP terminal snapshot after a newer event: %j', async (stale) => {
     let release!: (response: Response) => void;
-    const fetchMock = vi.fn<typeof fetch>()
-      .mockImplementationOnce(() => new Promise<Response>(resolve => { release = resolve; }))
-      .mockResolvedValue(json({ ...job('succeeded'), generation: 2,revision:3,progressRevision:1 }));
-    vi.stubGlobal('fetch',fetchMock);
-    const onProgress=vi.fn();let settled=false;
-    const promise=new CadNativeClient('/cad-api').waitForJob(jobId,{onProgress}).then(value=>{settled=true;return value;});
-    await new Promise(resolve=>setTimeout(resolve,0));
-    for(const listener of eventListeners)listener({type:'job.updated',jobId,status:'running',generation:2,revision:2,progressRevision:1,
-      progress:{phase:'compiling',stage:'display',completed:1,total:2,percent:50,resumable:true,updatedAt:'2026-10-27T00:00:00Z'}});
-    release(json({...job('succeeded'),...stale}));
-    await new Promise(resolve=>setTimeout(resolve,0));
+    const fetchMock = vi
+      .fn<typeof fetch>()
+      .mockImplementationOnce(
+        () =>
+          new Promise<Response>((resolve) => {
+            release = resolve;
+          }),
+      )
+      .mockResolvedValue(
+        json({ ...job('succeeded'), generation: 2, revision: 3, progressRevision: 1 }),
+      );
+    vi.stubGlobal('fetch', fetchMock);
+    const onProgress = vi.fn();
+    let settled = false;
+    const promise = new CadNativeClient('/cad-api')
+      .waitForJob(jobId, { onProgress })
+      .then((value) => {
+        settled = true;
+        return value;
+      });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    for (const listener of eventListeners)
+      listener({
+        type: 'job.updated',
+        jobId,
+        status: 'running',
+        generation: 2,
+        revision: 2,
+        progressRevision: 1,
+        progress: {
+          phase: 'compiling',
+          stage: 'display',
+          completed: 1,
+          total: 2,
+          percent: 50,
+          resumable: true,
+          updatedAt: '2026-10-27T00:00:00Z',
+        },
+      });
+    release(json({ ...job('succeeded'), ...stale }));
+    await new Promise((resolve) => setTimeout(resolve, 0));
     expect(settled).toBe(false);
-    for(const listener of eventListeners)listener({type:'job.updated',jobId,status:'succeeded',generation:2});
+    for (const listener of eventListeners)
+      listener({ type: 'job.updated', jobId, status: 'succeeded', generation: 2 });
     expect((await promise).generation).toBe(2);
     expect(fetchMock).toHaveBeenCalledTimes(2);
   });

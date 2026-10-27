@@ -103,7 +103,7 @@ def write_native(native,destination,progress=None,tile_limit=6000,tolerance=1.,c
                 'dimensionBlockExpanded':entry.get('dimensionBlockExpanded',False),'leaderArrowExpanded':entry.get('leaderArrowExpanded',False),
                 'displayOnly':record.get('displayOnly',False),'acisDisplay':record.get('acisDisplay')}
             serial+=1
-            p=primitive(entity,tolerance)
+            p=primitive(entity,tolerance,static_snaps=False)
             if p['status']=='unsupported':unsupported[kind]+=1
             points=[v for path in p['paths']+p['fills'] for v in path]
             if p.get('displayMesh'):points.extend(p['displayMesh']['vertices'])

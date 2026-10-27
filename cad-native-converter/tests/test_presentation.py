@@ -38,7 +38,7 @@ class PresentationTests(unittest.TestCase):
     def test_text_center_alignment_and_spacing_factor(self):
         from cad_native.text_layout import layout
         symbols=layout({'kind':'TEXT','text':'%%U360%%D %%P %%C','height':10.})
-        self.assertEqual(''.join(c['char'] for line in symbols['lines'] for c in line),'360° ± ⌀')
+        self.assertEqual(''.join(c['char'] for line in symbols['lines'] for c in line),'360° ± Ø')
         self.assertIn('TEXT_DECORATION_NOT_RENDERED',symbols['issues'])
         centered=layout({'kind':'TEXT','text':'1-RWB6','height':250.,'horizontalAlign':1,'verticalAlign':2})
         self.assertAlmostEqual(centered['lines'][0][0]['y'],-125.)

@@ -1,6 +1,8 @@
 // Vector glyph triangles and their true contours are compiled by the converter.
 // One row is one editable entity; no bitmap, canvas, or font tessellation here.
 export function createVectorTextObjects(item,entity,decoded,THREE,baseColor,displayColor) {
+ const readOnly=Boolean(decoded.manifest.largeDisplay||decoded.manifest.scene.source?.largeDetailTile);
+ const metrics=layout=>readOnly&&layout?Object.fromEntries(Object.entries(layout).filter(([key])=>key!=='lines')):layout;
  const result=[],parts=new Map((item.preparedParts || []).map(part=>[part.index,part]));
  for(const row of item.vectorRows || []){
   const part=parts.get(row.index),geometry=new THREE.BufferGeometry();
@@ -16,7 +18,7 @@ export function createVectorTextObjects(item,entity,decoded,THREE,baseColor,disp
   const id=part?item.entityId+':line:'+row.index:item.entityId,handle=part?String(entity?.handle || item.entityId)+':line:'+row.index:entity?.handle;
   const native=part?.geometry || {...item.geometry,insertion:[0,0,0],alignmentPoint:[0,0,0],normal:[0,0,1],xAxis:[1,0,0],rotation:0};
   const cad={...entity,id,handle,geometry:native,nativeType:part?'MTEXT':item.geometry.kind,displayText:part?.displayText ?? item.displayText,textFormat:part?'rich':item.textFormat,textIssues:part?[]:item.textIssues,...(part?{parentTextEntityId:item.entityId}:{})};
-  object.userData={cadLayerId:item.layerId,cadEntityId:id,drawingEntityId:id,handle,entityType:cad.nativeType,odaDrawingRole:'text',cadTextVector:true,cadText:cad,cadTextLayout:part?.layout || item.layout,cadDecoration:!!item.decoration,
+  object.userData={cadLayerId:item.layerId,cadEntityId:id,drawingEntityId:id,handle,entityType:cad.nativeType,odaDrawingRole:'text',cadTextVector:true,cadText:cad,cadTextLayout:metrics(part?.layout || item.layout),cadDecoration:!!item.decoration,
    cadOriginalDisplayColor:materials[0].color.getHex(),cadOriginalStyle:item.style,cadSourceColor:'#'+baseColor.toString(16).padStart(6,'0'),text:cad.displayText};
   if(part)object.userData.cadTreePath=[...(entity?.instancePath || []),'MTEXT:'+String(entity?.handle || item.entityId)];
   geometry.computeBoundingBox();object.userData.cadTextFrameBounds={left:geometry.boundingBox.min.x,top:geometry.boundingBox.max.y};

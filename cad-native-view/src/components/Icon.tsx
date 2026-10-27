@@ -1,6 +1,8 @@
 import type { CSSProperties } from 'react';
 
 const paths = {
+  save: 'M4 3h14l3 3v15H3V3h1m3 0v6h10V3M7 21v-9h10v9',
+  paint: 'm5 3 13 11-7 7L1 12l7-7m-4 9h14m2 0s3 4 3 6a3 3 0 0 1-6 0c0-2 3-6 3-6',
   logo: 'M3 20 12 3l9 17H3m5-5h8',
   open: 'M3 7h6l2 2h10l-3 10H3V5h6l2 2h7v2',
   upload: 'M12 16V3m-5 5 5-5 5 5M4 16v5h16v-5',

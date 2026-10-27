@@ -53,6 +53,7 @@ export const DRAWING_COMMAND_GUIDE = [
         { category: 'Layers', name: 'Restore isolated objects', command: 'UNISOLATEOBJECTS', alias: 'UNISOLATE', syntax: 'Run after ISOLATEOBJECTS.', description: 'Restore the previous object visibility.' },
         { category: 'Layers', name: 'Hide object', command: 'HIDE', alias: '', syntax: 'Select an object, then run HIDE.', description: 'Hide only the selected object.' },
         { category: 'Layers', name: 'Show hidden objects', command: 'UNHIDE', alias: 'UNHIDEALL', syntax: 'Run UNHIDE.', description: 'Restore objects hidden with HIDE.' },
+        { category: 'Modify', name: 'Paint / solid fill', command: 'PAINT', alias: 'HATCH / H', syntax: 'Choose a color. Click an edge to recolor, or an internal point to fill a closed region. Esc exits.', description: 'Apply object color or create a solid fill.' },
         { category: 'View', name: 'Zoom extents', command: 'ZOOM EXTENTS', alias: 'Z / ZE / FIT', syntax: 'Fit all drawing content in view.', description: 'Show the full drawing.' },
         { category: 'View', name: 'Zoom in', command: 'ZOOM IN', alias: 'ZI', syntax: 'Run ZOOM IN or ZI.', description: 'Zoom toward the drawing center.' },
         { category: 'View', name: 'Zoom out', command: 'ZOOM OUT', alias: 'ZO', syntax: 'Run ZOOM OUT or ZO.', description: 'Zoom away from the drawing center.' },

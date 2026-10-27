@@ -38,8 +38,18 @@ def matrix(value):
     return value
 
 
+def packet_manifest(manifest):
+    def metrics(value):return {k:v for k,v in value.items() if k!='lines'}
+    texts=[]
+    for item in manifest.get('texts',[]):
+        if 'vectorRows' not in item:texts.append(item);continue
+        texts.append({**item,'layout':metrics(item['layout']),
+            **({'preparedParts':[{**part,'layout':metrics(part['layout'])} for part in item['preparedParts']]} if item.get('preparedParts') else {})})
+    return {**manifest,'texts':texts}
+
+
 def encode(path,manifest,parts):
-    metadata=json.dumps(manifest,ensure_ascii=False,allow_nan=False,separators=(',',':')).encode('utf-8')
+    metadata=json.dumps(packet_manifest(manifest),ensure_ascii=False,allow_nan=False,separators=(',',':')).encode('utf-8')
     if len(metadata)>96*1024*1024 or 12+(len(metadata)+3)//4*4+sum(len(p) for p in parts)>128*1024*1024:raise DwgError('View output exceeds packet budget')
     with Path(path).open('wb') as stream:
         stream.write(MAGIC+struct.pack('<I',len(metadata))+metadata+b'\0'*((-len(metadata))%4))
@@ -183,8 +193,8 @@ def read_snapshot(path):
     return validate_scene(scene)
 
 
-def build_view(scene,tolerance=1.):
-    compiled,metrics,snaps=analyze(scene,tolerance)
+def build_view(scene,tolerance=1.,static_snaps=True):
+    compiled,metrics,snaps=analyze(scene,tolerance,static_snaps=static_snaps)
     bounds=[p for _,primitive in compiled for path in primitive['paths']+primitive['fills']+([primitive['displayMesh']['vertices']] if primitive.get('displayMesh') else []) for p in path]
     origin=[(min(p[k] for p in bounds)+max(p[k] for p in bounds))/2 for k in range(3)] if bounds else [0.,0.,0.]
     parts=[];offset=0;objects=[];text=[]
@@ -284,7 +294,7 @@ def build_view(scene,tolerance=1.):
 
 def encode_compressed(path,manifest,parts):
     import gzip
-    metadata=json.dumps(manifest,ensure_ascii=False,allow_nan=False,separators=(',',':')).encode('utf8')
+    metadata=json.dumps(packet_manifest(manifest),ensure_ascii=False,allow_nan=False,separators=(',',':')).encode('utf8')
     size=12+(len(metadata)+3)//4*4+sum(len(part) for part in parts)
     if len(metadata)>96*1024*1024 or size>512*1024*1024:raise DwgError('View expansion limit')
     with Path(path).open('wb') as target:
@@ -295,7 +305,7 @@ def encode_compressed(path,manifest,parts):
 
 
 def write_view(scene,destination,tolerance=1.,compressed=False,static_snaps=True):
-    manifest,parts=build_view(scene,tolerance)
+    manifest,parts=build_view(scene,tolerance,static_snaps=static_snaps)
     if not static_snaps:manifest['snapData']['entities']=[]
     (encode_compressed if compressed else encode)(destination,manifest,parts)
     return manifest

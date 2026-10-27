@@ -117,7 +117,7 @@ def frame_length(frame):
 def frame_path(frame,tolerance=1.):
     radius=math.hypot(*frame['axisX'])+math.hypot(*frame['axisY'])
     step=2*math.acos(max(-1.,min(1.,1-tolerance/max(radius,1e-12))))
-    n=max(4,int(math.ceil(abs(frame['sweep'])/min(step or .01,math.pi/32))))
+    n=max(4,int(math.ceil(abs(frame['sweep'])/min(step or .01,math.pi/128))))
     if n>16384:raise DwgError('Curve tessellation exceeds profile budget')
     # Hot path for repeated block arcs: avoid allocating five temporary 3-vectors
     # per vertex while keeping the same parameter samples and error budget.
@@ -128,15 +128,18 @@ def frame_path(frame,tolerance=1.):
     return points
 
 
-def primitive(entity,tolerance=1.):
+def primitive(entity,tolerance=1.,static_snaps=True):
     if not math.isfinite(tolerance) or tolerance<=0:raise DwgError('Positive curve tolerance required')
     g=entity.get('geometry');m=entity.get('matrix',IDENTITY)
     result={'paths':[],'fills':[],'frames':[],'snapPoints':[],'segments':[],
             'length':None,'method':'unsupported','error':None,'status':'unsupported'}
     if not g or (entity.get('decodeStatus','decoded')!='decoded' and not entity.get('displayOnly')):return result
     kind=g['kind'];points=result['snapPoints']
-    def snap(p,mode,key):points.append({'point':p,'type':mode,'id':entity['id']+':'+key,'quality':'analytic-derived'})
+    def snap(p,mode,key):
+        if not static_snaps:return
+        points.append({'point':p,'type':mode,'id':entity['id']+':'+key,'quality':'analytic-derived'})
     def segment(a,b,key):
+        if not static_snaps:return
         result['segments'].append({'start':a,'end':b,'id':entity['id']+':'+key})
         snap(a,'endpoint',key+':a');snap(b,'endpoint',key+':b');snap(scale(add(a,b),.5),'midpoint',key+':mid')
     if kind=='LINE_SEGMENTS':
@@ -175,7 +178,9 @@ def primitive(entity,tolerance=1.):
             if any(w):
                 from .stroke import ribbon
                 local=frame_path(bulge_frame(a,b,bulge,IDENTITY),tolerance) if bulge and math.dist(a[:2],b[:2])>1e-12 else [a,b]
-                result['fills'].extend([[transform(m,p) for p in quad] for quad in ribbon(local,*w)]);wide=True
+                from .stroke import arc_ribbon
+                quads=arc_ribbon(bulge_frame(a,b,bulge,IDENTITY),w[0],w[1],len(local)-1) if bulge and math.dist(a[:2],b[:2])>1e-12 else ribbon(local,*w)
+                result['fills'].extend([[transform(m,p) for p in quad] for quad in quads]);wide=True
             else:thin.append(part)
         result['paths']=([path] if path else []) if not wide else thin;result.update(length=length,method=method,error=error)
     elif kind=='SPLINE':
@@ -222,12 +227,12 @@ def primitive(entity,tolerance=1.):
     return result
 
 
-def analyze(scene,tolerance=1.):
+def analyze(scene,tolerance=1.,static_snaps=True):
     layers={v['id']:{'layerId':v['id'],'name':v.get('name',''),'totalLength3d':0.,'measuredOccurrences':0,
                      'unsupportedOccurrences':0,'numericalErrorBound':0.,'bounds':None} for v in scene['layers']}
     compiled=[];snap_entities=[];omitted={}
     for entity in scene['entities']:
-        p=primitive(entity,tolerance);compiled.append((entity,p))
+        p=primitive(entity,tolerance,static_snaps=static_snaps);compiled.append((entity,p))
         layer=layers.setdefault(entity['layerId'],{'layerId':entity['layerId'],'name':'unknown','totalLength3d':0.,'measuredOccurrences':0,'unsupportedOccurrences':0,'numericalErrorBound':0.,'bounds':None})
         if p['status']=='unsupported':
             layer['unsupportedOccurrences']+=1;kind=entity.get('nativeType','unknown');omitted[kind]=omitted.get(kind,0)+1
@@ -239,7 +244,7 @@ def analyze(scene,tolerance=1.):
                 if layer['bounds'] is None:layer['bounds']=[list(point),list(point)]
                 else:
                     for k in range(3):layer['bounds'][0][k]=min(layer['bounds'][0][k],point[k]);layer['bounds'][1][k]=max(layer['bounds'][1][k],point[k])
-        if not entity.get('displayOnly') and (p['snapPoints'] or p['segments'] or p['frames']):
+        if static_snaps and not entity.get('displayOnly') and (p['snapPoints'] or p['segments'] or p['frames']):
             snap_entities.append({'sourceId':entity['id'],'handle':entity.get('handle',entity['id']),
                 'layerId':entity['layerId'],'visible':entity.get('visible',True),'points':p['snapPoints'],
                 'segments':p['segments'],'curves':p['frames'],'quadrantBasis':'entity-parameter-axes',

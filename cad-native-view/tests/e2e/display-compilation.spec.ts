@@ -104,7 +104,11 @@ test('compiled upload rows are selectable individually with glyph contours; cabl
     });
     window.qaText = parts.find((o) => o.userData.text === 'NOTES:');
     window.qaRuntime.focusTop(window.qaText);
-    return { count: parts.length, group: window.qaText.userData.cadTreePath.at(-1) };
+    return {
+      count: parts.length,
+      group: window.qaText.userData.cadTreePath.at(-1),
+      parent: window.qaText.userData.cadText.parentTextEntityId,
+    };
   });
   expect(note.count).toBeGreaterThan(20);
   expect(
@@ -134,6 +138,14 @@ test('compiled upload rows are selectable individually with glyph contours; cabl
   });
   await page.mouse.click(pixel.x, pixel.y);
   await expect
+    .poll(() => page.evaluate(() => window.qaRuntime.selected?.userData.cadTextGroup?.entityId))
+    .toBe(note.parent);
+  await page.mouse.click(pixel.x, pixel.y, { button: 'right' });
+  await page.getByRole('menuitem', { name: 'Explode', exact: true }).click();
+  await page.keyboard.press('Escape');
+  await expect.poll(() => page.evaluate(() => window.qaRuntime.selected === null)).toBe(true);
+  await page.mouse.click(pixel.x, pixel.y);
+  await expect
     .poll(() => page.evaluate(() => window.qaRuntime.selected === window.qaText))
     .toBe(true);
   await expect
@@ -159,17 +171,20 @@ test('compiled upload rows are selectable individually with glyph contours; cabl
   expect(gripBox).not.toBeNull();
   const width = () =>
     page.evaluate(() => {
-      const points = window.qaText.userData.editData.points;
+      const points = window.qaRuntime.selected.userData.editData.points;
       return Math.abs(points[1].x - points[0].x);
     });
-  const originalWidth = await width();
   await page.mouse.click(gripBox.x + gripBox.width / 2, gripBox.y + gripBox.height / 2);
+  await expect
+    .poll(() => page.evaluate(() => Boolean(window.qaRuntime.selected?.userData.editData?.points)))
+    .toBe(true);
+  const originalWidth = await width();
   await page.mouse.move(gripBox.x + gripBox.width / 2 + 60, gripBox.y + gripBox.height / 2, {
     steps: 5,
   });
   await page.mouse.click(gripBox.x + gripBox.width / 2 + 60, gripBox.y + gripBox.height / 2);
   await expect.poll(width).toBeGreaterThan(originalWidth);
-  expect(await page.evaluate(() => window.qaText.userData.text)).toBe(originalText);
+  expect(await page.evaluate(() => window.qaRuntime.selected.userData.text)).toBe(originalText);
   await page.keyboard.press('Escape');
   await expect.poll(() => page.evaluate(() => window.qaRuntime.selected === null)).toBe(true);
   const linePixel = await page.evaluate(async () => {

@@ -67,6 +67,8 @@ export async function accountRequest<T>(path: string, init: RequestInit = {}): P
   if (!response.ok) {
     if (response.status === 401 && !path.startsWith('/auth/'))
       window.dispatchEvent(new Event('cad-session-expired'));
+    if (data.error?.code === 'WORKSPACE_CONFLICT' || data.error?.code === 'WORKSPACE_BASE_CHANGED')
+      throw new Error(data.error.message);
     throw new Error(localizedError(data.error?.code || ''));
   }
   if (path === '/auth/logout') stopJobEvents();

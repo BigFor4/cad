@@ -137,6 +137,8 @@ export interface ThreeEditorHandle {
     loadArtifact?: (name: string, signal: AbortSignal) => Promise<ArrayBuffer>,
   ) => Promise<void>;
   snapshot: () => Record<string, unknown>;
+  captureWorkspace: () => Record<string, unknown>;
+  restoreWorkspace: (state: Record<string, unknown>) => Promise<void>;
   command: (input: string) => boolean;
   fit: () => void;
   undo: () => void;

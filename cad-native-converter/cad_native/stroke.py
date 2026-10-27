@@ -22,3 +22,13 @@ def ribbon(points,start,end):
         nx,ny=-dy/length,dx/length
         quads.append([[a[0]+nx*wa,a[1]+ny*wa,a[2]],[a[0]-nx*wa,a[1]-ny*wa,a[2]],[b[0]-nx*wb,b[1]-ny*wb,b[2]],[b[0]+nx*wb,b[1]+ny*wb,b[2]]])
     return quads
+
+
+def arc_ribbon(frame,start,end,segments):
+    """Radial arc offsets share vertices; a collapsed inner edge becomes a sector."""
+    radius=math.hypot(*frame['axisX']);center=frame['center'];rings=[]
+    for i in range(segments+1):
+        t=i/segments;angle=frame['start']+frame['sweep']*t;half=(start+(end-start)*t)/2
+        direction=[(frame['axisX'][k]*math.cos(angle)+frame['axisY'][k]*math.sin(angle))/radius for k in range(3)]
+        rings.append([[center[k]+direction[k]*max(0.,r) for k in range(3)] for r in (radius+half,radius-half)])
+    return [[a[0],a[1],b[1],b[0]] for a,b in zip(rings,rings[1:])]

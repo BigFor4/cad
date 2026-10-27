@@ -410,6 +410,12 @@ class CloudStore(FileVersions):
         same_request=not existing or (existing.get('requestHash') or request_signature(existing.get('request') or self.read_json(existing['requestKey'])))==signature
         if existing and existing['status'] in ('queued','running'):
             if not same_request:fail(409,'CONVERSION_BUSY','A conversion with other settings is running. Retry when it finishes.')
+            if existing['status']=='queued' and existing.get('resumePending'):
+                resumed=self.db.jobs.find_one_and_update({'id':existing['id'],'ownerId':owner,'status':'queued','generation':existing.get('generation',0),'notBefore':{'$gt':utc()}},
+                    {'$set':{'notBefore':utc()},'$inc':{'revision':1}},return_document=ReturnDocument.AFTER)
+                if resumed:
+                    existing=resumed
+                    self.notify_job(existing['id'])
             return self.public_job(existing)
         if existing and existing['status']=='succeeded' and not force and not existing.get('stale') and same_request:
             return self.public_job(existing)

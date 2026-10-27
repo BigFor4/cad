@@ -162,6 +162,10 @@ export interface NativeProgress {
   stage: 'uploading' | 'preflight' | 'queued' | 'running' | 'downloading' | 'ready';
   message: string;
   job?: NativeJob;
+  drawingId?: string;
+  loadedBytes?: number;
+  totalBytes?: number;
+  uploadPercent?: number;
 }
 
 export interface NativeOperationOptions {

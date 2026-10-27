@@ -4,7 +4,7 @@ import {normalizeRichText,drawingMTextColorToRgb} from './DrawingRichText.mjs'
 // Parse the formatting supported by the editor. Unsupported native controls
 // produce a capability reason instead of silently dropping their formatting.
 export function parseNativeMText(contents,defaults={}) {
- contents=String(contents).replace(/%%([dpc])/gi,(_,code)=>({d:'°',p:'±',c:'⌀'})[code.toLowerCase()])
+ contents=String(contents).replace(/%%([dpc])/gi,(_,code)=>({d:'°',p:'±',c:'Ø'})[code.toLowerCase()])
  const base=resolveDrawingFontStyle(defaults.fontFamily)
  let state={fontFamily:base?.fontFamily||defaults.fontFamily||'Arial',textSize:defaults.textSize||2,color:defaults.textColor||'#ffffff',bold:defaults.fontWeight==='bold'||base?.fontWeight==='bold',italic:defaults.fontStyle==='italic'||base?.fontStyle==='italic',underline:false,widthFactor:Number(defaults.widthFactor)||1},stack=[],paragraphs=[{align:defaults.textAlign||'left',runs:[]}],unsupported=null
  const append=text=>{const runs=paragraphs.at(-1).runs,last=runs.at(-1);if(last&&Object.keys(state).every(k=>last[k]===state[k]))last.text+=text;else runs.push({...state,text})}

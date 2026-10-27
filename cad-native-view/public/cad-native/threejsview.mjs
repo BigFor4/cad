@@ -10,9 +10,14 @@ export async function unpackView(buffer) {
   if(new TextDecoder().decode(new Uint8Array(buffer,0,Math.min(8,buffer.byteLength)))!=='CADVIEWZ')return buffer;
   if(buffer.byteLength<12||buffer.byteLength>128*1024*1024)throw Error('Invalid compressed view size');
   const expected=new DataView(buffer).getUint32(8,true);if(expected>512*1024*1024)throw Error('View expansion limit');
-  const reader=new Blob([buffer.slice(12)]).stream().pipeThrough(new DecompressionStream('gzip')).getReader();const chunks=[];let size=0;
-  while(true){const {done,value}=await reader.read();if(done)break;size+=value.length;if(size>expected){await reader.cancel();throw Error('View expansion limit');}chunks.push(value);}
-  if(size!==expected)throw Error('View expansion length mismatch');const result=new Uint8Array(size);let at=0;for(const chunk of chunks){result.set(chunk,at);at+=chunk.length;}return result.buffer;
+  // The expanded size is known: fill one allocation, discard each stream chunk.
+  // Retaining chunks plus concatenating them doubled every large drawing.
+  const stream=new ReadableStream({start(controller){controller.enqueue(new Uint8Array(buffer,12));controller.close();}});
+  const reader=stream.pipeThrough(new DecompressionStream('gzip')).getReader();
+  const result=new Uint8Array(expected);let size=0;
+  try {while(true){const {done,value}=await reader.read();if(done)break;if(size+value.length>expected)throw Error('View expansion limit');result.set(value,size);size+=value.length;}}
+  catch(error){await reader.cancel().catch(()=>{});throw error;}
+  if(size!==expected)throw Error('View expansion length mismatch');return result.buffer;
 }
 export function decodeView(buffer) {
   if (!(buffer instanceof ArrayBuffer)||buffer.byteLength<12||buffer.byteLength>512*1024*1024)throw Error('Invalid CADVIEW size');
@@ -33,7 +38,7 @@ function rgb(style,paper=false){const value=style.resolvedRgb??style.rgb;if(Numb
 }
 export function resolveStyleColor(style){return rgb(style);}
 export function createView(decoded,THREE,{paper=false,fontFamily=family=>JSON.stringify(family),displayColor=color=>color}={}) {
-  const {manifest,values}=decoded,root=new THREE.Group();root.name='CAD Native view';
+  const {manifest,values}=decoded,root=new THREE.Group();const readOnly=Boolean(manifest.largeDisplay||manifest.scene.source?.largeDetailTile);root.name='CAD Native view';
   const origin=manifest.coordinates.origin;root.position.fromArray(origin);
   root.userData.cadCoordinates=manifest.coordinates;root.userData.cadLayers=manifest.scene.layers;root.userData.cadSnapData=manifest.snapData;
   root.userData.cadSource=manifest.scene.source;root.userData.cadUnits=manifest.scene.units;root.userData.cadLinetypes=manifest.scene.linetypes||[];root.userData.cadDisplay=manifest.scene.display||{};
@@ -48,7 +53,7 @@ export function createView(decoded,THREE,{paper=false,fontFamily=family=>JSON.st
     if(item.colors){const descriptor=item.colors;if(descriptor.type!=='Uint8Array'||descriptor.length!==data.length||descriptor.offset<0||descriptor.offset+descriptor.length>decoded.binaryLength)throw Error('Invalid color buffer');const colors=decoded.byteValues(descriptor);geometry.setAttribute('color',new THREE.BufferAttribute(colors,3,true));object.material.vertexColors=true;}
     if(item.role==='overview'){object.userData.cadRole='helper';object.userData.cadTileId=item.tileId;object.userData.locked=true;}
     object.userData.cadOriginalDisplayColor=object.material.color.getHex();object.userData.cadOriginalStyle=item.style;object.userData.cadSourceColor='#'+rgb(item.style,paper).toString(16).padStart(6,'0');
-    if((item.kind==='Line'||item.kind==='LineSegments')&&entities.has(item.entityId)&&entities.get(item.entityId).packetGeometry!=='display-only'){object.userData.cadAnalytic=entities.get(item.entityId);object.userData.cadOriginalPositions=Array.from(data);}
+    if(!readOnly&&(item.kind==='Line'||item.kind==='LineSegments')&&entities.has(item.entityId)&&entities.get(item.entityId).packetGeometry!=='display-only'){object.userData.cadAnalytic=entities.get(item.entityId);object.userData.cadOriginalPositions=Array.from(data);}
     if(item.kind==='Line'||item.kind==='LineSegments')attachStroke(object,item.style,THREE);
     root.add(object);
   }

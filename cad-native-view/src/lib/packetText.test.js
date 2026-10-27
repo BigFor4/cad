@@ -32,4 +32,16 @@ describe('legacy packet MTEXT', () => {
     expect(other.sourceHandle).not.toBe(result.sourceHandle);
     expect(object.userData.cadText.geometry.text).toBe(raw);
   });
+  it('keeps MTEXT width independent of STYLE width and uses the supported phase glyph', () => {
+    const result = resolveImportedTextDescriptor({
+      userData: {
+        cadText: {
+          geometry: { kind: 'MTEXT', text: '3%%c', height: 250 },
+          textStyle: { widthFactor: 0.9 },
+        },
+      },
+    });
+    expect(result.text).toBe('3\u00d8');
+    expect(result.style.richText.paragraphs[0].runs[0].widthFactor).toBe(1);
+  });
 });

@@ -1,4 +1,5 @@
 import { i18n } from '../i18n';
+import { uploadToObjectStore, UploadTransferError } from './uploadTransfer';
 import { jobEvents } from './jobEvents';
 import { jobProgressMessage } from './jobProgress';
 import type {
@@ -222,10 +223,13 @@ export class CadNativeClient {
       };
       const cancel = () =>
         finish(signal?.reason ?? new DOMException('Operation cancelled', 'AbortError'));
-      const timer = timeoutMs === undefined ? undefined : setTimeout(
-        () => finish(new CadNativeError('JOB_TIMEOUT', i18n.t('account.jobTimeout'))),
-        timeoutMs,
-      );
+      const timer =
+        timeoutMs === undefined
+          ? undefined
+          : setTimeout(
+              () => finish(new CadNativeError('JOB_TIMEOUT', i18n.t('account.jobTimeout'))),
+              timeoutMs,
+            );
       const refresh = async () => {
         if (done) return;
         if (pending) {
@@ -235,14 +239,22 @@ export class CadNativeClient {
         pending = true;
         try {
           const job = await this.json<NativeJob>(path, { signal });
-          const generation=job.generation ?? 0;
-          if (generation < knownGeneration || generation === knownGeneration &&
-            (job.revision !== undefined && job.revision < knownRevision ||
-             job.progressRevision !== undefined && job.progressRevision < knownProgressRevision)) return;
-          if(generation>knownGeneration){knownRevision=0;knownProgressRevision=0;}
+          const generation = job.generation ?? 0;
+          if (
+            generation < knownGeneration ||
+            (generation === knownGeneration &&
+              ((job.revision !== undefined && job.revision < knownRevision) ||
+                (job.progressRevision !== undefined &&
+                  job.progressRevision < knownProgressRevision)))
+          )
+            return;
+          if (generation > knownGeneration) {
+            knownRevision = 0;
+            knownProgressRevision = 0;
+          }
           knownGeneration = job.generation ?? 0;
-          knownRevision=Math.max(knownRevision,job.revision ?? 0);
-          knownProgressRevision=Math.max(knownProgressRevision,job.progressRevision ?? 0);
+          knownRevision = Math.max(knownRevision, job.revision ?? 0);
+          knownProgressRevision = Math.max(knownProgressRevision, job.progressRevision ?? 0);
           latestJob = job;
           if (done) return;
           if (job.status === 'succeeded') {
@@ -299,14 +311,18 @@ export class CadNativeClient {
           if (
             generation < knownGeneration ||
             (generation === knownGeneration &&
-              (event.revision !== undefined && event.revision < knownRevision ||
-               event.progressRevision !== undefined && event.progressRevision < knownProgressRevision))
+              ((event.revision !== undefined && event.revision < knownRevision) ||
+                (event.progressRevision !== undefined &&
+                  event.progressRevision < knownProgressRevision)))
           )
             return;
-          if(generation>knownGeneration){knownRevision=0;knownProgressRevision=0;}
+          if (generation > knownGeneration) {
+            knownRevision = 0;
+            knownProgressRevision = 0;
+          }
           knownGeneration = generation;
-          knownRevision=Math.max(knownRevision,event.revision ?? 0);
-          knownProgressRevision=Math.max(knownProgressRevision,event.progressRevision ?? 0);
+          knownRevision = Math.max(knownRevision, event.revision ?? 0);
+          knownProgressRevision = Math.max(knownProgressRevision, event.progressRevision ?? 0);
           if (latestJob)
             latestJob = {
               ...latestJob,
@@ -449,14 +465,25 @@ export class CadNativeClient {
         }),
       },
     );
-    const uploaded = await fetch(upload.uploadUrl, {
-      method: 'PUT',
-      body: file,
-      signal,
-      credentials: 'omit',
-    });
-    if (!uploaded.ok)
-      throw new CadNativeError('UPLOAD_FAILED', i18n.t('account.uploadError'), uploaded.status);
+    const drawingId = upload.drawing.fileId || upload.drawing.id;
+    const reportUpload = (loadedBytes: number, totalBytes: number) =>
+      onProgress?.({
+        stage: 'uploading',
+        message: i18n.t('account.uploadProgress', { name: file.name }),
+        drawingId,
+        loadedBytes,
+        totalBytes,
+        uploadPercent: Math.min(100, Math.floor((loadedBytes / Math.max(1, totalBytes)) * 100)),
+      });
+    reportUpload(0, file.size);
+    try {
+      await uploadToObjectStore(upload.uploadUrl, file, signal, reportUpload);
+    } catch (error) {
+      if (error instanceof UploadTransferError)
+        throw new CadNativeError('UPLOAD_FAILED', i18n.t('account.uploadError'), error.status);
+      throw error;
+    }
+    onProgress?.({ stage: 'preflight', message: i18n.t('account.verifying'), drawingId });
     const source = await this.json<NativeDocument>(
       `/v1/drawings/${upload.drawing.id}/complete-upload`,
       {
@@ -467,6 +494,21 @@ export class CadNativeClient {
       },
     );
     return source;
+  }
+
+  async ensureDrawingConversion(
+    drawing: StoredDrawing,
+    options: NativeOperationOptions = {},
+  ): Promise<NativeJob> {
+    return this.json<NativeJob>(
+      `/v1/drawings/${drawing.sourceVersionId || drawing.id}/conversions`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ force: false }),
+        signal: options.signal,
+      },
+    );
   }
 
   async openStoredDrawing(
@@ -481,13 +523,18 @@ export class CadNativeClient {
         signal,
       },
     );
-    if (!drawing.currentJobId)
+    if (!drawing.currentJobId && !['uploaded', 'queued', 'converting'].includes(drawing.status))
       throw new CadNativeError('NOT_READY', i18n.t('account.sourceNotReady'));
     const source = await this.json<NativeDocument>(
       `/v1/documents/${drawing.sourceVersionId || id}`,
       { signal },
     );
-    const job = await this.waitForJob(drawing.currentJobId, options);
+    const resumed = ['uploaded', 'queued', 'converting'].includes(drawing.status)
+      ? await this.ensureDrawingConversion(drawing, options)
+      : null;
+    const activeJob = resumed?.id || drawing.currentJobId;
+    if (!activeJob) throw new CadNativeError('NOT_READY', i18n.t('account.sourceNotReady'));
+    const job = await this.waitForJob(activeJob, options);
     onProgress?.({ stage: 'downloading', message: i18n.t('account.downloading'), job });
     const report = await this.artifactJson<NativeFidelityReport>(job, 'report.json', signal);
     const buffer = await (await this.downloadArtifact(job, 'view.cadview', signal)).arrayBuffer();

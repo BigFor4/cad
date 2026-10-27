@@ -6,6 +6,7 @@ import { FileLibrary } from './components/FileLibrary';
 import { ConversionNotifications } from './components/ConversionNotifications';
 import { accountRequest, navigate, postAccount, type Account } from './lib/accountClient';
 import { cadNativeClient } from './lib/cadNativeClient';
+import type { NativeProgress } from './types/converter';
 import './styles/account.scss';
 
 const App = lazy(() => import('./App'));
@@ -19,7 +20,9 @@ export default function AccountApp() {
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
   const [pending, setPending] = useState(false);
-  const [uploadMessage, setUploadMessage] = useState('');
+  const [transfer, setTransfer] = useState<
+    (NativeProgress & { filename: string; bytes: number }) | undefined
+  >();
   const uploadRef = useRef<HTMLInputElement>(null);
   const uploadOperation = useRef<AbortController | null>(null);
   useEffect(() => {
@@ -137,7 +140,13 @@ export default function AccountApp() {
     try {
       const result = await cadNativeClient.openDrawing(file, {
         signal: controller.signal,
-        onProgress: (progress) => setUploadMessage(progress.message),
+        onProgress: (progress) =>
+          setTransfer((previous) => ({
+            ...previous,
+            ...progress,
+            filename: file.name,
+            bytes: file.size,
+          })),
       });
       if (!controller.signal.aborted) navigate(`/viewer/${result.source.sourceVersionId}`);
     } catch (cause) {
@@ -145,7 +154,7 @@ export default function AccountApp() {
         setError(cause instanceof Error ? cause.message : t('account.uploadError'));
     } finally {
       setPending(false);
-      setUploadMessage('');
+      setTransfer(undefined);
     }
   }
   if (checking)
@@ -234,12 +243,8 @@ export default function AccountApp() {
                   if (file && !pending) void upload(file);
                 }}
               />
-              {pending && (
-                <p className="portal-success" role="status">
-                  {uploadMessage || t('account.processing')}
-                </p>
-              )}
               <FileLibrary
+                transfer={transfer}
                 onUpload={() => {
                   if (!pending) uploadRef.current?.click();
                 }}

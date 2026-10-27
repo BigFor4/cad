@@ -112,6 +112,10 @@ export default function App() {
   const [propertiesWidth, setPropertiesWidth] = useState(() =>
     storedPanelWidth(PROPERTIES_WIDTH_KEY, 'properties'),
   );
+  const [saving, setSaving] = useState(false);
+  const savedRevision = useRef(0);
+  const editRevision = useRef(0);
+  const saveRef = useRef<() => Promise<void>>(async () => {});
   const [message, setMessage] = useState('');
   const [service, setService] = useState<'checking' | 'online' | 'offline'>('checking');
   const [ribbonTab, setRibbonTab] = useState<RibbonTab>('home');
@@ -162,7 +166,10 @@ export default function App() {
     void createThreeEditor(host, {
       onSnapshot: setSnapshot,
       onMessage: setMessage,
-      onDirty: () => setDirty(true),
+      onDirty: () => {
+        editRevision.current++;
+        setDirty(true);
+      },
       onContextMenu: (point) => {
         setSnapContext(null);
         setContext(point);
@@ -264,7 +271,23 @@ export default function App() {
   useEffect(() => {
     const shortcuts = (event: KeyboardEvent) => {
       const element = event.target as HTMLElement | null;
-      if (modal || element?.closest('input, textarea, select, [contenteditable="true"]')) return;
+      const textField = element?.closest('input, textarea, select, [contenteditable="true"]');
+      if (
+        !modal &&
+        editor &&
+        !busy &&
+        (event.ctrlKey || event.metaKey) &&
+        (!textField || element?.id === 'cad-command') &&
+        ['z', 'y', 's'].includes(event.key.toLowerCase())
+      ) {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        if (event.key.toLowerCase() === 's') void saveRef.current();
+        else if (event.key.toLowerCase() === 'y' || event.shiftKey) editor.redo();
+        else editor.undo();
+        return;
+      }
+      if (modal || textField) return;
       if (editor && !busy) {
         const settingShortcuts: Record<string, keyof EditorSnapshot['drafting']> = {
           F3: 'snap',
@@ -280,11 +303,6 @@ export default function App() {
           return;
         }
       }
-      if (editor && !busy && (event.ctrlKey || event.metaKey) && ['z', 'y'].includes(event.key.toLowerCase())) {
-        event.preventDefault();
-        if (event.key.toLowerCase() === 'y' || event.shiftKey) editor.redo(); else editor.undo();
-        return;
-      }
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'o') {
         event.preventDefault();
         if (!busy && editor) setModal('files');
@@ -295,8 +313,8 @@ export default function App() {
       }
       if (event.key === 'Escape') runCommand('ESC');
     };
-    window.addEventListener('keydown', shortcuts);
-    return () => window.removeEventListener('keydown', shortcuts);
+    window.addEventListener('keydown', shortcuts, true);
+    return () => window.removeEventListener('keydown', shortcuts, true);
   }, [busy, editor, modal, runCommand, snapshot.drafting]);
 
   async function openFile(file: File | string, version?: string) {
@@ -330,6 +348,25 @@ export default function App() {
         ).arrayBuffer(),
       );
       if (controller.signal.aborted) return;
+      const workspaceId = typeof file === 'string' ? file : result.source.sourceVersionId;
+      const saved = await accountRequest<{
+        revision?: number;
+        baseRevision?: string;
+        url?: string;
+      }>(`/v1/drawings/${workspaceId}/workspace?version=${result.source.sourceVersionId}`);
+      savedRevision.current = saved.revision || 0;
+      if (saved.url && saved.baseRevision !== `${result.job.id}:${result.job.generation || 0}`)
+        setError(
+          t('workspace.olderSave', {
+            defaultValue:
+              'Saved edits belong to an older rebuild. They are retained in cloud storage.',
+          }),
+        );
+      if (saved.url && saved.baseRevision === `${result.job.id}:${result.job.generation || 0}`) {
+        const response = await fetch(saved.url, { signal: controller.signal });
+        if (!response.ok) throw new Error('Cannot load saved drawing.');
+        await editor.restoreWorkspace(await response.json());
+      }
       // Keep scene buffers in Three.js, outside React/Jotai's document state.
       setDocument({
         filename: result.filename,
@@ -419,6 +456,33 @@ export default function App() {
     operationRef.current?.abort();
     setMessage(t('message.cancelled'));
   }
+
+  async function saveDrawing() {
+    if (!editor || !document || busy || saving) return;
+    const id = window.location.pathname.match(/^\/viewer\/([a-f0-9]{32})$/)?.[1];
+    if (!id) return;
+    const revision = editRevision.current;
+    setSaving(true);
+    setError(null);
+    try {
+      const result = await postAccount<{ revision: number }>(
+        `/v1/drawings/${id}/workspace?version=${document.source.sourceVersionId}`,
+        {
+          revision: savedRevision.current,
+          baseRevision: `${document.job.id}:${document.job.generation || 0}`,
+          state: editor.captureWorkspace(),
+        },
+      );
+      savedRevision.current = result.revision;
+      if (revision === editRevision.current) setDirty(false);
+      setMessage(t('workspace.saved', { defaultValue: 'Saved to cloud' }));
+    } catch (cause) {
+      setError(errorMessage(cause));
+    } finally {
+      setSaving(false);
+    }
+  }
+  saveRef.current = saveDrawing;
 
   async function exportDrawing() {
     if (!editor || !document || busy) return;
@@ -618,6 +682,19 @@ export default function App() {
             <Icon name="open" /> {t('workspace.open')} <kbd>Ctrl O</kbd>
           </button>
           <button
+            className="button secondary save-button"
+            disabled={!document || busy || saving || snapshot.readOnlyDisplay}
+            onClick={() => void saveDrawing()}
+            title="Ctrl S"
+          >
+            <Icon name="save" />
+            <span>
+              {saving
+                ? t('workspace.saving', { defaultValue: 'Saving…' })
+                : t('workspace.save', { defaultValue: 'Save' })}
+            </span>
+          </button>
+          <button
             className="button primary"
             disabled={!document || busy}
             onClick={() => setModal('export')}
@@ -696,6 +773,17 @@ export default function App() {
                   }}
                 />
               </label>
+              <button
+                className={`modify-tool-button ${snapshot.mode === 'paint' ? 'active' : ''}`}
+                aria-label={t('workspace.paint', { defaultValue: 'Paint / solid fill' })}
+                aria-pressed={snapshot.mode === 'paint'}
+                title="HATCH / PAINT"
+                disabled={!document || busy}
+                onClick={() => runCommand('PAINT')}
+              >
+                <Icon name="paint" />{' '}
+                <span>{t('workspace.paintShort', { defaultValue: 'Fill' })}</span>
+              </button>
               <button
                 className={`modify-tool-button ${snapshot.mode === 'trim' ? 'active' : ''}`}
                 type="button"

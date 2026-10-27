@@ -132,8 +132,12 @@ class FileVersions:
         if len(parts)<3 or parts[:2]!=['v1','drawings']:return False
         # Upload completion and legacy conversion routes use immutable version IDs.
         action=parts[3] if len(parts)>3 else ''
-        if action not in ('versions','rebuild','downloads') and not (len(parts)==3 and method in ('GET','DELETE')):return False
+        if action not in ('versions','rebuild','downloads','workspace') and not (len(parts)==3 and method in ('GET','DELETE')):return False
         file=self.logical_file(owner,parts[2])
+        if action=='workspace' and len(parts)==4:
+            from .workspace import workspace_route
+            workspace_route(self,handler,file,self.version(owner,file,query.get('version',[None])[0]))
+            return True
         if len(parts)==3:
             if method=='GET':handler.json_response(200,self.file_summary(file,self.version(owner,file,query.get('version',[None])[0])))
             else:

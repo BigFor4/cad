@@ -455,3 +455,8 @@
     min-width: 0;
   }
 }
+
+.row-transfer {display:flex;flex-direction:column;gap:5px;margin-top:8px;max-width:320px;font-size:11px;color:#b6ed9a;}
+.row-transfer progress {width:100%;height:5px;accent-color:#b6ed9a;}
+.row-transfer-error {color:#f0a5a5;}
+.uploading-row {background:#b6ed9a08;}

@@ -341,6 +341,29 @@ export async function createThreeEditor(
   renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
   editor.scene.background = new THREE.Color('#111820');
   editor.signals.rendererCreated.dispatch(renderer);
+  const workspaceModule = (await loadRuntime())[11] as {
+    createWorkspaceState: (...args: unknown[]) => {
+      reset: () => void;
+      capture: () => Record<string, unknown>;
+      restore: (state: Record<string, unknown>) => Promise<void>;
+    };
+  };
+  const workspace = workspaceModule.createWorkspaceState(editor, THREE);
+  const paintModule = (await loadRuntime())[12] as {
+    createPaintTool: (...args: unknown[]) => {
+      active: boolean;
+      setActive: (value: boolean) => void;
+      setColor: (value: string) => void;
+      dispose: () => void;
+    };
+  };
+  const paint = paintModule.createPaintTool(
+    editor,
+    THREE,
+    commands,
+    viewport.dom,
+    (message: string) => options.onMessage?.(message),
+  );
   let loading = false;
   let mode = 'select';
   let selection: DrawingObject[] = [];
@@ -395,7 +418,8 @@ export async function createThreeEditor(
     return drawingObjects().filter(
       (object) =>
         treeKey(object) === id ||
-        `${layerId(object)}/${(object.userData.cadTreePath || object.userData.cadInstancePath || []).join('/')}` === id ||
+        `${layerId(object)}/${(object.userData.cadTreePath || object.userData.cadInstancePath || []).join('/')}` ===
+          id ||
         `${layerId(object)}/${(object.userData.cadTreePath || object.userData.cadInstancePath || []).join('/')}`.startsWith(
           id + '/',
         ),
@@ -1084,7 +1108,11 @@ export async function createThreeEditor(
           }
           let node = nodes.get(key);
           if (!node) {
-            node = { id: key, name: member.startsWith('MTEXT:') ? `MTEXT ${member.slice(6)}` : `INSERT ${member}`, children: [] };
+            node = {
+              id: key,
+              name: member.startsWith('MTEXT:') ? `MTEXT ${member.slice(6)}` : `INSERT ${member}`,
+              children: [],
+            };
             nodes.set(key, node);
             children.push(node);
           }
@@ -1205,6 +1233,7 @@ export async function createThreeEditor(
     }
   });
   subscribe('drawingModeChanged', (value) => {
+    paint.setActive(false);
     mode = String(value || 'select');
     scheduleSnapshot();
   });
@@ -1290,7 +1319,7 @@ export async function createThreeEditor(
     }
     const families = new Set(
       (decoded.manifest.texts || []).flatMap((text) =>
-        text.layout.lines.flatMap((line) =>
+        (text.layout.lines || []).flatMap((line) =>
           line.map((run) => fontModule.resolveDrawingFontFamily(run.family)),
         ),
       ),
@@ -1316,7 +1345,15 @@ export async function createThreeEditor(
     if (tileTimer) clearTimeout(tileTimer);
     tileTimer = setTimeout(() => void refreshTiles(), 200);
   }
+  let refreshingTiles = false;
+  let refreshTilesAgain = false;
   async function refreshTiles() {
+    if (refreshingTiles) { refreshTilesAgain = true; return; }
+    refreshingTiles = true;
+    try { await refreshTilesPass(); }
+    finally { refreshingTiles = false; if (refreshTilesAgain) { refreshTilesAgain = false; scheduleTiles(); } }
+  }
+  async function refreshTilesPass() {
     if (!largeDisplay || !tileLoader || !importedRoot || disposed) return;
     const controller = tileController;
     editor.camera.updateMatrixWorld();
@@ -1615,6 +1652,20 @@ export async function createThreeEditor(
         editor.deselect();
         selection = [];
         mode = 'select';
+        if (!largeDisplay) workspace.reset();
+        emitSnapshot();
+      } finally {
+        loading = false;
+      }
+    },
+    captureWorkspace() {
+      if (largeDisplay) throw new Error('This large drawing is read-only.');
+      return workspace.capture();
+    },
+    async restoreWorkspace(state) {
+      loading = true;
+      try {
+        await workspace.restore(state);
         emitSnapshot();
       } finally {
         loading = false;
@@ -1667,6 +1718,8 @@ export async function createThreeEditor(
       if (disposed) return false;
       const raw = input.trim();
       const upper = raw.toUpperCase();
+      if (upper === 'PAINT' || upper === 'HATCH' || upper === 'H') return handle.action('PAINT');
+      if (upper === 'ESC') paint.setActive(false);
       if (['GROUP', 'G'].includes(upper)) return handle.action('GROUP');
       if (['EXPLODE', 'X'].includes(upper)) return handle.action('EXPLODE');
       if (['ZOOM PREVIOUS', 'ZP'].includes(upper)) {
@@ -2038,6 +2091,19 @@ export async function createThreeEditor(
       )
         return false;
       const upper = action.toUpperCase();
+      if (upper === 'PAINT') {
+        const active = !paint.active;
+        editor.setDrawingMode('select');
+        editor.setDrawingEditMode(false);
+        paint.setActive(active);
+        mode = active ? 'paint' : 'select';
+        scheduleSnapshot();
+        options.onMessage?.(
+          'Paint: click an edge to change its color, or click inside a closed region to fill. Esc exits.',
+        );
+        return true;
+      }
+      paint.setActive(false);
       if (upper === 'GROUP') {
         if (!editableSelection() || selectedObjects().length < 2) return false;
         editor.setDrawingMode('select');
@@ -2246,6 +2312,17 @@ export async function createThreeEditor(
       } else if (editor.drawingEditMode && selectedObjects().length) {
         for (const object of selectedObjects())
           editor.signals.drawingAppearanceChanged.dispatch(object, normalized);
+      }
+      if (normalized.color) {
+        paint.setColor(String(normalized.color));
+        if (!textInputActive && !editor.drawingEditMode && selectedObjects().length)
+          editor.execute(
+            new commands.SetOdaObjectColorCommand(
+              editor,
+              selectedObjects(),
+              String(normalized.color),
+            ),
+          );
       }
       editor.setDrawingStyle(style);
       scheduleSnapshot();
@@ -2469,6 +2546,7 @@ export async function createThreeEditor(
       return registry.DRAWING_COMMAND_GUIDE.map((item) => ({ ...item }));
     },
     dispose() {
+      paint.dispose();
       i18n.off('languageChanged', refreshTextLanguage);
       tileController.abort();
       if (tileTimer) clearTimeout(tileTimer);

@@ -12,6 +12,8 @@ class SetOdaObjectColorCommand extends Command {
 		this.oldColors = this.objects.map((object, index) => (Array.isArray(oldColor) ? oldColor[index] : oldColor) || getDrawingObjectColor(object));
 		this.oldColor = this.oldColors[0];
 		this.newColor = color;
+        this.appearance=[];
+        for(const root of this.objects)root.traverse(object=>this.appearance.push({object,material:object.material,fields:Object.fromEntries(['color','lineColor','textColor'].map(k=>[k,object.userData[k]]))}));
 	}
 
 	apply(color) {
@@ -23,7 +25,10 @@ class SetOdaObjectColorCommand extends Command {
 
 	execute() { this.apply(this.newColor); }
 
-	undo() { this.apply(this.oldColors); }
+	undo() {
+        if(!this.appearance)return this.apply(this.oldColors);
+        for(const state of this.appearance){state.object.material=state.material;for(const [key,value] of Object.entries(state.fields)){if(value===undefined)delete state.object.userData[key];else state.object.userData[key]=value;}this.editor.signals.objectChanged.dispatch(state.object);}
+    }
 
 	toJSON() {
 		const output = super.toJSON(this);

@@ -113,7 +113,7 @@ def font(family='Arial', bold=False, italic=False):
 
 def rich_characters(text, base):
     style=dict(base); stack=[]; out=[]; issues=set();i=0
-    text=re.sub(r'%%([dpc])',lambda m:{'d':'°','p':'±','c':'⌀'}[m[1].lower()],text,flags=re.IGNORECASE)
+    text=re.sub(r'%%([dpc])',lambda m:{'d':'°','p':'±','c':'Ø'}[m[1].lower()],text,flags=re.IGNORECASE)
     while i<len(text):
         if text[i:i+3].lower() in ('%%u','%%o','%%k'):
             issues.add('TEXT_DECORATION_NOT_RENDERED');i+=3;continue
