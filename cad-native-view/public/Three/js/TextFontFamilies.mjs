@@ -90,6 +90,7 @@ export const TEXT_FONT_FAMILIES = [ ...primaryFamilies, ...Object.keys( FONT_FIL
 export function resolveDrawingFontFamily( family ) {
 	const name=String(family||'Arial').replace(/^.*[\\/]/,'').replace(/\.(ttf|otf|shx)$/i,'').replace(/^@/,'');
 	const normalize=value=>value.toLowerCase().replace(/[\s_-]/g,'');
+	const resolved=resolveDrawingFontStyle(family);if(resolved)return resolved.fontFamily;
 	const key=normalize(name);
 	return TEXT_FONT_FAMILIES.find(value=>normalize(value)===key || normalize(FONT_FILES[value])===key)
 		|| (/^(arial|liberationsans|helvetica)/i.test(key)?'Arial':/^(times|liberationserif)/i.test(key)?'Times New Roman':/^(cour|liberationmono)/i.test(key)?'Courier New':'Arial');
@@ -125,4 +126,19 @@ export function getDxfTextStyle( family ) {
 	const styleName = `ODA_${ name.toUpperCase().replace( /[^A-Z0-9]+/g, '_' ).replace( /^_|_$/g, '' ) }`;
 	const font = { Arial: 'arial.ttf', 'Times New Roman': 'times.ttf', 'Courier New': 'cour.ttf' }[ name ] || `${ FONT_FILES[ name ] || name.replace( /[^A-Za-z0-9_-]/g, '' ) }-Regular.ttf`;
 	return { name: styleName, font };
+}
+
+// DWG/SVG can name the same face by its family, TTF basename or compact
+// internal family name. Resolve all three before considering a fallback.
+export function resolveDrawingFontStyle(value) {
+ const file=String(value || '').split(/[\\/]/).pop().replace(/^['"]|['"]$/g,'').trim()
+ const aliases={ 'arial.ttf':['Arial','normal','normal'],'arialbd.ttf':['Arial','bold','normal'],'ariali.ttf':['Arial','normal','italic'],'arialbi.ttf':['Arial','bold','italic'],'times.ttf':['Times New Roman','normal','normal'],'cour.ttf':['Courier New','normal','normal'] }
+ if(aliases[file.toLowerCase()]){const [fontFamily,fontWeight,fontStyle]=aliases[file.toLowerCase()];return {fontFamily,fontWeight,fontStyle}}
+ const plain=file.replace(/\.(ttf|otf)$/i,''),compact=text=>text.toLowerCase().replace(/[^a-z0-9]/g,'')
+ const exact=TEXT_FONT_FAMILIES.find(family=>family.toLowerCase()===plain.toLowerCase())
+ if(exact)return {fontFamily:exact,fontWeight:'normal',fontStyle:'normal'}
+ const variant=plain.match(/(?:[-_ ]?)(BoldItalic|BoldOblique|Regular|Normal|Italic|Oblique|Bold)$/i),stem=variant?plain.slice(0,variant.index):plain
+ const fontFamily=TEXT_FONT_FAMILIES.find(family=>compact(family)===compact(stem)||compact(FONT_FILES[family])===compact(stem))
+ if(!fontFamily)return null
+ return {fontFamily,fontWeight:/bold/i.test(variant?.[1] || '')?'bold':'normal',fontStyle:/italic|oblique/i.test(variant?.[1] || '')?'italic':'normal'}
 }

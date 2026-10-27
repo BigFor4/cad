@@ -1,5 +1,20 @@
 import { TEXT_FONT_FAMILIES, getDrawingFontUrl, getDxfTextStyle } from './TextFontFamilies.mjs'
 
+// Windows font filenames frequently differ from their family name (arialbd,
+// ARIALN, etc.). Explicit references prevent the cloud worker's ASCII-only
+// fallback from replacing Vietnamese glyphs with question marks.
+const FONT_ALIASES = {
+  'arial.ttf': ['Arial'], 'arialbd.ttf': ['Arial', 'bold'],
+  'ariali.ttf': ['Arial', 'normal', 'italic'], 'arialbi.ttf': ['Arial', 'bold', 'italic'],
+  'arialn.ttf': ['Arial'], 'arialnb.ttf': ['Arial', 'bold'],
+  'arialni.ttf': ['Arial', 'normal', 'italic'], 'arialnbi.ttf': ['Arial', 'bold', 'italic'],
+  'tahoma.ttf': ['Noto Sans'], 'tahomabd.ttf': ['Noto Sans', 'bold'],
+  'segoeui.ttf': ['Noto Sans'], 'segoeuib.ttf': ['Noto Sans', 'bold'],
+  'segoeuii.ttf': ['Noto Sans', 'normal', 'italic'], 'segoeuiz.ttf': ['Noto Sans', 'bold', 'italic'],
+  'cambria.ttf': ['Times New Roman'], 'cambriab.ttf': ['Times New Roman', 'bold'],
+  'cambriai.ttf': ['Times New Roman', 'normal', 'italic'], 'cambriaz.ttf': ['Times New Roman', 'bold', 'italic']
+}
+
 // A DWG names its fonts; it does not embed their TrueType outlines. Supply the
 // same bundled files to Open Cloud before asking it to tessellate saved text.
 export function drawingFontReferences (appearance) {
@@ -8,13 +23,18 @@ export function drawingFontReferences (appearance) {
     if (entry.fontFile) namedFiles.add(entry.fontFile.split(/[\\/]/).pop().toLowerCase())
     for (const match of (entry.mtextContents || '').matchAll(/\\f([^|;{}\\]+)(?:\|[^;]*)?;/gi)) {
       if (/\.ttf$/i.test(match[1])) namedFiles.add(match[1].toLowerCase())
-      if (TEXT_FONT_FAMILIES.includes(match[1])) families.add(match[1])
+      const family = TEXT_FONT_FAMILIES.find(name => name.toLowerCase() === match[1].toLowerCase())
+      if (family) families.add(family)
     }
   }
   for (const family of TEXT_FONT_FAMILIES) {
     if (namedFiles.has(getDxfTextStyle(family).font.toLowerCase()) || ['normal','bold'].some(weight => ['normal','italic'].some(style => namedFiles.has(getDrawingFontUrl(family,weight,style).split('/').pop().toLowerCase())))) families.add(family)
   }
   const references = new Map()
+  for (const name of namedFiles) {
+    const alias = FONT_ALIASES[name]
+    if (alias) references.set(name, getDrawingFontUrl(...alias))
+  }
   for (const family of families) {
     for (const weight of ['normal', 'bold']) for (const style of ['normal', 'italic']) {
       const url = getDrawingFontUrl(family, weight, style)

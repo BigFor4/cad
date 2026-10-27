@@ -11,6 +11,7 @@ window.__cadNativeRuntime = Promise.all([
   import('../Three/js/commands/Commands.js'),
   import('../Three/js/DrawingGeometryVisual.mjs'),
   import('../Three/js/TextFontFamilies.mjs'),
+  import('./drawing-structure.mjs'),
 ]);
 // React reports the original rejection through its editor loading state.
 window.__cadNativeRuntime.catch(() => {});

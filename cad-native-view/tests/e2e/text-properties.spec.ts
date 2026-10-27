@@ -4,7 +4,7 @@ import { textRuntimeTranslations } from '../../src/i18n/textRuntime';
 
 test.use({ trace: 'off', screenshot: 'off' });
 async function openTextFixture(page: Page){
-  page.on('pageerror',error=>console.error('Viewer runtime:',error.message));
+  page.on('pageerror',error=>console.error('Viewer runtime:',error.stack));
   const manifest=JSON.parse(await readFile('tests/fixtures/ecs-text.json','utf8'));
   const json=Buffer.from(JSON.stringify(manifest)), header=Buffer.alloc(12);
   header.write('CADVIEW1');header.writeUInt32LE(json.length,8);
@@ -48,10 +48,12 @@ test('drawn text keeps mixed sizes when justified; context Resize and panel drag
   await page.mouse.move(400,350);await page.mouse.down();await page.mouse.move(850,500,{steps:8});await page.mouse.up();
   const text=page.locator('.oda-rich-text-content');
   await expect(text).toBeAttached();await text.focus();await page.keyboard.insertText('BIG small');
-  await page.keyboard.press('Control+a');await page.getByLabel('Selected text size',{exact:true}).fill('600');
-  await text.focus();await page.keyboard.press('End');
+  await page.keyboard.press('Control+a');await page.getByLabel('Selected text size',{exact:true}).click();await page.getByLabel('Selected text size',{exact:true}).fill('600');
+  await expect(text.locator('[data-cad-size="600"]')).toBeAttached();
+  await text.click();await text.press('Control+End');
   for(let i=0;i<5;i++)await page.keyboard.press('Shift+ArrowLeft');
-  await page.getByLabel('Selected text size',{exact:true}).fill('300');
+  await expect.poll(()=>page.evaluate(()=>window.getSelection()?.toString())).toBe('small');
+  await page.getByLabel('Selected text size',{exact:true}).click();await page.getByLabel('Selected text size',{exact:true}).fill('300');
   await expect(text.locator('[data-cad-size="600"]')).toBeAttached();
   await expect(text.locator('[data-cad-size="300"]')).toBeAttached();
   for(const [locale,labels] of Object.entries(textRuntimeTranslations)){
@@ -111,8 +113,8 @@ test('drawn text keeps mixed sizes when justified; context Resize and panel drag
   const grip=page.locator('.oda-text-width-grip');
   const gripBox=await grip.boundingBox();expect(gripBox).not.toBeNull();
   const widthBefore=await page.evaluate(()=>Math.abs(window.qaText.userData.editData.points[1].x-window.qaText.userData.editData.points[0].x));
-  await page.mouse.move(gripBox.x+gripBox.width/2,gripBox.y+gripBox.height/2);await page.mouse.down();
-  await page.mouse.move(gripBox.x+gripBox.width/2+60,gripBox.y+gripBox.height/2,{steps:5});await page.mouse.up();
+  await page.mouse.click(gripBox.x+gripBox.width/2,gripBox.y+gripBox.height/2);
+  await page.mouse.move(gripBox.x+gripBox.width/2+60,gripBox.y+gripBox.height/2,{steps:5});await page.mouse.click(gripBox.x+gripBox.width/2+60,gripBox.y+gripBox.height/2);
   await expect.poll(()=>page.evaluate(()=>Math.abs(window.qaText.userData.editData.points[1].x-window.qaText.userData.editData.points[0].x))).toBeGreaterThan(widthBefore);
   expect(await page.evaluate(()=>window.qaText.userData.richText.paragraphs.flatMap(p=>p.runs))).toEqual(before);
   await page.mouse.move(700,90);await page.screenshot({path:info.outputPath('drawn-text-selected.png')});

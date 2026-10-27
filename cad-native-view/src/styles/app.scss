@@ -1910,3 +1910,20 @@ kbd {
     gap: 4px;
   }
 }
+
+.ribbon-tabs {display:flex;flex-shrink:0;gap:4px;padding:0 14px;border-bottom:1px solid $border;background:$panel;overflow-x:auto;}
+.ribbon-tabs button {padding:7px 12px;white-space:nowrap;color:$muted;border-bottom:2px solid transparent;}
+.ribbon-tabs button[aria-selected='true'] {color:$text;border-bottom-color:$accent;}
+.ribbon-tools {gap:12px;}
+.ribbon-tools .fit-button {white-space:nowrap;flex-shrink:0;}
+.structure-actions,.block-text-picker {display:flex;flex-direction:column;gap:8px;margin:10px 0;}
+.block-text-picker {max-height:55vh;overflow:auto;}
+.block-text-picker button {white-space:pre-wrap;text-align:left;}
+
+.ribbon-tabs button:hover:not(:disabled) {background:#323d48;color:$text;}
+@media (max-width:1050px) {
+  .header-document {min-width:60px;}
+  .header-document .report-shortcut {font-size:0;gap:0;margin:0;}
+  .header-actions > .button {font-size:0;min-width:32px;width:32px;gap:0;padding:0;}
+  .object-status {display:none;}
+}

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
+import { useTranslation } from '../i18n';
 import type { ThreeEditorHandle } from '../types/editor';
 
 const drawTools = [
@@ -53,6 +54,7 @@ interface DrawingToolsMenuProps {
 }
 
 export function DrawingToolsMenu({ editor, disabled, onCommand }: DrawingToolsMenuProps) {
+  const {t}=useTranslation();
   const trigger = useRef<HTMLButtonElement>(null);
   const menu = useRef<HTMLDivElement>(null);
   const [open, setOpen] = useState(false);
@@ -197,7 +199,7 @@ export function DrawingToolsMenu({ editor, disabled, onCommand }: DrawingToolsMe
                 onClick={() => chooseCommand('DIST')}
               >
                 <i className="ph ph-ruler drawing-tool-icon" aria-hidden="true" />
-                <span>Distance</span>
+                <span>{t('menu.distance')}</span>
               </button>
               <button
                 type="button"
@@ -206,7 +208,7 @@ export function DrawingToolsMenu({ editor, disabled, onCommand }: DrawingToolsMe
                 onClick={() => chooseCommand('AREA')}
               >
                 <i className="ph ph-selection drawing-tool-icon" aria-hidden="true" />
-                <span>Area</span>
+                <span>{t('menu.area')}</span>
               </button>
             </nav>
             {submenu && (

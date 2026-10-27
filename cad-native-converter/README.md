@@ -77,6 +77,25 @@ Sau khi sửa converter/worker: chạy lại `docker compose up -d --build --wai
 
 Nếu đăng nhập trả 500: kiểm tra `/readyz`, `docker compose ps` và log converter; xác nhận MongoDB/MinIO healthy và `.env` đúng. Nếu presigned URL không tải được: kiểm tra `CAD_MINIO_PUBLIC_ENDPOINT` là địa chỉ trình duyệt truy cập được cùng CORS/origin. Không dùng hostname Docker nội bộ `minio` làm public endpoint.
 
+Nếu Compose báo `mongo is unhealthy`, xem `docker compose logs --tail 50 mongo`.
+Image `mongo:8.0` hiện có thể lấy bản 8.0.34, từ chối khởi động trên Ubuntu
+`7.0.0-38-generic` dù `/proc/version_signature` ghi upstream `7.0.14`
+([MongoDB SERVER-136848](https://jira.mongodb.org/browse/SERVER-136848)).
+Compose mặc định ghim `mongo:8.2.7`, đã kiểm tra trên kernel này; có thể đổi bằng
+`CAD_MONGO_IMAGE` trong `.env`. Sau khi đổi, chạy:
+
+```sh
+docker compose pull mongo
+docker compose up -d --build --wait
+```
+
+Giữ volume `mongo-data`; không dùng `docker compose down -v` để chữa healthcheck.
+Với database 8.0 đã có dữ liệu, kiểm tra FCV là `8.0` và làm theo
+[quy trình nâng cấp MongoDB 8.2](https://www.mongodb.com/docs/manual/release-notes/8.2-upgrade-standalone/)
+trước khi đổi image; không tự hạ về 7.0 hoặc tăng FCV để bỏ qua lỗi.
+Kernel thực sự nằm trong khoảng 6.19–7.0.13 vẫn cần được cập nhật theo
+[hướng dẫn tương thích của MongoDB](https://jira.mongodb.org/browse/SERVER-125742).
+
 Các chế độ host Python/local-storage bên dưới dành cho phát triển riêng, không thay thế cấu hình account đầy đủ. [Hướng dẫn storage](docs/cloud-storage.md) · [Phạm vi DWG và công việc fidelity](docs/24-text-export-layers-and-dwg-coverage.md).
 
 ## Chạy service cho BE

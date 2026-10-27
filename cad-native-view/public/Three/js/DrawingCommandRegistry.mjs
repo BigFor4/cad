@@ -1,4 +1,7 @@
 export const DRAWING_COMMAND_GUIDE = [
+        {category:'Modify',name:'Group layers',command:'GROUP',alias:'G',syntax:'Select at least two objects, then GROUP.',description:'Select and transform objects as one group. Explode separates them again.'},
+        {category:'Modify',name:'Explode',command:'EXPLODE',alias:'X',syntax:'Select a group or multiline text, then EXPLODE.',description:'Separate a group or text lines into individually editable objects.'},
+        {category:'View',name:'Previous view',command:'ZOOM PREVIOUS',alias:'ZP',syntax:'Return to the previous camera view.',description:'Restore the view before zooming.'},
  {category:'Modify',name:'Copy with base point',command:'COPYBASE',alias:'',syntax:'Select objects → COPYBASE → base point → Ctrl+V → insertion point.',description:'Keep an explicit clipboard base point.'},
  {category:'Modify',name:'Native properties',command:'PROPERTIES',alias:'CHPROP',syntax:'Select one native entity → PROPERTIES → Preview / Apply / Cancel.',description:'Edit exact supported native parameters.'},
  {category:'Modify',name:'Polyline edit',command:'PEDIT',alias:'',syntax:'Select a native polyline → PEDIT → choose a supported geometry operation.',description:'Move, insert or remove vertices and open or close the polyline.'},
@@ -41,7 +44,7 @@ export const DRAWING_COMMAND_GUIDE = [
         { category: 'Measure', name: 'Length', command: 'LENGTH', alias: 'PERIMETER', syntax: 'Select linework, then run LENGTH.', description: 'Calculate the selected linework length.' },
         { category: 'Modify', name: 'Move', command: 'MOVE', alias: 'M', syntax: 'MOVE → base point → second point, or MOVE dx,dy for a displacement.', description: 'Move a selection by a precise 2D displacement.' },
         { category: 'Modify', name: 'Rotate', command: 'ROTATE', alias: 'RO', syntax: 'ROTATE → base point → angle, or R → reference angle → new angle; C to copy.', description: 'Rotate precisely around a base point. Click selection center and press Space to rotate with a grip.' },
-        { category: 'Modify', name: 'Scale', command: 'SCALE', alias: 'SC', syntax: 'SCALE → base point → factor, or R → reference length → new length; C to copy.', description: 'Scale uniformly around a base point. Click selection center and press Space twice for grip scale.' },
+        { category: 'Modify', name: 'Scale', command: 'SCALE', alias: 'SC', syntax: 'SCALE → base point → factor or picked distance; R → original length (two points) → new length/point; C to copy.', description: 'Scale uniformly around a fixed base. Use Reference to match an existing length to the cursor. Click selection center and press Space twice for grip scale.' },
         { category: 'Modify', name: 'Mirror', command: 'MIRROR', alias: 'MI', syntax: 'Select an object; specify the mirror axis.', description: 'Mirror the selected object.' },
         { category: 'Modify', name: 'Edit selected drawing', command: 'EDIT', alias: '', syntax: 'Select a drawing object, then run EDIT.', description: 'Open the selected drawing in edit mode.' },
         { category: 'Layers', name: 'Layers panel', command: 'LAYERS', alias: 'LA', syntax: 'Open the layer list.', description: 'Search, select, zoom to, and toggle layer visibility.' },
@@ -113,9 +116,9 @@ export function getTransformPrompt(state) {
   if(!state.copy)options.push({id:'C',label:'Copy'})
   if(state.mode!=='move')options.push({id:'R',label:'Reference'})
   if(state.phase==='referenceTarget')options.push({id:'P',label:'Points'})
-  if(state.copy)options.push({id:state.multiple?'S':'M',label:state.multiple?'Single':'Multiple'})
+  if(state.copy&&state.mode==='move')options.push({id:state.multiple?'S':'M',label:state.multiple?'Single':'Multiple'})
  }
- return {commandId:state.copy?'COPY':state.mode.toUpperCase(),step:state.phase,options,accepts:state.phase==='selecting'?'selection':state.mode==='move'||state.phase==='base'?'point':'number'}
+ return {commandId:state.copy&&state.mode==='move'?'COPY':state.mode.toUpperCase(),step:state.phase,options,accepts:state.phase==='selecting'?'selection':state.mode==='move'||state.phase==='base'?'point':'number'}
 }
 export function dispatchCommandInput(raw,{active,start}) {
  if(active?.(raw))return {handled:true}

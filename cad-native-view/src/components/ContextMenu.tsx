@@ -156,7 +156,23 @@ function OpenContextMenu({
               <Icon name="fit" size={15} />
               <span>{t('menu.scale')}</span>
             </button>
-            {snapshot.text?.canResize && (
+            {snapshot.canExplode && (
+              <button role="menuitem" onClick={() => action('EXPLODE')}>
+                <Icon name="layers" size={15} />
+                <span>{t('menu.explode')}</span>
+              </button>
+            )}
+            <button role="menuitem" disabled={!snapshot.canGroup} onClick={() => action('GROUP')}>
+              <Icon name="layers" size={15} />
+              <span>{t('menu.group')}</span>
+            </button>
+            {!!snapshot.blockTexts?.length && (
+              <button role="menuitem" onClick={() => action('BLOCK_TEXT')}>
+                <Icon name="text" size={15} />
+                <span>{t('menu.blockText')}</span>
+              </button>
+            )}
+            {snapshot.text?.canResize && !snapshot.canExplode && (
               <button
                 role="menuitemcheckbox"
                 aria-checked={snapshot.text.resizing}

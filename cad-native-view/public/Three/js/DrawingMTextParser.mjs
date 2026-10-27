@@ -1,9 +1,11 @@
+import {resolveDrawingFontStyle} from './TextFontFamilies.mjs'
 import {normalizeRichText,drawingMTextColorToRgb} from './DrawingRichText.mjs'
 
 // Parse the formatting supported by the editor. Unsupported native controls
 // produce a capability reason instead of silently dropping their formatting.
 export function parseNativeMText(contents,defaults={}) {
- let state={fontFamily:defaults.fontFamily||'Arial',textSize:defaults.textSize||2,color:defaults.textColor||'#ffffff',bold:false,italic:false,underline:false},stack=[],paragraphs=[{align:defaults.textAlign||'left',runs:[]}],unsupported=null
+ const base=resolveDrawingFontStyle(defaults.fontFamily)
+ let state={fontFamily:base?.fontFamily||defaults.fontFamily||'Arial',textSize:defaults.textSize||2,color:defaults.textColor||'#ffffff',bold:defaults.fontWeight==='bold'||base?.fontWeight==='bold',italic:defaults.fontStyle==='italic'||base?.fontStyle==='italic',underline:false},stack=[],paragraphs=[{align:defaults.textAlign||'left',runs:[]}],unsupported=null
  const append=text=>{const runs=paragraphs.at(-1).runs,last=runs.at(-1);if(last&&Object.keys(state).every(k=>last[k]===state[k]))last.text+=text;else runs.push({...state,text})}
  const paragraph=()=>paragraphs.push({align:paragraphs.at(-1).align,runs:[]})
  for(let i=0;i<contents.length;) {
@@ -20,7 +22,7 @@ export function parseNativeMText(contents,defaults={}) {
   const end=contents.indexOf(';',i)
   if(end<0){unsupported=`Unsupported MTEXT control: ${code}`;break}
   const value=contents.slice(i,end);i=end+1
-  if(code==='f'||code==='F') {const [font,...options]=value.split('|');state.fontFamily=font.replace(/\.(ttf|shx)$/i,'');for(const option of options){if(/^b[01]$/.test(option))state.bold=option==='b1';if(/^i[01]$/.test(option))state.italic=option==='i1'}}
+  if(code==='f'||code==='F') {const [font,...options]=value.split('|');const resolved=resolveDrawingFontStyle(font);state.fontFamily=resolved?.fontFamily||font.replace(/\.(ttf|shx)$/i,'');if(resolved){state.bold=resolved.fontWeight==='bold';state.italic=resolved.fontStyle==='italic'}for(const option of options){if(/^b[01]$/.test(option))state.bold=option==='b1';if(/^i[01]$/.test(option))state.italic=option==='i1'}}
   else if(code==='H'){const h=parseFloat(value);if(!(h>0)){unsupported='Invalid MTEXT height';break}state.textSize=value.endsWith('x')?(defaults.textSize||2)*h:h/(defaults.units||1)}
   else if(code==='c')state.color='#'+drawingMTextColorToRgb(Number(value)).toString(16).padStart(6,'0')
   else if(code==='C'){const colors=['#000000','#ff0000','#ffff00','#00ff00','#00ffff','#0000ff','#ff00ff','#ffffff'];if(Number(value)<8)state.color=colors[Number(value)];else if(![0,256].includes(Number(value)))unsupported='This indexed MTEXT color is not editable.'}

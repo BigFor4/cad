@@ -4,6 +4,9 @@ export function lockSelectionMode(start, point, lockedMode = null, threshold = 4
   const dx = point.x - start.x
   return Math.abs(dx) >= threshold ? dx < 0 ? 'crossing' : 'window' : null
 }
+export function isBlockTextFragment(userData) {
+  return userData?.odaDrawingRole === 'text' && String(userData?.dwgEntityType || '').toUpperCase() === 'ACDBBLOCKREFERENCE'
+}
 export function updateSelection(current, hits, operation = 'add') {
   const hitSet = new Set(hits)
   return operation === 'remove' ? current.filter(id => !hitSet.has(id)) : [...new Set([...current, ...hits])]

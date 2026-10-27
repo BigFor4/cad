@@ -36,7 +36,7 @@ export function captureNativeDrawingSources (scene) {
   }
 }
 
-export function getNativeDrawingTransform (objects) {
+export function getNativeDrawingTransform (objects, { ignoreAppearance = false } = {}) {
   const group = objects[0]?.odaNativeSourceGroup
   if (!group || group.snapshots.length !== objects.length) return null
   const sources = new Set(objects)
@@ -44,9 +44,9 @@ export function getNativeDrawingTransform (objects) {
   for (const snapshot of group.snapshots) {
     const object = snapshot.object, geometry = object.geometry
     object.updateWorldMatrix(true, false)
-    if (!sources.has(object) || object.parent !== snapshot.parent || geometry !== snapshot.geometry ||
+    if (!sources.has(object) || !object.parent || geometry !== snapshot.geometry ||
         geometry.index !== snapshot.index || geometry.index?.version !== snapshot.indexVersion ||
-        geometry.drawRange.start !== snapshot.start || geometry.drawRange.count !== snapshot.count || appearance(object) !== snapshot.appearance ||
+        geometry.drawRange.start !== snapshot.start || geometry.drawRange.count !== snapshot.count || (!ignoreAppearance && appearance(object) !== snapshot.appearance) ||
         snapshot.attributes.some(([name, attribute, version]) => geometry.attributes[name] !== attribute || attribute.version !== version)) return null
     const transform = object.matrixWorld.clone().multiply(snapshot.matrix.clone().invert())
     if (delta && delta.elements.some((value, i) => Math.abs(value-transform.elements[i]) > 1e-8)) return null

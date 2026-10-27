@@ -99,6 +99,9 @@ export interface EditorTextCapability {
 
 export interface EditorSnapshot {
   readOnlyDisplay?: boolean;
+  canGroup?: boolean;
+  canExplode?: boolean;
+  blockTexts?: { id: string; text: string }[];
   layers: EditorLayer[];
   selection: EditorSelection[];
   objectCount: number;
@@ -124,7 +127,7 @@ export interface ThreeEditorOptions {
   onDirty?: () => void;
   onContextMenu?: (position: EditorPoint) => void;
   onSnapMenu?: (position: EditorPoint) => void;
-  onAction?: (action: 'properties' | 'layers' | 'palette' | 'help') => void;
+  onAction?: (action: 'properties' | 'layers' | 'palette' | 'help' | 'block-text') => void;
 }
 
 export interface ThreeEditorHandle {
@@ -149,6 +152,7 @@ export interface ThreeEditorHandle {
   setStyle: (style: Record<string, unknown>) => void;
   setSelectionProperty: (key: string, value: string | number | boolean) => Promise<void>;
   setTextBoundsEditMode: (enabled: boolean) => void;
+  selectObject: (id: string) => void;
   setSelectionVisible: (visible: boolean) => void;
   zoomSelection: () => void;
   applyNativeGeometry: (change: Record<string, unknown>, preview?: boolean) => void;

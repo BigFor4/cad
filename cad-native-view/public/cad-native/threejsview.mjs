@@ -1,3 +1,4 @@
+import { richTextToMText } from '../Three/js/DrawingRichText.mjs';
 // Original adapter; the host supplies its own Three.js runtime. No CAD SDK imports.
 import {attachStroke} from './stroke-display.mjs';
 const magic='CADVIEW1';
@@ -59,6 +60,7 @@ export function createView(decoded,THREE,{paper=false,fontFamily=family=>JSON.st
     object.userData.cadDecoration=!!item.decoration;object.userData.cadEntityId=item.entityId;
     // The text frame is already in object.matrix: never apply its native
     // alignment point a second time during snapshot/export.
+    object.userData.markupTextOutline=true;object.userData.cadTextLayout=l;
     object.userData.cadTextRaster={left:b[0]-padding/pixelScale,top:b[3]+padding/pixelScale,pixelScale};
     object.userData.cadText={...entities.get(item.entityId),geometry:{...item.geometry,insertion:[0,0,0],alignmentPoint:[0,0,0],normal:[0,0,1],xAxis:[1,0,0],rotation:0},displayText:item.displayText,textFormat:item.textFormat,textIssues:item.textIssues};root.add(object);
   }
@@ -68,7 +70,27 @@ export function createView(decoded,THREE,{paper=false,fontFamily=family=>JSON.st
 export function captureSnapshot(root,THREE,{includeHidden=true}={}) {
   root.updateMatrixWorld(true);const objects=[],entities=[],layers=new Map((root.userData.cadLayers||[]).map(l=>[l.id,{...l}]));
   const worldFromView=root.userData.cadCoordinates?.viewToWcs||[1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1];
+  const replaced=new Set();
+  root.traverse(object=>{for(const source of object.odaImportedTextEdit?.sources || [])replaced.add(source);});
   root.traverse(object=>{
+    if(replaced.has(object))return;
+    for(let parent=object.parent;parent;parent=parent.parent)if(parent.userData.drawType==='text' && parent.userData.richText)return;
+    if(object.userData.drawType==='text' && object.userData.richText && object.userData.editData?.points?.length>=2){
+      const data=object.userData,points=data.editData.points,width=Math.abs(points[1].x-points[0].x),height=Number(data.textSize)||2,cap=data.nativeTextSourceHandle?1:Number(data.authoredTextCapScale)||1;
+      const align=data.richText.paragraphs[0]?.align || 'left',uniform=data.richText.paragraphs.every(p=>(p.align || 'left')===align),horizontal=uniform?({left:0,center:1,right:2}[align] ?? 0):0;
+      const left=Math.max(points[0].x,points[1].x),top=Math.max(points[0].z,points[1].z),padding=Number(data.richTextLayout?.padding)||0;
+      const frame=new THREE.Matrix4().makeBasis(new THREE.Vector3(-1,0,0),new THREE.Vector3(0,0,1),new THREE.Vector3(0,1,0));frame.setPosition(left-padding-Math.max(.001,width-2*padding)*horizontal/2,0,top-padding);
+      const wcs=new THREE.Matrix4().fromArray(transpose(worldFromView));
+      let visible=object.visible;for(let parent=object.parent;parent;parent=parent.parent)visible=visible&&parent.visible;
+      if(!includeHidden && !visible)return;
+      const layer=String(data.cadLayerId||data.layerName||'viewport-default');if(!layers.has(layer))layers.set(layer,{id:layer,name:layer});
+      let contents=richTextToMText(data.richText,height*cap,run=>data.nativeTextSourceHandle?1:data.textFontCapScales?.[JSON.stringify([run.fontFamily,Boolean(run.bold),Boolean(run.italic)])] || cap);
+      // Use the converter's native attachment for uniform alignment. Preserve
+      // per-paragraph controls when a document needs different alignments.
+      if(uniform && align!=='justify')contents=contents.replace(/\\pxq[lcr];/g,'');
+      entities.push({id:object.uuid,layerId:layer,instancePath:[],matrix:transpose(wcs.multiply(object.matrixWorld).multiply(frame).toArray()),visible,style:{rgb:parseInt((data.textColor||'#ffffff').slice(1),16)},textStyle:{fontName:data.fontFamily||'Arial'},geometry:{kind:'MTEXT',text:contents,height:height*cap,rectangleWidth:Math.max(.001,width-2*padding),attachment:horizontal+1,insertion:[0,0,0],normal:[0,0,1],xAxis:[1,0,0],rotation:0,lineSpacingStyle:1,lineSpacingFactor:(data.richText.paragraphs[0]?.lineSpacing||1.25)*3/(5*cap)},origin:'viewport-text'});
+      return;
+    }
     if(object.userData?.cadDecoration||!object.geometry||(!includeHidden&&!object.visible)||object.userData?.cadRole==='helper'||object.isTransformControls)return;
     const layer=String(object.userData.cadLayerId||'viewport-default');if(!layers.has(layer))layers.set(layer,{id:layer,name:layer});
     let visible=object.visible;for(let p=object.parent;p;p=p.parent)visible=visible&&p.visible;

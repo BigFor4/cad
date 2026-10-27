@@ -93,7 +93,7 @@ export function InspectorPanel({
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   const [editError, setEditError] = useState('');
   const [pendingProperty, setPendingProperty] = useState('');
-  const propertyUpdate=useRef(false);
+  const propertyUpdate = useRef(false);
   const [geometryDraft, setGeometryDraft] = useState(() =>
     createGeometryDraft(geometry, supportedOperations),
   );
@@ -103,7 +103,7 @@ export function InspectorPanel({
 
   async function updateProperty(property: EditorProperty, value: string | number | boolean) {
     if (!editor || propertyUpdate.current) return;
-    propertyUpdate.current=true;
+    propertyUpdate.current = true;
     setPendingProperty(property.key);
     try {
       await editor.setSelectionProperty(property.key, value);
@@ -116,7 +116,7 @@ export function InspectorPanel({
     } catch (error) {
       setEditError(error instanceof Error ? error.message : String(error));
     } finally {
-      propertyUpdate.current=false;
+      propertyUpdate.current = false;
       setPendingProperty('');
     }
   }
@@ -193,7 +193,9 @@ export function InspectorPanel({
       return t(key, { defaultValue: fallback });
     }
     if (property.key === 'fontWeight')
-      return t(value === 'bold' ? 'properties.bold' : 'properties.normal', { defaultValue: fallback });
+      return t(value === 'bold' ? 'properties.bold' : 'properties.normal', {
+        defaultValue: fallback,
+      });
     if (property.key === 'fontStyle')
       return t(value === 'italic' ? 'properties.italic' : 'properties.normal', {
         defaultValue: fallback,
@@ -230,7 +232,9 @@ export function InspectorPanel({
           void updateProperty(property, property.kind === 'number' ? Number(value) : value);
         }
       },
-      onKeyDown: (event: KeyboardEvent<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>) => {
+      onKeyDown: (
+        event: KeyboardEvent<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>,
+      ) => {
         event.stopPropagation();
         if (event.key === 'Enter') event.currentTarget.blur();
       },
@@ -324,9 +328,7 @@ export function InspectorPanel({
               title={property.reason ? t(property.reason) : undefined}
             >
               {propertyInput(property)}
-              {property.reason && (
-                <small className="property-reason">{t(property.reason)}</small>
-              )}
+              {property.reason && <small className="property-reason">{t(property.reason)}</small>}
             </dd>
           </div>
         ))}
@@ -401,11 +403,48 @@ export function InspectorPanel({
               <p className="muted">{t('properties.multiEditHint')}</p>
             )}
             {propertyList(generalProperties)}
+            <div className="structure-actions">
+              {snapshot.canExplode && (
+                <button
+                  className="button secondary"
+                  disabled={disabled}
+                  onClick={() => editor?.action('EXPLODE')}
+                >
+                  {t('menu.explode')}
+                </button>
+              )}
+              {snapshot.selection.length > 1 && (
+                <button
+                  className="button secondary"
+                  disabled={disabled || !snapshot.canGroup}
+                  onClick={() => editor?.action('GROUP')}
+                >
+                  {t('menu.group')}
+                </button>
+              )}
+              {!!snapshot.blockTexts?.length && (
+                <button
+                  className="button secondary"
+                  disabled={disabled}
+                  onClick={() => editor?.action('BLOCK_TEXT')}
+                >
+                  {t('menu.blockText')}
+                </button>
+              )}
+              {snapshot.text?.canResize && !snapshot.canExplode && (
+                <button
+                  className="button secondary"
+                  disabled={disabled}
+                  aria-pressed={snapshot.text.resizing}
+                  onClick={() => editor?.action('RESIZE_TEXT')}
+                >
+                  {t('menu.resizeText')}
+                </button>
+              )}
+            </div>
             {textProperties.length > 0 && (
               <>
-                <div className="eyebrow property-section-title">
-                  {t('properties.textSection')}
-                </div>
+                <div className="eyebrow property-section-title">{t('properties.textSection')}</div>
                 {propertyList(textProperties)}
                 {snapshot.text?.format === 'unsupported' && (
                   <p className="muted property-note">{t('properties.textFormatUnsupported')}</p>

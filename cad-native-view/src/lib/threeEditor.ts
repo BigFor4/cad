@@ -287,6 +287,10 @@ export async function createThreeEditor(
   const { MultiCmdsCommand } = multiModule as {
     MultiCmdsCommand: new (editor: LegacyEditor, commands: unknown[]) => unknown;
   };
+  const structure = (await loadRuntime())[10] as {
+    canExplodeDrawingObject: (object: Three.Object3D) => boolean;
+    explodeDrawingText: (object: Three.Object3D) => Promise<Three.Object3D[]>;
+  };
   const commands = commandsModule as Record<string, new (...args: unknown[]) => unknown>;
   if (!('format' in Number.prototype)) {
     Object.defineProperty(Number.prototype, 'format', {
@@ -362,6 +366,7 @@ export async function createThreeEditor(
       node = node.parent
     ) {
       if (node.userData.cadLayerId) return String(node.userData.cadLayerId);
+      if (node.userData.drawType === 'drawing-group') return String(node.userData.layerName || '0');
     }
     return 'viewport-default';
   }
@@ -529,6 +534,14 @@ export async function createThreeEditor(
         : command,
     );
   }
+  editor.resolveImportedText = async (object) =>
+    object.userData.cadText
+      ? {
+          ...object.userData,
+          entityType: object.userData.cadText.geometry.kind,
+          text: object.userData.cadText.geometry.text,
+        }
+      : null;
   const preparedTextProperties = new WeakSet<DrawingObject>();
   function isTextObject(object: DrawingObject) {
     return (
@@ -541,10 +554,10 @@ export async function createThreeEditor(
       editor.isAuthoredText?.(object) ??
       Boolean(
         object.userData.drawType === 'text' &&
-          typeof object.userData.text === 'string' &&
-          !object.userData.nativeTextSourceHandle &&
-          !object.userData.dwgNativeSourceHandle &&
-          !object.userData.handle,
+        typeof object.userData.text === 'string' &&
+        !object.userData.nativeTextSourceHandle &&
+        !object.userData.dwgNativeSourceHandle &&
+        !object.userData.handle,
       )
     );
   }
@@ -560,13 +573,24 @@ export async function createThreeEditor(
   }
   function importedTextData(object: DrawingObject) {
     const cad = object.userData.cadText as Record<string, unknown> | undefined;
-    const geometry = (cad?.geometry || {}) as Record<string, unknown>;
+    const geometry = {
+      ...(cad?.geometry || {}),
+      ...object.userData.nativeTextPropertyEdits,
+    } as Record<string, unknown>;
+    if (object.userData.nativeTextFrame) {
+      geometry.height = object.userData.textSize;
+      geometry.attachment =
+        object.userData.nativeTextPropertyEdits?.attachment ?? geometry.attachment;
+    }
     const layout = cad?.layout as { lines?: { char?: string }[][] } | undefined;
     const layoutText = layout?.lines
       ?.map((line) => line.map((character) => character.char || '').join(''))
       .join('\n');
-    const displayText =
-      typeof cad?.displayText === 'string'
+    const rich = object.userData.richText as
+      { paragraphs?: { runs: { text: string }[] }[] } | undefined;
+    const displayText = rich?.paragraphs
+      ? rich.paragraphs.map((p) => p.runs.map((r) => r.text).join('')).join('\n')
+      : typeof cad?.displayText === 'string'
         ? cad.displayText
         : typeof layoutText === 'string'
           ? layoutText
@@ -623,7 +647,9 @@ export async function createThreeEditor(
           })),
           supported: row.supported !== false,
           reason:
-            row.supported === false || !row.editor ? 'properties.unsupportedTextProperty' : undefined,
+            row.supported === false || !row.editor
+              ? 'properties.unsupportedTextProperty'
+              : undefined,
         });
       }
       push({
@@ -685,7 +711,8 @@ export async function createThreeEditor(
       key: 'styleName',
       label: 'Style',
       value: String(
-        (object.userData.textStyle as Record<string, unknown> | undefined)?.fontName ||
+        object.userData.fontFamily ||
+          (object.userData.textStyle as Record<string, unknown> | undefined)?.fontName ||
           imported.geometry.fontName ||
           'Arial',
       ),
@@ -740,6 +767,71 @@ export async function createThreeEditor(
     }
     return rows;
   }
+  const editableSelection = () =>
+    !largeDisplay &&
+    !textInputActive &&
+    selectedObjects().every((object) => {
+      for (let node: Three.Object3D | null = object; node; node = node.parent)
+        if (node.userData.locked || node.userData.layerLocked || node.userData.cadDisplayOnly)
+          return false;
+      return true;
+    });
+  function canExplode() {
+    const targets = selectedObjects();
+    return (
+      editableSelection() && targets.length === 1 && structure.canExplodeDrawingObject(targets[0])
+    );
+  }
+  function blockTexts() {
+    const object = selectedObjects()[0],
+      path = object?.userData.cadInstancePath as string[] | undefined;
+    const grouped = object?.userData.drawType === 'drawing-group';
+    if (!grouped && !path?.length) return [];
+    const result: { id: string; text: string }[] = [];
+    editor.scene.traverse((child: DrawingObject) => {
+      if (!child.userData.cadText && child.userData.drawType !== 'text') return;
+      if (child.userData.cadDecoration) return;
+      let inside = false;
+      for (let parent = child.parent; parent; parent = parent.parent)
+        if (parent === object) inside = true;
+      if (grouped ? inside : child.userData.cadInstancePath?.[0] === path?.[0])
+        result.push({
+          id: child.uuid,
+          text: String(child.userData.text ?? child.userData.cadText?.displayText ?? child.name),
+        });
+    });
+    return result;
+  }
+  let exploding = false;
+  async function explodeSelection() {
+    if (exploding || !canExplode()) return;
+    exploding = true;
+    const object = selectedObjects()[0];
+    try {
+      editor.setTextBoundsEditMode?.(false);
+      if (object.userData.drawType === 'drawing-group')
+        editor.execute(new commands.GroupDrawingObjectsCommand(editor, [object], true));
+      else {
+        const parts = await structure.explodeDrawingText(object);
+        if (!object.parent || selectedObjects()[0] !== object)
+          throw new Error('Selection changed while preparing Explode.');
+        if (parts.length < 2) throw new Error('This text has no separate lines to explode.');
+        editor.execute(
+          new MultiCmdsCommand(editor, [
+            new RemoveObjectCommand(editor, object),
+            new commands.AddMultipleObjectsCommand(editor, parts),
+          ]),
+        );
+        editor.selectObjects(parts);
+      }
+      options.onMessage?.('Explode completed');
+    } catch (error) {
+      options.onMessage?.(error instanceof Error ? error.message : String(error));
+    } finally {
+      exploding = false;
+      scheduleSnapshot();
+    }
+  }
   function textCapability() {
     const targets = selectedObjects();
     if (targets.length !== 1) return null;
@@ -748,16 +840,20 @@ export async function createThreeEditor(
     const authored = isAuthoredTextObject(object);
     const imported = importedTextData(object);
     const mode = authored ? 'authored' : imported.type === 'MTEXT' ? 'mtext' : 'text';
-    const editable = editor.isEditableTextDrawingObject?.(object) ?? Boolean(object.userData.handle);
+    const editable =
+      editor.isEditableTextDrawingObject?.(object) ?? Boolean(object.userData.handle);
     const resizing = Boolean(editor.textBoundsEditMode);
     return {
       mode,
       format: authored ? 'rich' : imported.format,
       canResize:
-        editable && !largeDisplay && !textInputActive && (authored || mode === 'mtext'),
+        editable &&
+        !largeDisplay &&
+        !textInputActive &&
+        !canExplode() &&
+        (authored || mode === 'mtext'),
       resizing,
-      editableContents:
-        authored || (mode === 'mtext' && imported.format !== 'unsupported'),
+      editableContents: authored || (mode === 'mtext' && imported.format !== 'unsupported'),
       issues: imported.issues,
     } as const;
   }
@@ -1029,6 +1125,12 @@ export async function createThreeEditor(
       }));
     options.onSnapshot?.({
       readOnlyDisplay: Boolean(largeDisplay),
+      canExplode: canExplode(),
+      canGroup:
+        editableSelection() &&
+        new Set(selectedObjects().map((object) => object.userData.drawingEntityId || object.uuid))
+          .size > 1,
+      blockTexts: blockTexts(),
       layers: [...layers.values()],
       selection: selected,
       objectCount: largeDisplay?.sourceEntities || objects.length,
@@ -1077,10 +1179,7 @@ export async function createThreeEditor(
   });
   subscribe('selectionSetChanged', (value) => {
     const next = Array.isArray(value) ? (value as DrawingObject[]) : [];
-    if (
-      editor.textBoundsEditMode &&
-      (next.length !== 1 || next[0] !== selection[0])
-    )
+    if (editor.textBoundsEditMode && (next.length !== 1 || next[0] !== selection[0]))
       editor.setTextBoundsEditMode?.(false);
     selection = next;
     scheduleSnapshot();
@@ -1359,6 +1458,9 @@ export async function createThreeEditor(
       const decoded = bridge.decodeView(await bridge.unpackView(buffer));
       largeDisplay = decoded.manifest.largeDisplay;
       const root = await preparePacketRoot(decoded);
+      const fonts = (await loadRuntime())[9] as {
+        resolveDrawingFontStyle: (name: string) => Record<string, string> | null;
+      };
       const entities = new Map(
         decoded.manifest.scene.entities.map((entity) => [entity.id, entity]),
       );
@@ -1377,6 +1479,20 @@ export async function createThreeEditor(
         object.userData.drawingEntityId = entityId || object.uuid;
         object.userData.layer = layerNames.get(String(object.userData.cadLayerId)) || '0';
         object.userData.entityType = entity?.nativeType || entity?.geometry?.kind || object.type;
+        if (object.userData.cadText) {
+          const cad = object.userData.cadText,
+            geometry = cad.geometry;
+          object.userData.text = String(geometry.text || '');
+          Object.assign(
+            object.userData,
+            fonts.resolveDrawingFontStyle(String(cad.textStyle?.fontName || 'Arial')) || {
+              fontFamily: 'Arial',
+            },
+          );
+          object.userData.textSize = Number(geometry.height) || 2;
+          object.userData.textColor = propertyColor(object);
+          object.userData.odaDrawingRole = 'text';
+        }
         object.userData.cadInstancePath = entity?.instancePath || [];
         object.userData.handle = entity?.handle || entityId;
         object.userData.drawingDescriptor = {
@@ -1540,6 +1656,12 @@ export async function createThreeEditor(
       if (disposed) return false;
       const raw = input.trim();
       const upper = raw.toUpperCase();
+      if (['GROUP', 'G'].includes(upper)) return handle.action('GROUP');
+      if (['EXPLODE', 'X'].includes(upper)) return handle.action('EXPLODE');
+      if (['ZOOM PREVIOUS', 'ZP'].includes(upper)) {
+        editor.setView('previous');
+        return true;
+      }
       const snapOverride: Record<string, string> = {
         END: 'endpoint',
         MID: 'midpoint',
@@ -1905,6 +2027,19 @@ export async function createThreeEditor(
       )
         return false;
       const upper = action.toUpperCase();
+      if (upper === 'GROUP') {
+        if (!editableSelection() || selectedObjects().length < 2) return false;
+        editor.setDrawingMode('select');
+        editor.setDrawingEditMode(false);
+        editor.execute(new commands.GroupDrawingObjectsCommand(editor, selectedObjects()));
+        scheduleSnapshot();
+        return true;
+      }
+      if (upper === 'EXPLODE') {
+        if (!canExplode()) return false;
+        void explodeSelection();
+        return true;
+      }
       if (upper === 'RESIZE_TEXT') {
         if (largeDisplay) return false;
         try {
@@ -1945,6 +2080,10 @@ export async function createThreeEditor(
       }
       if (upper === 'CANCEL') {
         editor.signals.drawingCancelRequested.dispatch();
+        return true;
+      }
+      if (upper === 'BLOCK_TEXT') {
+        options.onAction?.('block-text');
         return true;
       }
       if (upper === 'PROPERTIES') {
@@ -2099,12 +2238,17 @@ export async function createThreeEditor(
       }
       editor.setDrawingStyle(style);
       scheduleSnapshot();
-    },    setTextBoundsEditMode(enabled) {
+    },
+    setTextBoundsEditMode(enabled) {
       if (largeDisplay) return;
       if (enabled && !textCapability()?.canResize)
         throw new Error('Resize is available only for one editable text box.');
       editor.setTextBoundsEditMode?.(enabled);
       scheduleSnapshot();
+    },
+    selectObject(id) {
+      const object = editor.scene.getObjectByProperty('uuid', id);
+      if (object) editor.selectObjects([object]);
     },
     async setSelectionProperty(key, value) {
       if (largeDisplay) return;

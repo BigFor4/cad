@@ -12,6 +12,7 @@ import { zh } from './zh';
 import { accountTranslations } from './account';
 import { libraryTranslations } from './library';
 import { jobTranslations } from './jobs';
+import { editorParityTranslations } from './editorParity';
 import { textRuntimeTranslations } from './textRuntime';
 
 export const locales = [
@@ -62,6 +63,8 @@ void i18n.use(initReactI18next).init({
       {
         translation: {
           ...translation,
+          ...editorParityTranslations.en,
+          ...editorParityTranslations[code],
           ...accountTranslations[code as LocaleCode],
           ...libraryTranslations[code],
           ...jobTranslations[code],

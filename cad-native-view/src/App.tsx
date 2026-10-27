@@ -8,6 +8,8 @@ import { Modal } from './components/Modal';
 import { ContextMenu, SnapContextMenu } from './components/ContextMenu';
 import { EditorSettings } from './components/EditorSettings';
 import { CommandPalette } from './components/CommandPalette';
+import { RibbonTools, type RibbonTab } from './components/RibbonTools';
+import { BlockTextPicker } from './components/BlockTextPicker';
 import { DrawingToolsMenu } from './components/DrawingToolsMenu';
 import { DraftingStatusControls } from './components/DraftingStatusControls';
 import { FileLibrary } from './components/FileLibrary';
@@ -40,7 +42,8 @@ function panelLimits() {
 }
 function defaultPanelWidth(kind: 'layers' | 'properties') {
   const { min, max } = panelLimits();
-  const preferred = typeof window !== 'undefined' && window.innerWidth <= 760 ? 204 : kind === 'layers' ? 236 : 244;
+  const preferred =
+    typeof window !== 'undefined' && window.innerWidth <= 760 ? 204 : kind === 'layers' ? 236 : 244;
   return Math.max(min, Math.min(max, preferred));
 }
 function storedPanelWidth(key: string, kind: 'layers' | 'properties') {
@@ -103,16 +106,19 @@ export default function App() {
   const [dirty, setDirty] = useAtom(dirtyAtom);
   const [panels, setPanels] = useAtom(panelAtom);
   const setHistory = useSetAtom(commandHistoryAtom);
-  const [layersWidth, setLayersWidth] = useState(() => storedPanelWidth(LAYERS_WIDTH_KEY, 'layers'));
+  const [layersWidth, setLayersWidth] = useState(() =>
+    storedPanelWidth(LAYERS_WIDTH_KEY, 'layers'),
+  );
   const [propertiesWidth, setPropertiesWidth] = useState(() =>
     storedPanelWidth(PROPERTIES_WIDTH_KEY, 'properties'),
   );
   const [message, setMessage] = useState('');
   const [service, setService] = useState<'checking' | 'online' | 'offline'>('checking');
+  const [ribbonTab, setRibbonTab] = useState<RibbonTab>('home');
   const [drawingColor, setDrawingColor] = useState('#ffffff');
-  const [modal, setModal] = useState<'export' | 'report' | 'palette' | 'help' | 'files' | null>(
-    null,
-  );
+  const [modal, setModal] = useState<
+    'export' | 'report' | 'palette' | 'help' | 'files' | 'block-text' | null
+  >(null);
   const [context, setContext] = useState<EditorPoint | null>(null);
   const [snapContext, setSnapContext] = useState<EditorPoint | null>(null);
   const [target, setTarget] = useState<NativeTargetFormat>('DXF');
@@ -124,11 +130,7 @@ export default function App() {
     setSnapContext(null);
   }, []);
   const limits = panelLimits();
-  const changePanelWidth = (
-    key: string,
-    setter: (width: number) => void,
-    value: number,
-  ) => {
+  const changePanelWidth = (key: string, setter: (width: number) => void, value: number) => {
     const next = Math.max(limits.min, Math.min(limits.max, Math.round(value)));
     setter(next);
     try {
@@ -620,117 +622,180 @@ export default function App() {
         </div>
       </header>
 
-      <nav className="drawing-toolbar" aria-label={t('workspace.tools')}>
-        <div className="toolbar-group history-group">
+      <div className="ribbon-tabs" role="tablist" aria-label={t('ribbon.tabs')}>
+        {(['home', 'view', 'manage', 'output', 'help'] as const).map((tab) => (
           <button
-            className="tool-button"
-            title={t('workspace.undo')}
-            aria-label={t('workspace.undo')}
-            disabled={busy || !snapshot.canUndo}
-            onClick={() => editor?.undo()}
+            key={tab}
+            id={'ribbon-tab-' + tab}
+            role="tab"
+            aria-selected={ribbonTab === tab}
+            aria-controls="ribbon-panel"
+            tabIndex={ribbonTab === tab ? 0 : -1}
+            onClick={() => setRibbonTab(tab)}
+            onKeyDown={(event) => {
+              const tabs = ['home', 'view', 'manage', 'output', 'help'] as const;
+              const delta = event.key === 'ArrowRight' ? 1 : event.key === 'ArrowLeft' ? -1 : 0;
+              if (delta) {
+                event.preventDefault();
+                const next = tabs[(tabs.indexOf(tab) + delta + tabs.length) % tabs.length];
+                setRibbonTab(next);
+                window.document.getElementById('ribbon-tab-' + next)?.focus();
+              }
+            }}
           >
-            <Icon name="undo" />
+            {t('ribbon.' + tab)}
           </button>
-          <button
-            className="tool-button"
-            title={t('workspace.redo')}
-            aria-label={t('workspace.redo')}
-            disabled={busy || !snapshot.canRedo}
-            onClick={() => editor?.redo()}
-          >
-            <Icon name="redo" />
-          </button>
-        </div>
-        <div className="toolbar-group">
-          <DrawingToolsMenu editor={editor} disabled={!document || busy} onCommand={runCommand} />
-        </div>
-        <div className="toolbar-group modify-group">
-          <label className="drawing-color-control" title="Drawing color">
-            <span>Color</span>
-            <input
-              type="color"
-              aria-label="Drawing color"
-              value={drawingColor}
-              disabled={!document || busy}
-              onChange={(event) => {
-                setDrawingColor(event.target.value);
-                editor?.setStyle({ lineColor: event.target.value });
-              }}
-            />
-          </label>
-          <button
-            className={`modify-tool-button ${snapshot.mode === 'trim' ? 'active' : ''}`}
-            type="button"
-            aria-pressed={snapshot.mode === 'trim'}
+        ))}
+      </div>
+      <div id="ribbon-panel" role="tabpanel" aria-labelledby={'ribbon-tab-' + ribbonTab}>
+        {ribbonTab === 'home' ? (
+          <nav className="drawing-toolbar" aria-label={t('workspace.tools')}>
+            <div className="toolbar-group history-group">
+              <button
+                className="tool-button"
+                title={t('workspace.undo')}
+                aria-label={t('workspace.undo')}
+                disabled={busy || !snapshot.canUndo}
+                onClick={() => editor?.undo()}
+              >
+                <Icon name="undo" />
+              </button>
+              <button
+                className="tool-button"
+                title={t('workspace.redo')}
+                aria-label={t('workspace.redo')}
+                disabled={busy || !snapshot.canRedo}
+                onClick={() => editor?.redo()}
+              >
+                <Icon name="redo" />
+              </button>
+            </div>
+            <div className="toolbar-group">
+              <DrawingToolsMenu
+                editor={editor}
+                disabled={!document || busy}
+                onCommand={runCommand}
+              />
+            </div>
+            <div className="toolbar-group modify-group">
+              <label className="drawing-color-control" title="Drawing color">
+                <span>Color</span>
+                <input
+                  type="color"
+                  aria-label="Drawing color"
+                  value={drawingColor}
+                  disabled={!document || busy}
+                  onChange={(event) => {
+                    setDrawingColor(event.target.value);
+                    editor?.setStyle({ lineColor: event.target.value });
+                  }}
+                />
+              </label>
+              <button
+                className={`modify-tool-button ${snapshot.mode === 'trim' ? 'active' : ''}`}
+                type="button"
+                aria-pressed={snapshot.mode === 'trim'}
+                disabled={!document || busy}
+                onClick={() => toggleModifyCommand('TRIM')}
+              >
+                TRIM
+              </button>
+              <button
+                className={`modify-tool-button ${offsetActive ? 'active' : ''}`}
+                type="button"
+                aria-pressed={offsetActive}
+                disabled={!document || busy}
+                onClick={() => toggleModifyCommand('OFFSET')}
+              >
+                OFFSET
+              </button>
+              <button
+                className={`modify-tool-button ${snapshot.mode === 'eraser' ? 'active' : ''}`}
+                type="button"
+                aria-pressed={snapshot.mode === 'eraser'}
+                disabled={!document || busy}
+                onClick={() => toggleModifyCommand('ERASER')}
+              >
+                ERASER
+              </button>
+              <button
+                className={`modify-tool-button ${snapshot.mode === 'select' ? 'active' : ''}`}
+                type="button"
+                aria-pressed={snapshot.mode === 'select'}
+                disabled={!document || busy}
+                onClick={() => runCommand('ESC')}
+              >
+                SELECT
+              </button>
+            </div>
+            <div className="toolbar-group">
+              <button
+                className="tool-button fit-button"
+                title={t('workspace.fit')}
+                aria-label={t('workspace.fit')}
+                disabled={!document || busy}
+                onClick={() => editor?.fit()}
+              >
+                <Icon name="fit" />
+                <span>{t('workspace.fitShort')}</span>
+              </button>
+            </div>
+            {snapshot.mode === 'eraser' && (
+              <label className="drawing-color-control">
+                {t('settings.eraserSize')}
+                <input
+                  aria-label={t('settings.eraserSize')}
+                  type="range"
+                  min={4}
+                  max={128}
+                  step={2}
+                  value={snapshot.drafting.eraserSize}
+                  onChange={(event) =>
+                    editor?.setSettings({ eraserSize: Number(event.target.value) })
+                  }
+                />
+                <output>{snapshot.drafting.eraserSize} px</output>
+              </label>
+            )}
+            <div className="toolbar-spacer" />
+            <div className="toolbar-group panel-switcher">
+              <button
+                className={`tool-button ${panels.layers ? 'active' : ''}`}
+                title={t('workspace.layersPanel')}
+                aria-label={t('workspace.layersPanel')}
+                aria-pressed={panels.layers}
+                disabled={!document || busy}
+                onClick={() => setPanels((value) => ({ ...value, layers: !value.layers }))}
+              >
+                <Icon name="layers" />
+              </button>
+              <button
+                className={`tool-button ${panels.properties ? 'active' : ''}`}
+                title={t('workspace.propertiesPanel')}
+                aria-label={t('workspace.propertiesPanel')}
+                aria-pressed={panels.properties}
+                disabled={!document || busy}
+                onClick={() => setPanels((value) => ({ ...value, properties: !value.properties }))}
+              >
+                <Icon name="properties" />
+              </button>
+            </div>
+          </nav>
+        ) : (
+          <RibbonTools
+            tab={ribbonTab}
+            snapshot={snapshot}
+            editor={editor}
             disabled={!document || busy}
-            onClick={() => toggleModifyCommand('TRIM')}
-          >
-            TRIM
-          </button>
-          <button
-            className={`modify-tool-button ${offsetActive ? 'active' : ''}`}
-            type="button"
-            aria-pressed={offsetActive}
-            disabled={!document || busy}
-            onClick={() => toggleModifyCommand('OFFSET')}
-          >
-            OFFSET
-          </button>
-          <button
-            className={`modify-tool-button ${snapshot.mode === 'eraser' ? 'active' : ''}`}
-            type="button"
-            aria-pressed={snapshot.mode === 'eraser'}
-            disabled={!document || busy}
-            onClick={() => toggleModifyCommand('ERASER')}
-          >
-            ERASER
-          </button>
-          <button
-            className={`modify-tool-button ${snapshot.mode === 'select' ? 'active' : ''}`}
-            type="button"
-            aria-pressed={snapshot.mode === 'select'}
-            disabled={!document || busy}
-            onClick={() => runCommand('ESC')}
-          >
-            SELECT
-          </button>
-        </div>
-        <div className="toolbar-group">
-          <button
-            className="tool-button fit-button"
-            title={t('workspace.fit')}
-            aria-label={t('workspace.fit')}
-            disabled={!document || busy}
-            onClick={() => editor?.fit()}
-          >
-            <Icon name="fit" />
-            <span>{t('workspace.fitShort')}</span>
-          </button>
-        </div>
-        <div className="toolbar-spacer" />
-        <div className="toolbar-group panel-switcher">
-          <button
-            className={`tool-button ${panels.layers ? 'active' : ''}`}
-            title={t('workspace.layersPanel')}
-            aria-label={t('workspace.layersPanel')}
-            aria-pressed={panels.layers}
-            disabled={!document || busy}
-            onClick={() => setPanels((value) => ({ ...value, layers: !value.layers }))}
-          >
-            <Icon name="layers" />
-          </button>
-          <button
-            className={`tool-button ${panels.properties ? 'active' : ''}`}
-            title={t('workspace.propertiesPanel')}
-            aria-label={t('workspace.propertiesPanel')}
-            aria-pressed={panels.properties}
-            disabled={!document || busy}
-            onClick={() => setPanels((value) => ({ ...value, properties: !value.properties }))}
-          >
-            <Icon name="properties" />
-          </button>
-        </div>
-      </nav>
+            onPanel={(panel) => setPanels((value) => ({ ...value, [panel]: !value[panel] }))}
+            onExport={(format) => {
+              if (format) setTarget(format);
+              setModal('export');
+            }}
+            onHelp={() => setModal('help')}
+          />
+        )}
+      </div>
 
       {error && (
         <div className="error-banner" role="alert">
@@ -904,15 +969,17 @@ export default function App() {
         <Modal
           wide={modal === 'files'}
           title={
-            modal === 'export'
-              ? t('workspace.export')
-              : modal === 'report'
-                ? t('report.title')
-                : modal === 'files'
-                  ? t('workspace.open')
-                  : modal === 'help'
-                    ? t('workspace.tools')
-                    : t('menu.commandPalette')
+            modal === 'block-text'
+              ? t('menu.blockText')
+              : modal === 'export'
+                ? t('workspace.export')
+                : modal === 'report'
+                  ? t('report.title')
+                  : modal === 'files'
+                    ? t('workspace.open')
+                    : modal === 'help'
+                      ? t('workspace.tools')
+                      : t('menu.commandPalette')
           }
           onClose={() => {
             if (!busy) setModal(null);
@@ -926,6 +993,16 @@ export default function App() {
               onChoose={(command) => {
                 setModal(null);
                 if (document) runCommand(command);
+              }}
+            />
+          )}
+          {modal === 'block-text' && (
+            <BlockTextPicker
+              snapshot={snapshot}
+              editor={editor}
+              onChoose={() => {
+                setModal(null);
+                setPanels((value) => ({ ...value, properties: true }));
               }}
             />
           )}
