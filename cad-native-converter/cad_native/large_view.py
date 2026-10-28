@@ -9,7 +9,7 @@ from pathlib import Path
 from .binary import DwgError
 from .geometry import IDENTITY,occurrences
 from .reader import read_drawing
-from .scene import primitive,linetype_resources
+from .scene import primitive,linetype_resources,extend_bounds
 from .svg import color
 from .view import write_view
 
@@ -71,12 +71,6 @@ def write_native(native,destination,progress=None,tile_limit=6000,tolerance=1.,c
     if state:
         step=state['step'];origin=state['origin'];tiles=state['tiles'];objects=state['objects'];offset=state['offset'];bounds=state['bounds'];serial=state['serial']
         cells={tuple(cell):tile for cell,tile in state['cells']};counts.update(state['counts']);unsupported.update(state['unsupported']);rendered=state['rendered'];resume_at=state['processed'];graph=state.get('graph',[])
-    def extend_bounds(box,points):
-        for p in points:
-            if box is None:box=[list(p),list(p)]
-            else:
-                for k in range(3):box[0][k]=min(box[0][k],p[k]);box[1][k]=max(box[1][k],p[k])
-        return box
     context=nullcontext(checkpoint.root/'work') if checkpoint else tempfile.TemporaryDirectory(prefix='cad-large-')
     with context as temporary,ExitStack() as handles:
         work=Path(temporary);work.mkdir(parents=True,exist_ok=True)
@@ -117,11 +111,11 @@ def write_native(native,destination,progress=None,tile_limit=6000,tolerance=1.,c
             if cell not in cells or tiles[cells[cell]]['count']>=tile_limit:
                 tile='tile-'+format(len(tiles),'04d')+'.cadview';cells[cell]=tile;tiles[tile]={'count':0,'bounds':None,'name':tile};streams[tile]=handles.enter_context((work/tile).open('w',encoding='utf8'))
                 if len(tiles)>2048:raise DwgError('LARGE_TILE_COUNT_LIMIT')
-            tile=cells[cell];meta=tiles[tile];meta['count']+=1;meta['bounds']=extend_bounds(meta['bounds'],points)
+            tile=cells[cell];meta=tiles[tile];meta['count']+=1;meta['bounds']=extend_bounds(meta['bounds'],box)
             streams[tile].write(json.dumps(entity,ensure_ascii=False,separators=(',',':'))+'\n')
             dirty_streams.add(tile)
             if not entry['visible']:return
-            rendered+=1;bounds=extend_bounds(bounds,points)
+            rendered+=1;bounds=extend_bounds(bounds,box)
             rgb=bytes.fromhex(color(entry['style'],False).lstrip('#'))
             fills=list(p['fills'])
             if p.get('displayMesh'):
@@ -168,14 +162,19 @@ def write_native(native,destination,progress=None,tile_limit=6000,tolerance=1.,c
         for key in list(batches):flush(key)
         binary.close()
         for l in layers:l['sourceEntityCount']=counts[l['id']]
+        from .text_overview import TextOverview,read_manifest
+        lettering=TextOverview(origin,layers,native['source'])
         for index,(name,meta) in enumerate(tiles.items()):
             if checkpoint and checkpoint.has(destination/name):
+                with (destination/name).open('rb') as packet:
+                    stored=read_manifest(packet)
+                    lettering.add_packet(stored)
                 if progress:progress('tile',index+1,len(tiles))
                 continue
             with (work/name).open(encoding='utf8') as stream:entities=[json.loads(line) for line in stream]
             scene={'source':{'name':native['source']['name'],'format':'DWG','largeDetailTile':name},'layers':layers,'entities':entities,
                 'units':native['units'],'issues':graph,'linetypes':linetypes,'display':native.get('display',{})}
-            write_view(scene,destination/name,tolerance=tolerance,compressed=True,static_snaps=False)
+            write_view(scene,destination/name,tolerance=tolerance,compressed=True,static_snaps=False,lettering=lettering)
             if checkpoint:checkpoint.capture([destination/name],'writing',index+1,len(tiles))
             if progress:progress('tile',index+1,len(tiles))
         metrics={'schemaVersion':'layer-metrics-0.1','units':native['units'],'layers':[{'layerId':l['id'],'name':l['name'],'sourceEntityCount':counts[l['id']],'complete':False,'totalLength3d':None} for l in layers],'unsupportedTypes':dict(unsupported),'complete':False}
@@ -184,6 +183,9 @@ def write_native(native,destination,progress=None,tile_limit=6000,tolerance=1.,c
             'objects':objects,'texts':[],'fonts':[],'metrics':metrics,'snapData':{'entities':[]},
             'largeDisplay':{'tiles':list(tiles.values()),'bounds':bounds,'sourceOccurrences':processed,'sourceEntities':sum(counts.values()),'renderedOccurrences':rendered,
                 'policy':'Full vector overview, text/detail loaded by visible region. Locked display; native editing and export from a partially loaded viewport are blocked.'},'complete':False,'autocadComparisonVerified':False}
+        lettering.write(destination/'text-overview.cadview')
+        manifest['largeDisplay']['textOverlay']='text-overview.cadview'
+        manifest['largeDisplay']['policy']='Persistent vector text independent of geometry detail residency. Locked display.'
         metadata=json.dumps(manifest,separators=(',',':'),ensure_ascii=False,allow_nan=False).encode();size=12+(len(metadata)+3)//4*4+offset
         if len(metadata)>96*1024*1024 or size>512*1024*1024:raise DwgError('LARGE_OVERVIEW_EXPANSION_LIMIT')
         with (destination/'view.cadview').open('wb') as target:

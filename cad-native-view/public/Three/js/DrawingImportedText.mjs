@@ -8,6 +8,7 @@ export function resolveImportedTextDescriptor(object, native = null) {
  if(cad?.geometry && !data.nativeTextSourceHandle){
   const g=cad.geometry,type=g.kind,defaults={...data,widthFactor:Number(g.widthFactor ?? (g.kind==='MTEXT'?1:cad.textStyle?.widthFactor))||1,textSize:g.height || data.textSize,textAlign:['left','center','right'][(Number(g.attachment || 1)-1)%3]}
   const raw=String(g.text || ''),parsed=type==='MTEXT'?parseNativeMText(raw,defaults):{doc:plainRichText(cad.displayText ?? raw,defaults),reason:null}
+  if(data.color)for(const p of parsed.doc.paragraphs)for(const run of p.runs)run.color=data.color;
   return {sourceHandle:String(data.cadEntityId || data.handle || cad.id),entityType:type,text:richTextValue(parsed.doc),raw,
    style:{...defaults,richText:parsed.doc,nativeTextContents:raw,nativeTextWrapping:type==='MTEXT',nativeTextUnsupported:parsed.reason,
     nativeTextWidthFactor:1,nativeTextPropertyEdits:{attachment:g.attachment || 1,lineSpacingFactor:g.lineSpacingFactor || 1,...data.nativeTextPropertyEdits}},bounds:data.textBounds}

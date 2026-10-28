@@ -29,6 +29,7 @@ ARTIFACTS = {'drawing.json': 'application/json', 'layers.json': 'application/jso
              'report.json': 'application/json', 'preview.svg': 'image/svg+xml'}
 ARTIFACTS.update({'output.svg':'image/svg+xml','output.dxf':'image/vnd.dxf','view.cadview':'application/octet-stream','metrics.json':'application/json'})
 ARTIFACTS['output.pdf']='application/pdf'
+ARTIFACTS['text-overview.cadview']='application/octet-stream'
 JOB_ID = re.compile(r'^[0-9a-f]{32}$')
 ROOT = Path(__file__).resolve().parents[1]
 DOCS = {

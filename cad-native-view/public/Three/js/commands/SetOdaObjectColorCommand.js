@@ -13,7 +13,7 @@ class SetOdaObjectColorCommand extends Command {
 		this.oldColor = this.oldColors[0];
 		this.newColor = color;
         this.appearance=[];
-        for(const root of this.objects)root.traverse(object=>this.appearance.push({object,material:object.material,fields:Object.fromEntries(['color','lineColor','textColor'].map(k=>[k,object.userData[k]]))}));
+        for(const root of this.objects)root.traverse(object=>this.appearance.push({object,material:object.material,fields:Object.fromEntries(['color','lineColor','textColor','opacity','textOpacity','richText'].map(k=>[k,object.userData[k]]))}));
 	}
 
 	apply(color) {

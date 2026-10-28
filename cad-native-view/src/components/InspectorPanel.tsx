@@ -1,3 +1,5 @@
+import { ColorPicker } from './ColorPicker';
+import { colorWithAlpha } from '../lib/color';
 import { useRef, useState, type ChangeEvent, type FocusEvent, type KeyboardEvent } from 'react';
 import type { DrawingDocument } from '../state/workspace';
 import type { EditorProperty, EditorSnapshot, ThreeEditorHandle } from '../types/editor';
@@ -242,13 +244,12 @@ export function InspectorPanel({
 
     if (property.kind === 'color') {
       return (
-        <input
-          type="color"
-          aria-label={propertyLabel(property)}
+        <ColorPicker
+          label={propertyLabel(property)}
           value={rawValue === '*VARIES*' ? '#ffffff' : rawValue}
+          alpha={Number(snapshot.properties.find((p) => p.key === 'opacity')?.value ?? 100) / 100}
           disabled={busy}
-          onChange={(event) => void updateProperty(property, event.target.value)}
-          onKeyDown={(event) => event.stopPropagation()}
+          onChange={(color, alpha) => void updateProperty(property, colorWithAlpha(color, alpha))}
         />
       );
     }

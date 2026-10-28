@@ -169,12 +169,16 @@ test('paint closed regions and edges, keyboard undo/redo, save and reload, compa
       });
       return n;
     });
-  await page.getByLabel('Drawing color', { exact: true }).fill('#3366ff');
+  await page.getByRole('button',{name:'Drawing color',exact:true}).click();
+  await page.getByLabel('Drawing color hex',{exact:true}).fill('#3366ff');
+  await page.getByLabel('Drawing color alpha',{exact:true}).fill('42');
+  await page.getByRole('button',{name:'Apply color',exact:true}).click();
   await page.getByRole('button', { name: 'Paint / solid fill', exact: true }).click();
   await page.mouse.move(pixels.center.x, pixels.center.y);
   await expect(page.locator('.cad-paint-cursor')).toBeVisible();
   await page.mouse.click(pixels.center.x, pixels.center.y);
   await expect.poll(fills).toBe(1);
+  expect(await page.evaluate(()=>{let alpha;window.qaRuntime.scene.traverse(o=>{if(o.userData.drawType==='fill')alpha=o.material.opacity});return alpha})).toBeCloseTo(.42,2);
   await page.getByLabel('CAD command', { exact: true }).focus();
   await page.keyboard.press('Control+z');
   await expect.poll(fills).toBe(0);
@@ -224,4 +228,63 @@ test('paint closed regions and edges, keyboard undo/redo, save and reload, compa
   await expect(page).toHaveURL(/\/viewer\/[a-f0-9]{32}$/);
   await expect(page.locator('.document-tab')).toContainText('ecs-text-fixture.dwg');
   await expect.poll(fills).toBe(1);
+  const edgePoint=await page.evaluate(async()=>{const T=(await window.__cadNativeRuntime)[0];let edge;window.qaRuntime.scene.traverse(o=>{if(o.userData.handle==='S0')edge=o});window.qaEdge=edge;const p=new T.Box3().setFromObject(edge).getCenter(new T.Vector3()).project(window.qaRuntime.camera),r=document.querySelector('#viewport').getBoundingClientRect();return{x:r.x+(p.x+1)*r.width/2,y:r.y+(1-p.y)*r.height/2}});
+  await page.mouse.click(edgePoint.x,edgePoint.y);
+  await page.getByRole('button',{name:'Properties panel',exact:true}).click();
+  await page.getByRole('button',{name:'Color',exact:true}).click();
+  await page.getByLabel('Color hex',{exact:true}).fill('#ed4d88');await page.getByLabel('Color alpha',{exact:true}).fill('25');await page.getByRole('button',{name:'Apply color',exact:true}).click();
+  await expect.poll(()=>page.evaluate(()=>window.qaEdge.material.color.getHex())).toBe(0xed4d88);
+  expect(await page.evaluate(()=>window.qaEdge.material.opacity)).toBeCloseTo(.25,2);
+  await page.getByLabel('CAD command',{exact:true}).focus();await page.keyboard.press('Control+z');await expect.poll(()=>page.evaluate(()=>window.qaEdge.material.color.getHex())).toBe(0x3366ff);
+  await page.keyboard.press('Control+y');await page.keyboard.press('Control+s');await expect.poll(()=>revision).toBe(2);
+  await page.reload();await expect.poll(()=>page.evaluate(()=>{let alpha;window.qaRuntime?.scene.traverse(o=>{if(o.userData.handle==='S0')alpha=o.material.opacity});return alpha})).toBeCloseTo(.25,2);
+});
+
+test('inline font and color edits are committed by cloud Save and survive two reloads', async ({page},info)=>{
+ savedState=null;revision=0;
+ const output=info.outputPath('text-save.cadview');execFileSync(process.env.CAD_TEST_PYTHON||'python',['-X','utf8','-c','import json,sys;from cad_native.view import write_view;write_view(json.load(open(sys.argv[1])),sys.argv[2],compressed=True)',resolve('../cad-native-converter/tests/fixtures/paint-workspace.json'),output],{cwd:resolve('../cad-native-converter')});
+ await openTextFixture(page,await readFile(output));
+ await page.getByRole('button',{name:'Draw',exact:true}).click();await page.getByRole('menuitem',{name:'Text',exact:true}).click();
+ await page.mouse.move(350,400);await page.mouse.down();await page.mouse.move(900,580,{steps:8});await page.mouse.up();
+ const text=page.locator('.oda-rich-text-content');await expect(text).toBeVisible();await text.focus();await page.keyboard.insertText('Aa Việt 123');await text.press('Control+a');
+ await page.getByLabel('Selected text size',{exact:true}).fill('80');
+ await page.getByLabel('Selected text font',{exact:true}).selectOption('Dancing Script',{force:true});
+ await page.getByLabel('Selected text color',{exact:true}).fill('#f57c00');
+ await page.locator('.app-header').getByRole('button',{name:'Save',exact:true}).click();
+ await expect.poll(()=>revision).toBe(1);await expect(text).toHaveCount(0);await page.reload();await expect(page.locator('.document-tab')).toContainText('ecs-text-fixture.dwg');
+ const inspect=()=>page.evaluate(()=>{if(!window.qaRuntime)return null;let found;window.qaRuntime.scene.traverse(o=>{if(o.userData.odaEditorCreated&&o.userData.drawType==='text'&&o.userData.text?.startsWith('Aa Việt'))found=o});return found?{text:found.userData.text,font:found.userData.richText.paragraphs[0].runs[0].fontFamily,color:found.userData.richText.paragraphs[0].runs[0].color,children:found.children.length}:null});
+ await expect.poll(inspect).toMatchObject({text:'Aa Việt 123',font:'Dancing Script',color:'#f57c00'});
+ expect((await inspect())?.children).toBeGreaterThan(0);
+ const point=await page.evaluate(async()=>{const T=(await window.__cadNativeRuntime)[0];let root,glyph;window.qaRuntime.scene.traverse(o=>{if(o.userData.odaEditorCreated&&o.userData.text==='Aa Việt 123')root=o});root.traverse(o=>{if(!glyph&&o.isMesh&&!o.userData.textBoxFrame&&o.geometry?.attributes.position?.count>=3)glyph=o});const a=glyph.geometry.attributes.position,index=glyph.geometry.index,p=new T.Vector3();for(let i=0;i<3;i++)p.add(new T.Vector3().fromBufferAttribute(a,index?index.getX(i):i));p.divideScalar(3);glyph.localToWorld(p);p.project(window.qaRuntime.camera);const r=document.querySelector('#viewport').getBoundingClientRect();return{x:r.x+(p.x+1)*r.width/2,y:r.y+(1-p.y)*r.height/2}});
+ await page.mouse.dblclick(point.x,point.y);await expect(text).toBeVisible();await text.focus();await text.press('Control+a');await page.keyboard.insertText('Aa Việt đã sửa');
+ await page.locator('.app-header').getByRole('button',{name:'Save',exact:true}).click();await expect.poll(()=>revision).toBe(2);await page.reload();await expect.poll(inspect).toMatchObject({text:'Aa Việt đã sửa',font:'Dancing Script',color:'#f57c00'});
+ await page.screenshot({path:info.outputPath('inline-text-saved-reloaded.png')});
+});
+
+test('bucket previews and fills only the connected sector of an actual ECS circle',async({page},info)=>{
+ savedState=null;revision=0;
+ const output=info.outputPath('ecs-circle.cadview');execFileSync(process.env.CAD_TEST_PYTHON||'python',['-X','utf8','-c','import json,sys;from cad_native.view import write_view;write_view(json.load(open(sys.argv[1])),sys.argv[2],compressed=True)',resolve('../cad-native-converter/tests/fixtures/ecs-fill-circle.json'),output],{cwd:resolve('../cad-native-converter')});
+ await openTextFixture(page,await readFile(output));
+ const circle=await page.evaluate(async()=>{const T=(await window.__cadNativeRuntime)[0];let ring;window.qaRuntime.scene.traverse(o=>{if(o.userData.entityType==='CIRCLE'&&o.geometry)ring=o});const box=new T.Box3().setFromObject(ring),c=box.getCenter(new T.Vector3()),r=(box.max.x-box.min.x)/2,p=c.clone().add(new T.Vector3(r*.5,0,r*.2));p.project(window.qaRuntime.camera);const rect=document.querySelector('#viewport').getBoundingClientRect();return{x:rect.x+(p.x+1)*rect.width/2,y:rect.y+(1-p.y)*rect.height/2,r};});
+ await page.getByRole('button',{name:'Drawing color',exact:true}).click();await page.getByLabel('Drawing color hex',{exact:true}).fill('#36c9b4');await page.getByLabel('Drawing color alpha',{exact:true}).fill('60');await page.getByRole('button',{name:'Apply color',exact:true}).click();
+ await page.getByRole('button',{name:'Paint / solid fill',exact:true}).click();
+ const before=await page.evaluate(()=>window.qaRuntime.history.undos.length);
+ await page.mouse.move(circle.x,circle.y);await expect.poll(()=>page.evaluate(()=>{let n=0;window.qaRuntime.scene.traverse(o=>{if(o.userData.cadPaintPreview)n++});return n})).toBe(1);
+ expect(await page.evaluate(()=>window.qaRuntime.history.undos.length)).toBe(before);
+ await page.screenshot({path:info.outputPath('ecs-circle-fill-preview.png')});await page.mouse.click(circle.x,circle.y);
+ const fill=()=>page.evaluate(()=>{let result;window.qaRuntime.scene.traverse(o=>{if(o.userData.drawType==='fill'){const p=o.geometry.attributes.position;let area=0;for(let i=0;i<p.count;i+=3)area+=Math.abs((p.getX(i+1)-p.getX(i))*(p.getZ(i+2)-p.getZ(i))-(p.getZ(i+1)-p.getZ(i))*(p.getX(i+2)-p.getX(i)))/2;result={area,alpha:o.material.opacity,color:o.material.color.getHex()}}});return result});
+ await expect.poll(fill).not.toBeUndefined();const result=await fill();expect(result.area).toBeGreaterThan(0);expect(result.area).toBeLessThan(Math.PI*circle.r*circle.r*.6);expect(result.alpha).toBeCloseTo(.6,2);expect(result.color).toBe(0x36c9b4);
+ await page.mouse.move(1400,40);await page.screenshot({path:info.outputPath('ecs-circle-sector-filled.png')});
+});
+
+test('actual native TEXT accepts mixed fonts and color and saves its MTEXT replacement',async({page},info)=>{
+ savedState=null;revision=0;
+ const output=info.outputPath('native-text.cadview');execFileSync(process.env.CAD_TEST_PYTHON||'python',['-X','utf8','-c','import json,sys;from cad_native.view import write_view;write_view(json.load(open(sys.argv[1])),sys.argv[2],compressed=True)',resolve('../cad-native-converter/tests/fixtures/ecs-native-text.json'),output],{cwd:resolve('../cad-native-converter')});
+ await openTextFixture(page,await readFile(output));
+ const point=await page.evaluate(async()=>{const T=(await window.__cadNativeRuntime)[0];let glyph;window.qaRuntime.scene.traverse(o=>{if(!glyph&&o.userData.cadTextVector&&o.geometry?.attributes.position?.count>=3)glyph=o});const a=glyph.geometry.attributes.position,index=glyph.geometry.index,p=new T.Vector3();for(let i=0;i<3;i++)p.add(new T.Vector3().fromBufferAttribute(a,index?index.getX(i):i));p.divideScalar(3);glyph.localToWorld(p);p.project(window.qaRuntime.camera);const r=document.querySelector('#viewport').getBoundingClientRect();return{x:r.x+(p.x+1)*r.width/2,y:r.y+(1-p.y)*r.height/2}});
+ await page.mouse.dblclick(point.x,point.y);const text=page.locator('.oda-rich-text-content');await expect(text).toBeVisible();const original=await text.innerText();await text.focus();await text.press('Control+Home');for(let i=0;i<5;i++)await page.keyboard.press('Shift+ArrowRight');
+ await page.getByLabel('Selected text font',{exact:true}).selectOption('Dancing Script',{force:true});await page.getByLabel('Selected text color',{exact:true}).fill('#ff8a32');
+ await page.locator('.app-header').getByRole('button',{name:'Save',exact:true}).click();await expect.poll(()=>revision).toBe(1);await expect(text).toHaveCount(0);await page.reload();
+ await expect.poll(()=>page.evaluate(()=>{let result;window.qaRuntime?.scene.traverse(o=>{if(o.userData.nativeTextPromotedToMText)result={text:o.userData.text,type:o.userData.entityType,fonts:[...new Set(o.userData.richText.paragraphs.flatMap(p=>p.runs.map(r=>r.fontFamily)))],colors:o.userData.richText.paragraphs.flatMap(p=>p.runs.map(r=>r.color))}});return result})).toMatchObject({text:original,type:'MTEXT',fonts:expect.arrayContaining(['Dancing Script']),colors:expect.arrayContaining(['#ff8a32'])});
+ await page.screenshot({path:info.outputPath('native-text-mixed-style-saved.png')});
 });

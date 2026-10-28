@@ -27,6 +27,9 @@ interface Signal {
   dispatch: (...args: unknown[]) => void;
 }
 interface LegacyEditor {
+  getCadDisplayPickCandidates?: (rect: {minX:number;minY:number;maxX:number;maxY:number}, camera: Three.Camera, exact: boolean) => Three.Object3D[];
+  highlightCadDisplaySelection?: (objects: Three.Object3D[]) => void;
+  commitTextInput?: () => Promise<boolean>;
   translate?: (key: string) => string;
   refreshTextTranslations?: () => void;
   scene: Three.Scene;
@@ -135,6 +138,7 @@ interface NativeLayer {
 interface NativeDecoded {
   manifest: {
     largeDisplay?: {
+      textOverlay?: string;
       tiles: { name: string; count: number; bounds: number[][]; expandedBytes?: number }[];
       sourceEntities: number;
     };
@@ -214,6 +218,8 @@ function loadRuntime(): Promise<unknown[]> {
 function disposeObjects(root: Three.Object3D) {
   const resources = new Set<{ dispose: () => void }>();
   root.traverse((node: DrawingObject) => {
+    if ((node as Three.InstancedMesh).isInstancedMesh)
+      resources.add(node as Three.InstancedMesh);
     if (node.geometry) resources.add(node.geometry);
     if (node.userData.cadGlyphOutline) resources.add(node.userData.cadGlyphOutline);
     for (const material of Array.isArray(node.material) ? node.material : [node.material]) {
@@ -475,18 +481,11 @@ export async function createThreeEditor(
   }
   function selectedObjects() {
     const objects = selection.length ? selection : editor.selected ? [editor.selected] : [];
-    return objects.filter(
-      (object) =>
-        !objects.some(
-          (parent) =>
-            parent !== object &&
-            (() => {
-              for (let node = object.parent; node; node = node.parent)
-                if (node === parent) return true;
-              return false;
-            })(),
-        ),
-    );
+    const selected = new Set(objects);
+    return objects.filter(object => {
+      for(let node=object.parent;node;node=node.parent) if(selected.has(node)) return false;
+      return true;
+    });
   }
   function visibleContext() {
     return {
@@ -888,17 +887,25 @@ export async function createThreeEditor(
     const targets = selectedObjects();
     const object = targets[0];
     if (!object) return [];
+    const positions=new Map<DrawingObject,Three.Vector3>();
+    const names=new Map(layerDefinitions.map(layer=>[layer.id,layer.name]));
     const getPropertyValue = (target: DrawingObject, key: string) => {
-      const position = propertyPosition(target);
       const material = Array.isArray(target.material) ? target.material[0] : target.material;
       if (key === 'layer')
-        return layerDefinitions.find((l) => l.id === layerId(target))?.name || layerId(target);
+        return names.get(layerId(target)) || layerId(target);
       if (key === 'color') return propertyColor(target);
-      if (key === 'positionX') return position.x;
-      if (key === 'positionY') return position.y;
-      if (key === 'elevation') return position.z;
+      if (key === 'positionX'||key === 'positionY'||key === 'elevation') {
+        let position=positions.get(target);if(!position){position=propertyPosition(target);positions.set(target,position);}
+        return key==='positionX'?position.x:key==='positionY'?position.y:position.z;
+      }
       if (key === 'rotation') return (target.rotation.y * 180) / Math.PI;
-      if (key === 'opacity') return Math.round((material?.opacity ?? 1) * 100);
+      if (key === 'opacity')
+        return Math.round(
+          Number(
+            target.userData.textOpacity ??
+              Number(target.userData.opacity ?? material?.opacity ?? 1) * 100,
+          ),
+        );
       return '';
     };
     const aggregateProperty = (key: string) => {
@@ -981,7 +988,7 @@ export async function createThreeEditor(
       },
     ];
     if (targets.length === 1) properties.push(...textRows(object));
-    return properties;
+    return largeDisplay ? properties.map(property => ({...property, editable:false})) : properties;
   }
   function nativeDescriptor(entity: NativeEntity | undefined, object: DrawingObject) {
     const raw = entity?.geometry;
@@ -1283,6 +1290,35 @@ export async function createThreeEditor(
   const loadingTiles = new Set<string>();
   const tileBytes = new Map<string, number>();
   let wantedTiles = new Set<string>();
+  let persistentText: Three.Group | undefined;
+  editor.getCadDisplayPickCandidates = (rect, camera, exact) => persistentText?.userData.cadTextSelection?.query(rect,camera,exact) || [];
+  editor.highlightCadDisplaySelection = (objects) => persistentText?.userData.cadTextSelection?.highlight(objects);
+  let textOverlayPending: Promise<void> | undefined;
+  async function ensureTextOverlay() {
+    if (!largeDisplay?.textOverlay || persistentText || !tileLoader) return;
+    if (textOverlayPending) return textOverlayPending;
+    const controller = tileController;
+    const name = largeDisplay.textOverlay;
+    textOverlayPending = (async () => {
+      const data = await tileLoader!(name, controller.signal);
+      if (controller.signal.aborted) return;
+      const root = await preparePacketRoot(bridge.decodeView(await bridge.unpackView(data)));
+      if (controller.signal.aborted || disposed) { disposeObjects(root); return; }
+      root.traverse((object) => {
+        if (object.userData.cadPersistentText)
+          object.visible = layerVisibility.get(String(object.userData.cadLayerId)) ?? true;
+      });
+      root.applyMatrix4(cadToEditor);
+      root.userData.locked = true;
+      persistentText = root;
+      for (const detail of loadedTiles.values()) detail.traverse((object) => {
+        if (object.userData.cadText) object.visible = false;
+      });
+      editor.addObject(root);
+      editor.signals.sceneGraphChanged.dispatch();
+    })();
+    try { await textOverlayPending; } finally { textOverlayPending = undefined; }
+  }
   async function preparePacketRoot(decoded: NativeDecoded): Promise<Three.Group> {
     const fontModule = (await loadRuntime())[9] as {
       resolveDrawingFontFamily: (family: string) => string;
@@ -1352,13 +1388,25 @@ export async function createThreeEditor(
   let refreshingTiles = false;
   let refreshTilesAgain = false;
   async function refreshTiles() {
-    if (refreshingTiles) { refreshTilesAgain = true; return; }
+    if (refreshingTiles) {
+      refreshTilesAgain = true;
+      return;
+    }
     refreshingTiles = true;
-    try { await refreshTilesPass(); }
-    finally { refreshingTiles = false; if (refreshTilesAgain) { refreshTilesAgain = false; scheduleTiles(); } }
+    try {
+      await refreshTilesPass();
+    } finally {
+      refreshingTiles = false;
+      if (refreshTilesAgain) {
+        refreshTilesAgain = false;
+        scheduleTiles();
+      }
+    }
   }
   async function refreshTilesPass() {
     if (!largeDisplay || !tileLoader || !importedRoot || disposed) return;
+    try { await ensureTextOverlay(); }
+    catch (error) { if (!tileController.signal.aborted) options.onMessage?.(String(error)); }
     const controller = tileController;
     const viewRevision = tileViewRevision;
     editor.camera.updateMatrixWorld();
@@ -1411,14 +1459,26 @@ export async function createThreeEditor(
         const data = await tileLoader(tile.name, controller.signal);
         if (controller.signal.aborted) return;
         if (viewRevision !== tileViewRevision) break;
-        const compressed = data.byteLength >= 12 && new TextDecoder().decode(new Uint8Array(data, 0, 8)) === 'CADVIEWZ';
+        const compressed =
+          data.byteLength >= 12 &&
+          new TextDecoder().decode(new Uint8Array(data, 0, 8)) === 'CADVIEWZ';
         const expandedBytes = compressed ? new DataView(data).getUint32(8, true) : data.byteLength;
         tileBytes.set(tile.name, expandedBytes);
-        const retainedBytes = [...loadedTiles.keys()].reduce((sum, name) => sum + (tileBytes.get(name) || 0), 0);
+        const retainedBytes = [...loadedTiles.keys()].reduce(
+          (sum, name) => sum + (tileBytes.get(name) || 0),
+          0,
+        );
         if (retainedBytes + expandedBytes > DETAIL_BYTE_BUDGET) continue;
         const decoded = bridge.decodeView(await bridge.unpackView(data));
+        // Lettering has its own permanent, shared-glyph packet. Geometry tile
+        // eviction must never remove it or draw duplicate glyphs over it.
+        if (persistentText) decoded.manifest.texts = [];
         const root = await preparePacketRoot(decoded);
-        if (controller.signal.aborted || viewRevision !== tileViewRevision || !wantedTiles.has(tile.name)) {
+        if (
+          controller.signal.aborted ||
+          viewRevision !== tileViewRevision ||
+          !wantedTiles.has(tile.name)
+        ) {
           disposeObjects(root);
           break;
         }
@@ -1444,7 +1504,11 @@ export async function createThreeEditor(
         root.applyMatrix4(cadToEditor);
         root.updateMatrixWorld(true);
         root.traverse((object: DrawingObject) => {
-          if (object.geometry) object.userData.cadPropertyInitialWorld = object.matrixWorld.clone();
+          if (object.geometry) {
+            object.userData.cadPropertyInitialWorld = object.matrixWorld.clone();
+            const entity=entities.get(String(object.userData.cadEntityId));
+            if(entity){object.userData.drawingDescriptor=nativeDescriptor(entity,object);object.userData.cadAllowAnalyticSnaps=Boolean(object.userData.drawingDescriptor.geometry);}
+          }
         });
         loadedTiles.set(tile.name, root);
         editor.addObject(root);
@@ -1466,6 +1530,12 @@ export async function createThreeEditor(
 
   const handle: ThreeEditorHandle = {
     selectLayerNode(id) {
+      if(largeDisplay && layerDefinitions.some(layer=>layer.id===id)) {
+        const sources:Three.Object3D[]=[];
+        editor.scene.traverse(object=>{if(object.userData.cadLayerId===id && isVisible(object) && (object.userData.cadPersistentText || object.userData.cadTileId || object.userData.cadDisplayOnly && !object.userData.cadSelectionOnly && (object as DrawingObject).geometry)) sources.push(object);});
+        editor.selectObjects(sources);
+        return;
+      }
       const matches = nodeObjects(id);
       if (matches.length) {
         editor.selectObjects(matches);
@@ -1507,6 +1577,9 @@ export async function createThreeEditor(
       tileController.abort();
       tileController = new AbortController();
       loadedTiles.clear();
+      if (persistentText) { editor.removeObject(persistentText); disposeObjects(persistentText); }
+      persistentText = undefined;
+      textOverlayPending = undefined;
       tileBytes.clear();
       loadingTiles.clear();
       largeDisplay = undefined;
@@ -1670,6 +1743,9 @@ export async function createThreeEditor(
       } finally {
         loading = false;
       }
+    },
+    async commitTextEdit() {
+      return (await editor.commitTextInput?.()) ?? true;
     },
     captureWorkspace() {
       if (largeDisplay) throw new Error('This large drawing is read-only.');
@@ -2079,6 +2155,10 @@ export async function createThreeEditor(
       if (!loading) options.onDirty?.();
       scheduleSnapshot();
       if (largeDisplay)
+        persistentText?.traverse((object) => {
+          if (object.userData.cadLayerId === id) object.visible = visible;
+        });
+      if (largeDisplay)
         importedRoot?.traverse((object) => {
           if (object.userData.cadLayerId === id && object.userData.cadTileId)
             object.visible = visible && !loadedTiles.has(object.userData.cadTileId);
@@ -2313,7 +2393,9 @@ export async function createThreeEditor(
       const normalized = {
         ...style,
         color: style.color ?? style.lineColor ?? style.textColor,
-        opacity: style.opacity ?? style.textOpacity,
+        opacity:
+          style.opacity ??
+          (style.textOpacity === undefined ? undefined : Number(style.textOpacity) / 100),
       };
       if (textInputActive) {
         const apply = (
@@ -2327,13 +2409,30 @@ export async function createThreeEditor(
           editor.signals.drawingAppearanceChanged.dispatch(object, normalized);
       }
       if (normalized.color) {
-        paint.setColor(String(normalized.color));
-        if (!textInputActive && !editor.drawingEditMode && selectedObjects().length)
+        paint.setColor(
+          String(normalized.color) +
+            (normalized.opacity !== undefined
+              ? Math.round(Math.max(0, Math.min(1, Number(normalized.opacity))) * 255)
+                  .toString(16)
+                  .padStart(2, '0')
+              : ''),
+        );
+        if (
+          mode !== 'paint' &&
+          !textInputActive &&
+          !editor.drawingEditMode &&
+          selectedObjects().length
+        )
           editor.execute(
             new commands.SetOdaObjectColorCommand(
               editor,
               selectedObjects(),
-              String(normalized.color),
+              String(normalized.color) +
+                (normalized.opacity !== undefined
+                  ? Math.round(Math.max(0, Math.min(1, Number(normalized.opacity))) * 255)
+                      .toString(16)
+                      .padStart(2, '0')
+                  : ''),
             ),
           );
       }
@@ -2464,6 +2563,13 @@ export async function createThreeEditor(
         } else if (key === 'opacity') {
           if (!Number.isFinite(Number(value))) throw new RangeError('Enter a finite opacity.');
           const opacity = Math.max(0, Math.min(100, Number(value))) / 100;
+          changes.push(
+            new commands.SetValueCommand(editor, object, 'userData', {
+              ...object.userData,
+              opacity,
+              textOpacity: opacity * 100,
+            }),
+          );
           object.traverse((child: DrawingObject) => {
             for (const material of Array.isArray(child.material)
               ? child.material

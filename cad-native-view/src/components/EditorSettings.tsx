@@ -1,3 +1,4 @@
+import { ColorPicker } from './ColorPicker';
 import { useState } from 'react';
 import { useTranslation } from '../i18n';
 import type { EditorDraftingSettings, EditorSnapshot, SnapMode, ThreeEditorHandle } from '../types/editor';
@@ -44,8 +45,8 @@ export function EditorSettings({ snapshot, editor, disabled = false }: { snapsho
         <button className="text-link" type="button" onClick={() => editor?.action('ARC_CONTINUE')}>{t('settings.arcContinue')}</button>
         <div className="settings-section-title">{t('settings.style')}</div>
         <div className="drawing-style-fields">
-          <label>{t('properties.lineColor')}<input type="color" value={style.lineColor} onChange={(event) => appearance({ lineColor: event.target.value })} /></label>
-          <label>{t('properties.textColor')}<input type="color" value={style.textColor} onChange={(event) => appearance({ textColor: event.target.value })} /></label>
+          <label>{t('properties.lineColor')}<ColorPicker label={t('properties.lineColor')} value={style.lineColor} alpha={style.textOpacity/100} onChange={(color,alpha)=>{appearance({lineColor:color,textOpacity:alpha*100});editor?.setStyle({opacity:alpha});}} /></label>
+          <label>{t('properties.textColor')}<ColorPicker label={t('properties.textColor')} value={style.textColor} alpha={style.textOpacity/100} onChange={(color,alpha)=>appearance({textColor:color,textOpacity:alpha*100})} /></label>
           <label>{t('properties.textSize')}<input type="number" min={0.01} step="any" value={style.textSize} onChange={(event) => { const value = Number(event.target.value); if (value > 0) appearance({ textSize: value }); }} /></label>
           <label>{t('properties.textOpacity')}<input type="number" min={0} max={100} value={style.textOpacity} onChange={(event) => appearance({ textOpacity: Math.max(0, Math.min(100, Number(event.target.value))) })} /></label>
           <label className="wide">{t('properties.fontFamily')}<select value={style.fontFamily} onChange={(event) => appearance({ fontFamily: event.target.value })}>{fonts.map((font) => <option key={font}>{font}</option>)}</select></label>

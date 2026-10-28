@@ -1,0 +1,111 @@
+.cad-color-picker {
+  display: inline-flex;
+}
+.cad-color-trigger {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 5px !important;
+  height: 26px;
+  border: 1px solid #53616c !important;
+  border-radius: 5px;
+  background: #18232b !important;
+}
+.cad-color-trigger > span:first-child {
+  width: 20px;
+  height: 18px;
+  border-radius: 2px;
+  box-shadow: 0 0 0 1px #ffffff30;
+}
+.cad-color-chevron {
+  font-size: 12px;
+  color: #afc2ce;
+}
+.cad-color-popover {
+  position: fixed;
+  z-index: 10020;
+  width: 256px;
+  padding: 12px;
+  border: 1px solid #4a5c69;
+  border-radius: 10px;
+  background: #1d2932;
+  box-shadow: 0 12px 45px #0009;
+  color: #e6eef4;
+  font:
+    12px Arial,
+    sans-serif;
+}
+.cad-color-title {
+  display: flex;
+  justify-content: space-between;
+  font-weight: 600;
+  margin-bottom: 10px;
+}
+.cad-color-title span {
+  color: #a9dd8e;
+}
+.cad-color-popover .react-colorful {
+  width: 100%;
+  height: 190px;
+  gap: 9px;
+}
+.cad-color-popover .react-colorful__saturation {
+  border-radius: 5px;
+  border-bottom: 0;
+}
+.cad-color-popover .react-colorful__hue,
+.cad-color-popover .react-colorful__alpha {
+  height: 12px;
+  border-radius: 6px;
+}
+.cad-color-popover .react-colorful__pointer {
+  width: 18px;
+  height: 18px;
+}
+.cad-color-values {
+  display: flex;
+  gap: 10px;
+  margin-top: 13px;
+}
+.cad-color-values label {
+  flex: 1;
+  color: #9aafbd;
+  font-size: 10px;
+}
+.cad-color-values input {
+  display: block;
+  width: 100%;
+  box-sizing: border-box;
+  background: #111c24;
+  border: 1px solid #435967;
+  color: #fff;
+  border-radius: 4px;
+  padding: 7px;
+  margin-top: 4px;
+}
+.cad-color-presets {
+  display: flex;
+  justify-content: space-between;
+  margin: 12px 0;
+}
+.cad-color-presets button {
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 1px solid #ffffff30;
+  border-radius: 4px;
+  cursor: pointer;
+}
+.cad-color-apply {
+  width: 100%;
+  padding: 8px;
+  border: 0;
+  border-radius: 5px;
+  background: #b4e799;
+  color: #17251c;
+  font-weight: 600;
+  cursor: pointer;
+}
+.cad-color-apply:disabled {
+  opacity: 0.5;
+}

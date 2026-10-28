@@ -1,3 +1,4 @@
+import { ColorPicker } from './components/ColorPicker';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useAtom, useSetAtom } from 'jotai';
 import { Icon } from './components/Icon';
@@ -120,6 +121,7 @@ export default function App() {
   const [service, setService] = useState<'checking' | 'online' | 'offline'>('checking');
   const [ribbonTab, setRibbonTab] = useState<RibbonTab>('home');
   const [drawingColor, setDrawingColor] = useState('#ffffff');
+  const [drawingAlpha, setDrawingAlpha] = useState(1);
   const [modal, setModal] = useState<
     'export' | 'report' | 'palette' | 'help' | 'files' | 'block-text' | null
   >(null);
@@ -461,10 +463,12 @@ export default function App() {
     if (!editor || !document || busy || saving) return;
     const id = window.location.pathname.match(/^\/viewer\/([a-f0-9]{32})$/)?.[1];
     if (!id) return;
-    const revision = editRevision.current;
     setSaving(true);
     setError(null);
     try {
+      if (!(await editor.commitTextEdit()))
+        throw new Error('Finish editing the text before saving.');
+      const revision = editRevision.current;
       const result = await postAccount<{ revision: number }>(
         `/v1/drawings/${id}/workspace?version=${document.source.sourceVersionId}`,
         {
@@ -482,7 +486,9 @@ export default function App() {
       setSaving(false);
     }
   }
-  saveRef.current = saveDrawing;
+  useEffect(() => {
+    saveRef.current = saveDrawing;
+  });
 
   async function exportDrawing() {
     if (!editor || !document || busy) return;
@@ -762,14 +768,19 @@ export default function App() {
             <div className="toolbar-group modify-group">
               <label className="drawing-color-control" title="Drawing color">
                 <span>Color</span>
-                <input
-                  type="color"
-                  aria-label="Drawing color"
+                <ColorPicker
+                  label="Drawing color"
                   value={drawingColor}
+                  alpha={drawingAlpha}
                   disabled={!document || busy}
-                  onChange={(event) => {
-                    setDrawingColor(event.target.value);
-                    editor?.setStyle({ lineColor: event.target.value });
+                  onChange={(color, alpha) => {
+                    setDrawingColor(color);
+                    setDrawingAlpha(alpha);
+                    editor?.setStyle({
+                      lineColor: color,
+                      opacity: alpha,
+                      textOpacity: alpha * 100,
+                    });
                   }}
                 />
               </label>

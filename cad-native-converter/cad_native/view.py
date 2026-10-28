@@ -193,10 +193,10 @@ def read_snapshot(path):
     return validate_scene(scene)
 
 
-def build_view(scene,tolerance=1.,static_snaps=True):
+def build_view(scene,tolerance=1.,static_snaps=True,compile_text=True):
     compiled,metrics,snaps=analyze(scene,tolerance,static_snaps=static_snaps)
-    bounds=[p for _,primitive in compiled for path in primitive['paths']+primitive['fills']+([primitive['displayMesh']['vertices']] if primitive.get('displayMesh') else []) for p in path]
-    origin=[(min(p[k] for p in bounds)+max(p[k] for p in bounds))/2 for k in range(3)] if bounds else [0.,0.,0.]
+    bounds=[layer['bounds'] for layer in metrics['layers'] if layer['bounds'] is not None]
+    origin=[(min(box[0][k] for box in bounds)+max(box[1][k] for box in bounds))/2 for k in range(3)] if bounds else [0.,0.,0.]
     parts=[];offset=0;objects=[];text=[]
     def add_buffer(values):
         nonlocal offset
@@ -259,7 +259,7 @@ def build_view(scene,tolerance=1.,static_snaps=True):
                 'style':entity.get('style',{}),'textStyle':text_style,'layout':text_layout,'decoration':True,
                 'displayText':display_text(text_layout),'textFormat':'plain' if geometry.get('kind')!='MTEXT' else text_format(geometry,text_layout),'textIssues':text_layout.get('issues',[])})
     from .text_vectors import compile_rows
-    for item in text:
+    for item in (text if compile_text else []):
         origins={p['index']:p['origin'] for p in item.get('preparedParts',[])}
         item['vectorRows']=compile_rows(item['layout'],add_buffer,origins)
     cached=[entity for entity in scene['entities'] if entity.get('displayProvenance')=='native-cached-proxy']
@@ -269,7 +269,7 @@ def build_view(scene,tolerance=1.,static_snaps=True):
     import base64
     from .text_layout import font
     fonts={};font_bytes=0;font_omissions={}
-    for item in text:
+    for item in (text if compile_text else []):
         for line in item['layout']['lines']:
             for run in line:
                 if run.get('fontHash') in fonts:continue
@@ -304,8 +304,14 @@ def encode_compressed(path,manifest,parts):
             for part in parts:stream.write(part)
 
 
-def write_view(scene,destination,tolerance=1.,compressed=False,static_snaps=True):
-    manifest,parts=build_view(scene,tolerance,static_snaps=static_snaps)
+def write_view(scene,destination,tolerance=1.,compressed=False,static_snaps=True,lettering=None):
+    manifest,parts=build_view(scene,tolerance,static_snaps=static_snaps,compile_text=lettering is None)
     if not static_snaps:manifest['snapData']['entities']=[]
+    if lettering is not None:
+        lettering.add_packet(manifest)
+        # Keep enough analytic data for checkpoint recovery, without shipping
+        # duplicated glyph triangles, contours, font files or character layout.
+        fields=('entityId','geometry','matrix','textStyle','style','layerId','visible')
+        manifest={**manifest,'textSources':[{key:item[key] for key in fields if key in item} for item in manifest['texts']], 'texts':[], 'fonts':[]}
     (encode_compressed if compressed else encode)(destination,manifest,parts)
     return manifest

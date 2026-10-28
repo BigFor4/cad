@@ -23,6 +23,8 @@ export function getDrawingObjectColor( root ) {
 
 export function setDrawingObjectColor( root, value ) {
 
+	const alpha = /^#[\da-f]{8}$/i.test(value) ? parseInt(value.slice(7),16)/255 : null;
+	value = alpha === null ? value : value.slice(0,7);
 	const color = new Color( value );
 	const hex = color.getHex();
 	const rootIsText = isDrawingTextEntity( root );
@@ -31,7 +33,8 @@ export function setDrawingObjectColor( root, value ) {
 		const isFrame = object.userData?.textBoxFrame;
 		const isText = ! isFrame && ( rootIsText || isDrawingTextEntity( object ) || object.isSprite || object.userData?.markupTextOutline );
 		object.userData.color = value;
-		if ( isText ) object.userData.textColor = value;
+		if(alpha !== null){object.userData.opacity=alpha;object.userData.textOpacity=alpha*100;}
+		if ( isText ){object.userData.textColor = value;if(object.userData.richText)object.userData.richText={...object.userData.richText,paragraphs:object.userData.richText.paragraphs.map(p=>({...p,runs:p.runs.map(r=>({...r,color:value}))}))};}
 		else object.userData.lineColor = value;
 		object.odaMergedRecord?.setColor( value );
 		const wasArray = Array.isArray( object.material );
@@ -48,6 +51,7 @@ export function setDrawingObjectColor( root, value ) {
 			object.odaMergedOriginalMaterial = Array.isArray( original ) ? copies : copies[ 0 ];
 		}
 		for ( const material of materials ) {
+			if(alpha !== null){material.opacity=alpha;material.transparent=alpha<1||isText;}
 			material.vertexColors = false;
 			const canvas = isText && material.map?.image;
 			if ( canvas?.getContext ) {

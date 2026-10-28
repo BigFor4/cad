@@ -9,6 +9,22 @@ def scale(a,k): return [v*k for v in a]
 def dot(a,b): return sum(x*y for x,y in zip(a,b))
 
 
+def extend_bounds(box, points):
+    if not points:return box
+    if box is None:
+        low_x,low_y,low_z=high_x,high_y,high_z=points[0]
+    else:
+        low_x,low_y,low_z=box[0];high_x,high_y,high_z=box[1]
+    for x,y,z in points:
+        if x<low_x:low_x=x
+        if y<low_y:low_y=y
+        if z<low_z:low_z=z
+        if x>high_x:high_x=x
+        if y>high_y:high_y=y
+        if z>high_z:high_z=z
+    return [[low_x,low_y,low_z],[high_x,high_y,high_z]]
+
+
 def linetype_resources(maps):
     linetypes=[]
     for source,database in maps.items():
@@ -245,10 +261,7 @@ def analyze(scene,tolerance=1.,static_snaps=True):
         if p['length'] is not None and not entity.get('displayOnly'):
             layer['totalLength3d']+=p['length'];layer['measuredOccurrences']+=1;layer['numericalErrorBound']+=p['error'] or 0.
         for path in p['paths']+p['fills']+([p['displayMesh']['vertices']] if p.get('displayMesh') else []):
-            for point in path:
-                if layer['bounds'] is None:layer['bounds']=[list(point),list(point)]
-                else:
-                    for k in range(3):layer['bounds'][0][k]=min(layer['bounds'][0][k],point[k]);layer['bounds'][1][k]=max(layer['bounds'][1][k],point[k])
+            layer['bounds']=extend_bounds(layer['bounds'],path)
         if static_snaps and not entity.get('displayOnly') and (p['snapPoints'] or p['segments'] or p['frames']):
             snap_entities.append({'sourceId':entity['id'],'handle':entity.get('handle',entity['id']),
                 'layerId':entity['layerId'],'visible':entity.get('visible',True),'points':p['snapPoints'],

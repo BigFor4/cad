@@ -1,3 +1,6 @@
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { PaintBucket } from 'lucide-react';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { dirname, resolve } from 'node:path';
 import process from 'node:process';
@@ -23,6 +26,11 @@ export const threeVendorEntries = {
 export async function buildThreeVendor() {
   const outdir = resolve(projectRoot, 'public/vendor');
   await mkdir(outdir, { recursive: true });
+  await writeFile(
+    resolve(projectRoot, 'public/cad-native/paint-icon.svg'),
+    '<!-- Lucide PaintBucket, ISC License: https://lucide.dev/license -->' +
+      renderToStaticMarkup(createElement(PaintBucket, { size: 24, strokeWidth: 1.7 })),
+  );
   await build({
     absWorkingDir: projectRoot,
     entryPoints: threeVendorEntries,

@@ -1,3 +1,4 @@
+import { PaintBucket } from 'lucide-react';
 import type { CSSProperties } from 'react';
 
 const paths = {
@@ -51,6 +52,16 @@ export function Icon({
   className?: string;
   style?: CSSProperties;
 }) {
+  if (name === 'paint')
+    return (
+      <PaintBucket
+        size={size}
+        strokeWidth={1.7}
+        className={className}
+        style={style}
+        aria-hidden="true"
+      />
+    );
   return (
     <svg
       width={size}

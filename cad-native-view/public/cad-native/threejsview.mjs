@@ -3,6 +3,7 @@ import {createPacketTextPart} from './packet-text-parts.mjs';
 import {parseNativeMText} from '../Three/js/DrawingMTextParser.mjs';
 import { richTextValue } from '../Three/js/DrawingRichText.mjs';
 import { richTextToMText } from '../Three/js/DrawingRichText.mjs';
+import { attachTextSelection } from './persistent-text-selection.mjs';
 // Original adapter; the host supplies its own Three.js runtime. No CAD SDK imports.
 import {attachStroke} from './stroke-display.mjs';
 const magic='CADVIEW1';
@@ -43,6 +44,20 @@ export function createView(decoded,THREE,{paper=false,fontFamily=family=>JSON.st
   root.userData.cadCoordinates=manifest.coordinates;root.userData.cadLayers=manifest.scene.layers;root.userData.cadSnapData=manifest.snapData;
   root.userData.cadSource=manifest.scene.source;root.userData.cadUnits=manifest.scene.units;root.userData.cadLinetypes=manifest.scene.linetypes||[];root.userData.cadDisplay=manifest.scene.display||{};
   const entities=new Map(manifest.scene.entities.map(e=>[e.id,e]));
+  const glyphs=new Map();
+  for(const item of manifest.textInstances || []){
+    if(!Number.isSafeInteger(item.count)||item.count<0||item.count>100000)throw Error('Invalid text instance count');
+    const matrices=values(item.matrices),colors=values(item.colors);
+    if(matrices.length!==item.count*16||colors.length!==item.count*3)throw Error('Invalid text instance buffers');
+    const key=item.positions.offset;let geometry=glyphs.get(key);
+    if(!geometry){const points=values(item.positions);if(points.length%9)throw Error('Invalid text glyph triangles');geometry=new THREE.BufferGeometry();geometry.setAttribute('position',new THREE.BufferAttribute(points,3));glyphs.set(key,geometry);}
+    const object=new THREE.InstancedMesh(geometry,new THREE.MeshBasicMaterial({color:0xffffff,side:THREE.DoubleSide,depthWrite:false,toneMapped:false}),item.count);
+    object.instanceMatrix=new THREE.InstancedBufferAttribute(matrices,16);
+    object.instanceColor=new THREE.InstancedBufferAttribute(colors,3);
+    object.userData={cadLayerId:item.layerId,cadRole:'helper',cadPersistentText:true,cadDisplayOnly:true,locked:true};
+    if(item.labelIds){const ids=values(item.labelIds);if(ids.length!==item.count||!ids.every(id=>Number.isInteger(id)&&id>=0&&id<(manifest.textLabels||[]).length))throw Error('Invalid text label identity');object.userData.cadLabelIds=ids;}
+    object.name='Persistent CAD text';object.frustumCulled=false;root.add(object);
+  }
   for(const item of manifest.objects){const data=values(item.positions);if(data.length%3)throw Error('Invalid position stride');const geometry=new THREE.BufferGeometry();geometry.setAttribute('position',new THREE.BufferAttribute(data,3));let object;
     if(item.kind==='IndexedMesh'){const indices=values(item.indices);if(indices.length%3||!indices.every(i=>Number.isInteger(i)&&i>=0&&i<data.length/3))throw Error('Invalid mesh indices');geometry.setIndex(new THREE.BufferAttribute(indices,1));object=new THREE.Mesh(geometry,new THREE.MeshBasicMaterial({color:rgb(item.style,paper),side:THREE.DoubleSide,toneMapped:false}));}
     else if(item.kind==='LineSegments')object=new THREE.LineSegments(geometry,new THREE.LineBasicMaterial({color:rgb(item.style,paper),toneMapped:false}));
@@ -86,6 +101,7 @@ export function createView(decoded,THREE,{paper=false,fontFamily=family=>JSON.st
       for(const part of item.preparedParts)group.add(createPacketTextPart(object,part,THREE));root.add(group);
     }else root.add(object);
   }
+  attachTextSelection(root,manifest,THREE);
   root.updateMatrixWorld(true);root.traverse(object=>{if(object.geometry)object.userData.cadInitialWorld=object.matrixWorld.clone();});return root;
 }
 

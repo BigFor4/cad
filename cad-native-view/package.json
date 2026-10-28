@@ -29,7 +29,9 @@
     "@tiptap/starter-kit": "2.27.3",
     "i18next": "^26.5.10",
     "jotai": "^3.0.1",
+    "lucide-react": "^1.63.0",
     "react": "^19.3.1",
+    "react-colorful": "^5.8.1",
     "react-dom": "^19.3.1",
     "react-i18next": "^17.1.8",
     "three": "0.164.1"

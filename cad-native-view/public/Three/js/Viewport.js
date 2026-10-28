@@ -381,6 +381,9 @@ function Viewport( editor ) {
 	const snapReadyWaiters=[];
 	editor.whenSnapReady = () => { if(viewportDisposed)return Promise.resolve(false);if(editor.objectSnapIndexReady)return Promise.resolve(true);scheduleObjectSnapRebuild();return new Promise(resolve=>snapReadyWaiters.push(resolve)); };
 	let preparedSnapDataCache = null;
+	editor.invalidatePreparedSnapsFor = objects => {
+		if(preparedSnapDataCache)preparedSnapDataCache=preparedSnapDataCache.filter(record=>!objects.some(root=>{for(let o=record.sourceObject;o;o=o.parent)if(o===root)return true;return false;}));
+	};
 	let snapTrackingPoint = null;
 	let snapCycleIndex = 0;
 	let snapCycleCandidates = [];
@@ -559,6 +562,8 @@ function Viewport( editor ) {
 	let offsetTarget = null;
 	let areaFinishActive = false;
 	let textInput = null;
+	editor.requestDrawingRender = () => render();
+	editor.commitTextInput = async () => {if(textInputSaveAction)await textInputSaveAction();return !textInput;};
 	let richTextEditor = null;
 	let textEditorObject = null;
 	let textEditButton = null;
@@ -870,6 +875,24 @@ function Viewport( editor ) {
 	};
 	const isMoveSourceSnap = candidate => [ 'endpoint', 'midpoint', 'center', 'geometricCenter', 'quadrant' ].includes( candidate?.type );
 	function selectedSourceSnapCandidates( targets = transformTargets() ) {
+		if(!targets.length){
+			const passive=selectedObjects.filter(object=>object.userData?.cadSelectionOnly||object.userData?.cadAllowAnalyticSnaps).slice(0,512);
+			if(passive.length){
+				const key=`passive:${geometryRevision}:${passive.map(object=>object.uuid).join(',')}`;
+				if(key===selectionSnapGripCandidateKey)return selectionSnapGripCandidates;
+				const candidates=[];
+				for(const object of passive){
+					const native=nativeGeometrySnapData(object);
+					if(native){for(const item of native.points)candidates.push({...item,sourceObject:object,readOnly:true});continue;}
+					object.geometry?.computeBoundingBox();const box=object.geometry?.boundingBox;
+					if(box)for(const [x,y] of [[box.min.x,box.min.y],[box.max.x,box.min.y],[box.max.x,box.max.y],[box.min.x,box.max.y]]){
+						const localPoint=new THREE.Vector3(x,y,box.min.z);
+						candidates.push({id:`${object.uuid}:${x}:${y}`,type:'endpoint',point:object.localToWorld(localPoint.clone()),localPoint,sourceObject:object,readOnly:true});
+					}
+				}
+				selectionSnapGripCandidateKey=key;selectionSnapGripCandidates=candidates;return candidates;
+			}
+		}
 		if ( targets.length && targets.every( isEditableTextDrawingObject ) ) return [];
 		if ( ! targets.length || ! editor.objectSnapIndexReady || objectSnapPointsDirty ) return [];
 		const key = `${ geometryRevision }:${ targets.map( object => object.uuid ).join( ',' ) }`;
@@ -944,8 +967,8 @@ function Viewport( editor ) {
 			}
 			marker.dataset.snapType = candidate.type;
 			marker.dataset.sourceId = candidate.sourceId || '';
-			marker.title = `Move from ${ SNAP_LABELS[ candidate.type ] || candidate.type }`;
-			marker.setAttribute( 'aria-label', `Move from ${ SNAP_LABELS[ candidate.type ] || candidate.type }` );
+			marker.title = `${candidate.readOnly?'Snap point':'Move from'} ${ SNAP_LABELS[ candidate.type ] || candidate.type }`;
+			marker.setAttribute( 'aria-label', marker.title );
 			marker.style.display = 'grid';
 			marker.style.left = `${ projected.x - rect.left }px`;
 			marker.style.top = `${ projected.y - rect.top }px`;
@@ -1300,7 +1323,11 @@ function Viewport( editor ) {
 			currentSnapSourceObject = object;
 			// Display-only tiles and helpers have no editable native snap identity.
 			// Scanning their tessellation expands millions of GPU vertices into JS objects.
-			if ( object.userData?.cadDisplayOnly || object.userData?.cadRole === 'helper' ) continue;
+			if ( object.userData?.cadRole === 'helper' || object.userData?.cadDisplayOnly && !object.userData?.cadAllowAnalyticSnaps ) continue;
+			if ( object.userData?.cadAllowAnalyticSnaps ) {
+				const bounds=getProjectedBounds(object);
+				if(!bounds||bounds.maxX<0||bounds.minX>1||bounds.maxY<0||bounds.minY>1)continue;
+			}
 			if ( ! isSelectionSourceVisible( object ) || object.userData?.odaMergedRender ) continue;
 			if ( nativeGeometryGrip && object.userData?.drawingDescriptor?.source?.handle === nativeGeometryGrip.source.userData.drawingDescriptor.source.handle ) continue;
 			const nativeSnaps = nativeGeometrySnapData( object );
@@ -1310,6 +1337,7 @@ function Viewport( editor ) {
 				for ( const circle of nativeCircularSnapData( object ) ) addCircleData( circle.center, circle.radiusX, circle.radiusZ, circle.axisX, circle.axisZ, circle.start, circle.sweep );
 				continue;
 			}
+			if ( object.userData?.cadDisplayOnly ) continue;
 			if ( isEditableTextDrawingObject(object) && !object.userData.editData?.points?.length ) {
 				const bounds = getTextEditBoundsPoints(object);
 				if(bounds){const corners=drawingBoxCorners(...bounds).map(point=>object.localToWorld(point));corners.forEach(point=>addPoint(point,'endpoint'));addPoint(corners[0].clone().lerp(corners[2],0.5),'geometricCenter');addSegments([...corners,corners[0]]);}
@@ -2499,8 +2527,8 @@ function Viewport( editor ) {
 		const geometry = new THREE.BufferGeometry().setFromPoints( points );
 		const material = new THREE.LineBasicMaterial( {
 			color: drawingStyle.lineColor,
-			transparent: false,
-			opacity: 1,
+			transparent: (drawingStyle.opacity ?? 1) < 1,
+			opacity: drawingStyle.opacity ?? 1,
 		} );
 		const line = new THREE.Line( geometry, material );
 		line.name = name;
@@ -2623,8 +2651,8 @@ function Viewport( editor ) {
 		if ( object.isLine && object.material ) {
 			object.userData.lineColor = drawingStyle.lineColor;
 			object.material.color.set( drawingStyle.lineColor );
-			object.material.transparent = false;
-			object.material.opacity = 1;
+			object.material.transparent = (drawingStyle.opacity ?? 1) < 1;
+			object.material.opacity = drawingStyle.opacity ?? 1;
 			object.material.needsUpdate = true;
 		}
 		if ( object.isSprite && object.material ) {
@@ -3297,6 +3325,7 @@ function Viewport( editor ) {
 	}
 
 	function isEditableTextDrawingObject( object ) {
+		if ( object?.userData?.cadSelectionOnly ) return false;
 		if ( /Attribute/.test( object?.userData?.dwgEntityType || '' ) ) return false;
 		if ( ! object || ! isTextDrawingObject( object ) ) return false;
 		let measure = false;
@@ -4146,6 +4175,8 @@ function Viewport( editor ) {
 		textInput.style.fontWeight = 'normal'; textInput.style.fontStyle = 'normal'; textInput.style.textDecoration = 'none'; textInput.style.lineHeight = 'normal';
 		let previousTextStyle = { ...textStyle };
 		editor.applyActiveTextStyle = style => {
+			if(style.textOpacity!==undefined)textStyle.textOpacity=style.textOpacity;
+			else if(style.opacity!==undefined)textStyle.textOpacity=Number(style.opacity)*100;
 			const changed = Object.fromEntries( Object.entries( style ).filter( ( [ key, value ] ) => previousTextStyle[ key ] !== value ) );
 			previousTextStyle = { ...previousTextStyle, ...style };
 			richTextEditor?.applyStyle( changed );
@@ -4224,6 +4255,7 @@ function Viewport( editor ) {
 		const commit = async ( cancel = false ) => {
 			if ( textInputCommitting ) return;
 			textInputCommitting = true;
+			try {
 			if ( ! cancel ) { try { await richTextEditor?.loadFonts(); } catch ( error ) { textInputCommitting = false; signals.modifyPromptChanged.dispatch( error.message ); return; } }
 			const editedObject = textEditorObject;
 			const richDocument = richTextEditor?.getDocument();
@@ -4231,22 +4263,23 @@ function Viewport( editor ) {
 			const hasText = Boolean( value?.trim() );
 			if(!cancel && editedObject?.userData.nativeTextSourceHandle && editedObject.userData.entityType==='TEXT') {
 				const runs=richDocument?.paragraphs?.flatMap(p=>p.runs)||[],first=runs[0],keys=['fontFamily','textSize','color','bold','italic','underline'];
-				if(richDocument?.paragraphs?.length>1||runs.some(run=>keys.some(key=>run[key]!==first[key]))||runs.some(run=>run.underline)){textInputCommitting=false;transformPrompt('Native TEXT supports one line and one style. Use MTEXT for mixed formatting.');return;}
+				if(richDocument?.paragraphs?.length>1||runs.some(run=>keys.some(key=>run[key]!==first[key]))||runs.some(run=>run.underline)){editedObject.userData.entityType='MTEXT';editedObject.userData.nativeTextPromotedToMText=true;}
 			}
 			const unchanged = Boolean( editedObject && initialRichDocument === JSON.stringify( richDocument ) && editEnd.equals( end ) && start.equals( originalStart ) );
 			if ( hasText && ! unchanged ) {
 				if ( textEditorObject ) {
 					const target = textEditorObject;
+					const firstRun=richDocument?.paragraphs?.flatMap(p=>p.runs).find(r=>r.text);
 					const finalTextStyle = {
 						...textStyle,
 						richText: richDocument,
-						textColor: target.userData.textColor || textStyle.textColor,
-						textOpacity: target.userData.textOpacity ?? textStyle.textOpacity,
+						textColor: firstRun?.color || textStyle.textColor,
+						textOpacity: textStyle.textOpacity,
 						textSize: target.userData.textSize || textStyle.textSize,
 						textRotation: target.rotation.y * 180 / Math.PI,
 						fontWeight: target.userData.fontWeight || textStyle.fontWeight,
 						fontStyle: target.userData.fontStyle || textStyle.fontStyle,
-						fontFamily: target.userData.fontFamily || textStyle.fontFamily,
+						fontFamily: firstRun?.fontFamily || textStyle.fontFamily,
 						fontUnderline: target.userData.fontUnderline ?? textStyle.fontUnderline
 					};
 					target.userData.text = value;
@@ -4326,6 +4359,7 @@ function Viewport( editor ) {
 			syncTextEditButton();
 			textInputCommitting = false;
 			render();
+			} catch(error) {textInputCommitting=false;signals.modifyPromptChanged.dispatch(error.message || 'Unable to prepare text. Try another font.');return false;}
 		};
 		textInputSaveAction = () => commit( false );
 		textInputCancelAction = () => commit( true );
@@ -5086,6 +5120,7 @@ function Viewport( editor ) {
 
 	function getSelectionObjects( object ) {
 		if ( ! object ) return [];
+		if ( object.userData?.cadDisplayOnly ) return [ object ];
 		if ( object.userData?.odaEditorCreated || object.userData?.nativeTextSourceHandle ) return [ object ];
 		if ( isBlockTextFragment( object.userData ) ) return [ object ];
 		// ODA entities can be split into several optimized GLTF source nodes. Keep
@@ -5156,6 +5191,7 @@ function Viewport( editor ) {
 
 	function updateSelectionHighlight( roots = selectedObjects ) {
 		const version = ++ selectionHighlightVersion;
+		editor.highlightCadDisplaySelection?.( roots );
 		for ( const batch of highlightedWholeBatches ) batch.material.odaSelectionOverride.value = 0;
 		highlightedWholeBatches.clear();
 		for ( const record of highlightedBatchRecords ) setBatchHighlight( record, false );
@@ -5181,6 +5217,7 @@ function Viewport( editor ) {
 		const lines = [];
 		const fastBounds = [];
 		for ( const root of ( roots || [] ).slice( 0, 1 ) ) {
+			if ( root?.userData?.cadPersistentText || root?.userData?.cadSelectionOnly ) continue;
 			if ( ! root?.parent || ! isSelectionSourceVisible( root ) ) continue;
 			root.updateWorldMatrix( true, false );
 			const bounds = new THREE.Box3().setFromObject( root );
@@ -5255,7 +5292,13 @@ function Viewport( editor ) {
 				if ( ! source || collected.has( source.id ) ) continue;
 				collected.add( source.id );
 				if ( source.userData?.odaMergedRender ) continue;
+				if ( source.userData?.cadPersistentText || source.userData?.cadSelectionOnly ) continue;
 				for ( let index = source.children.length - 1; index >= 0; index -- ) collectStack.push( source.children[ index ] );
+				if ( source.userData?.cadDisplayOnly && source.geometry && isSelectionSourceVisible( source ) ) {
+					const material = source.isMesh ? new THREE.MeshBasicMaterial({color:0xff7a00,transparent:true,opacity:.3,depthWrite:false,side:THREE.DoubleSide}) : new THREE.LineBasicMaterial({color:0xff7a00,depthWrite:false,toneMapped:false});
+					const overlay = source.isMesh ? new THREE.Mesh(source.geometry,material) : new THREE.LineSegments(source.geometry,material);
+					overlay.userData.disposeMaterial=true;addSelectionOverlay(source,overlay);continue;
+				}
 				if ( bulkSelection && source.odaMergedRecord && highlightedWholeBatches.has( source.odaMergedRecord.renderObject ) ) continue;
 				if ( bulkSelection && ! source.isMesh && source.odaMergedRecord && isSelectionSourceVisible( source ) && setBatchHighlight( source.odaMergedRecord, true ) ) {
 					highlightedBatchRecords.add( source.odaMergedRecord );
@@ -6351,7 +6394,9 @@ function Viewport( editor ) {
 		const minY = Math.min( start.y, end.y );
 		const maxY = Math.max( start.y, end.y );
 		const candidates = gesture?.candidates || [];
+		if ( ! gesture?.candidates ) candidates.push(...(editor.getCadDisplayPickCandidates?.(gesture?{minX:0,minY:0,maxX:1,maxY:1}:{minX,minY,maxX,maxY},camera,false)||[]));
 		if ( ! gesture?.candidates ) scene.traverseVisible( object => {
+			if ( object.userData?.cadPersistentText || object.userData?.cadSelectionOnly ) return;
 			if ( object.userData?.odaMergedRender ) {
 				for ( const source of object.odaMergeSources || [] ) candidates.push( source );
 				return;
@@ -6513,8 +6558,10 @@ function Viewport( editor ) {
 			const previous = candidates.get( selectable );
 			if ( ! previous || compareDrawingPickCandidates( candidate, previous ) < 0 ) candidates.set( selectable, candidate );
 		};
+		for (const source of editor.getCadDisplayPickCandidates?.({minX:point.x-paddingX,minY:point.y-paddingY,maxX:point.x+paddingX,maxY:point.y+paddingY},camera,true)||[]) testCandidate(source);
 
 		scene.traverseVisible( object => {
+			if ( object.userData?.cadPersistentText || object.userData?.cadSelectionOnly ) return;
 			if ( object.userData?.odaMergedRender ) {
 				for ( const source of object.odaMergeSources || [] ) testCandidate( source );
 				return;
@@ -6784,6 +6831,14 @@ function Viewport( editor ) {
 		if ( event.target !== renderer.domElement ) return;
 		if ( textInput !== null ) return;
 		if ( event.button !== 0 ) return;
+        // The second press of a text double-click belongs to text editing,
+        // including near insertion/end-point snap grips. Do not start MOVE.
+        if(event.detail===2 && drawingMode==='select' && (!cadTransform || cadTransform.grip)){
+            const position=getMousePosition(container.dom,event.clientX,event.clientY);
+            const text=getClickBoxObject(new THREE.Vector2(...position),source=>isEditableTextDrawingObject(getSelectableObject({object:source})));
+            if(text){cancelSelectionGesture();if(cadTransform?.grip)editor.cancelCadTransform();event.preventDefault();event.stopImmediatePropagation();openTextEditorForObject(text);return;}
+        }
+
 		if ( clipboardPreview ) { commitClipboardPreview( event ); event.preventDefault(); return; }
 		if ( selectionGesture?.kind === 'box' ) { finishSelectionBox( event ); event.preventDefault(); return; }
 		const textCorner = ! cadTransform && textCornerGripLayer && [ ...textCornerGripLayer.children ].find( marker => { const rect = marker.getBoundingClientRect(); return marker.style.display !== 'none' && Math.hypot( event.clientX - rect.left - rect.width / 2, event.clientY - rect.top - rect.height / 2 ) < 8; } );
@@ -7619,7 +7674,7 @@ function Viewport( editor ) {
 		// Prepared snaps are source-local and remain exact across rigid transforms.
 		// Keep the upload-time cache so a Move rebuild does not rescan every vertex
 		// in the drawing after the user finishes dragging.
-		if ( command?.type !== 'SetDrawingTransformCommand' ) preparedSnapDataCache = null;
+		if ( command?.type !== 'SetDrawingTransformCommand' && !command?.preservePreparedSnaps ) preparedSnapDataCache = null;
 		editor.objectSnapIndexReady = false;
 		geometryRevision ++; snapCycleIndex = 0; scheduleObjectSnapRebuild(); refreshSelectionCenter();
 	};
@@ -7756,8 +7811,8 @@ function Viewport( editor ) {
 	signals.drawingStyleChanged.add( function (style) {
 		drawingStyle = { ...drawingStyle, ...style };
 		drawingPreviewMaterial.color.set( drawingStyle.lineColor );
-		drawingPreviewMaterial.opacity = 1;
-		drawingPreviewMaterial.transparent = false;
+		drawingPreviewMaterial.opacity = drawingStyle.opacity ?? 1;
+		drawingPreviewMaterial.transparent = (drawingStyle.opacity ?? 1) < 1;
 		drawingPreviewMaterial.needsUpdate = true;
 		for ( const object of pendingDrawings ) applyDrawingStyle( object );
 		if ( textInput && ! textEditorObject ) editor.applyActiveTextStyle?.( style );

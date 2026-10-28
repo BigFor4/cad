@@ -1,0 +1,8 @@
+{
+  "sample": "6000 original Vinmec entities",
+  "uncompressedPacketsByteIdentical": true,
+  "beforeMedianSeconds": 4.634208899999976,
+  "afterMedianSeconds": 2.930298899999798,
+  "speedup": 1.58147993025568,
+  "scope": "single real tile export; not a new complete-file timing"
+}
