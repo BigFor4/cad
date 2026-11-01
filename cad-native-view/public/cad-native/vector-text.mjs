@@ -16,10 +16,13 @@ export function createVectorTextObjects(item,entity,decoded,THREE,baseColor,disp
   }
   const object=new THREE.Mesh(geometry,materials.length===1?materials[0]:materials);
   const id=part?item.entityId+':line:'+row.index:item.entityId,handle=part?String(entity?.handle || item.entityId)+':line:'+row.index:entity?.handle;
-  const native=part?.geometry || {...item.geometry,insertion:[0,0,0],alignmentPoint:[0,0,0],normal:[0,0,1],xAxis:[1,0,0],rotation:0};
+  const native=part?.geometry || {...item.geometry,insertion:[0,0,0],alignmentPoint:[0,0,0],horizontalAlign:0,verticalAlign:0,normal:[0,0,1],xAxis:[1,0,0],rotation:0};
   const cad={...entity,id,handle,geometry:native,nativeType:part?'MTEXT':item.geometry.kind,displayText:part?.displayText ?? item.displayText,textFormat:part?'rich':item.textFormat,textIssues:part?[]:item.textIssues,...(part?{parentTextEntityId:item.entityId}:{})};
   object.userData={cadLayerId:item.layerId,cadEntityId:id,drawingEntityId:id,handle,entityType:cad.nativeType,odaDrawingRole:'text',cadTextVector:true,cadText:cad,cadTextLayout:metrics(part?.layout || item.layout),cadDecoration:!!item.decoration,
    cadOriginalDisplayColor:materials[0].color.getHex(),cadOriginalStyle:item.style,cadSourceColor:'#'+baseColor.toString(16).padStart(6,'0'),text:cad.displayText};
+  // Rows are display fragments of one native entity. Keep its original frame
+  // for export rather than writing the whole MTEXT once at every row origin.
+  if(entity?.geometry&&!item.decoration)object.userData.cadExportText=entity;
   if(part)object.userData.cadTreePath=[...(entity?.instancePath || []),'MTEXT:'+String(entity?.handle || item.entityId)];
   geometry.computeBoundingBox();object.userData.cadTextFrameBounds={left:geometry.boundingBox.min.x,top:geometry.boundingBox.max.y};
   const transpose=m=>Array.from({length:16},(_,i)=>m[(i%4)*4+Math.floor(i/4)]),origin=decoded.manifest.coordinates.origin;

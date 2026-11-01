@@ -14,6 +14,32 @@ class MemorySections:
 
 
 class WriterRecords(unittest.TestCase):
+    def test_effective_block_colors_and_true_color_method(self):
+        geometry={'kind':'LINE','start':[0.,0.,0.],'end':[10.,0.,0.]}
+        for style,aci in (({'aci':256,'resolvedAci':7},7),({'aci':0,'resolvedAci':3},3)):
+            record=encode_entity_record(geometry,256,16,32,style)
+            result=decode(ObjectFrame(record,0,256,{}))
+            self.assertEqual(result['style']['aci'],aci)
+        record=encode_entity_record(geometry,256,16,32,{'resolvedRgb':0x12ABEF})
+        frame=ObjectFrame(record,0,256,{})
+        r=frame.bits;r.bs();r.read(1);r.read(2);r.bl();r.read(1);r.read(1)
+        self.assertTrue(r.bs()&0x8000)
+        self.assertEqual(r.bl()&0xFFFFFFFF,0xC212ABEF)
+
+    def test_patterned_line_export_preserves_gaps_and_inline_text(self):
+        from cad_native.geometry import IDENTITY
+        scene={'display':{'linetypeScale':1},'linetypes':[{'id':'source:LT','name':'TELEPHONE','dashes':[
+            {'length':4},{'length':-2,'text':'T','flags':1,'offset':[0,0],'scale':1,'fontName':'arial.ttf'}]}],
+            'entities':[{'id':'wire','sourceId':'source','layerId':'0','matrix':list(IDENTITY),
+                'geometry':{'kind':'LINE','start':[0,0,0],'end':[12,0,0]},
+                'style':{'aci':256,'resolvedAci':4,'resolvedLinetypeHandle':'LT'}}]}
+        plan=prepare_scene_records(scene,16,{'0':32},{'wire':48})
+        entities=[decode(ObjectFrame(record,0,handle,{})) for handle,record in plan['records']]
+        lines=[e['geometry'] for e in entities if e['geometry']['kind']=='LINE']
+        self.assertEqual([(g['start'][0],g['end'][0]) for g in lines],[(0.,4.),(6.,10.)])
+        self.assertEqual([e['geometry']['text'] for e in entities if e['geometry']['kind']=='TEXT'],['T','T'])
+        self.assertTrue(all(e['style']['aci']==4 for e in entities))
+
     def test_text_unicode_style_and_owner(self):
         geometry={'kind':'TEXT','text':'Tiếng Việt Ø G1','insertion':[12.,34.,0.],
                   'height':2.5,'horizontalAlign':1,'verticalAlign':2}

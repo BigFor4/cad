@@ -55,8 +55,10 @@ def encode_entity_record(geometry,handle,owner_handle,layer_handle,style=None,st
     style=style or {};r=BitWriter();strings=BitWriter();refs=BitWriter()
     # Common entity fields: no EED, cached proxy, reactors or extension data.
     r.bs(0);r.write(0,1);r.write(0,2);r.bl(0);r.write(1,1);r.write(0,1)
-    rgb=style.get('rgb',style.get('resolvedRgb'))
-    aci=style.get('aci',style.get('resolvedAci',256))
+    # Flattened block occurrences must use the effective color. ByBlock and
+    # ByLayer refer to a different owner after export, so the raw ACI is wrong.
+    rgb=style.get('resolvedRgb',style.get('rgb'))
+    aci=style.get('resolvedAci',style.get('aci',256))
     if type(aci)!=int or not 0<=aci<=256:raise DwgError('Invalid DWG ACI')
     alpha=style.get('transparency')
     color=aci|(0x8000 if rgb is not None else 0)|(0x2000 if alpha is not None else 0)
@@ -66,7 +68,7 @@ def encode_entity_record(geometry,handle,owner_handle,layer_handle,style=None,st
         r.bl(value if value<0x80000000 else value-0x100000000)
     if rgb is not None:
         if type(rgb)!=int or not 0<=rgb<=0xFFFFFF:raise DwgError('Invalid DWG RGB')
-        unsigned_long(rgb)
+        unsigned_long(0xC2000000|rgb)
     if alpha is not None:unsigned_long(alpha)
     r.bd(style.get('linetypeScale',1.))
     # Explicit CONTINUOUS mode; plot/material inherit from layer.
@@ -164,6 +166,7 @@ def prepare_scene_records(scene,owner_handle,layer_handles,text_style_handles,fi
     from .scene import circular_frame,dot,add,scale
     from collections import Counter
     records=[];mapping=[];types=Counter();issues=[]
+    patterns={item['id']:item for item in scene.get('linetypes',[])}
     occupied={owner_handle,*layer_handles.values(),*text_style_handles.values()}
     next_handle=first_handle
     for entity in scene['entities']:
@@ -237,8 +240,25 @@ def prepare_scene_records(scene,owner_handle,layer_handles,text_style_handles,fi
             issues.append({'code':'DWG_EXPANDED_DISPLAY_GEOMETRY','entityId':identity,'sourceType':kind,'curveTolerance':tolerance})
         else:raise DwgError('DWG_ENTITY_WRITER_UNAVAILABLE: '+str(kind)+' ('+identity+')')
         style=entity.get('style',{})
-        if style.get('linetypeMode',2) not in (0,2) or style.get('resolvedLinetypeHandle'):
-            issues.append({'code':'DWG_LINETYPE_NOT_SERIALIZED','entityId':identity})
+        pattern=patterns.get(entity.get('sourceId','')+':'+str(style.get('resolvedLinetypeHandle')))
+        if pattern and pattern.get('dashes') and kind not in ('TEXT','MTEXT','ATTRIB','ATTDEF','HATCH'):
+            from .scene import primitive
+            from .linetype import stroke
+            local=primitive({**entity,'matrix':list(IDENTITY)},tolerance,static_snaps=False)
+            paths,labels=stroke(local['paths'],pattern,scene.get('display',{}).get('linetypeScale',1.)*style.get('linetypeScale',1.))
+            # Keep fills, replace continuous outlines with actual dash spans.
+            out=[item for item in out if item['kind']=='SOLID']
+            out.extend({'kind':'LINE','start':transform(m,a),'end':transform(m,b)} for path in paths for a,b in zip(path,path[1:]))
+            for label in labels:
+                point=transform(m,label['insertion']);angle=label.get('rotation',0.)
+                x=transform(m,[math.cos(angle),math.sin(angle),0.],True)
+                y=transform(m,[-math.sin(angle),math.cos(angle),0.],True)
+                normal=normalize(cross(x,y));world_to_ocs=inverse(ocs(normal));direction=transform(world_to_ocs,x,True)
+                out.append({**label,'insertion':transform(world_to_ocs,point),'height':label['height']*math.hypot(*y),
+                            'normal':normal,'rotation':math.atan2(direction[1],direction[0]),'widthFactor':label.get('widthFactor',1.)*math.hypot(*x)/math.hypot(*y)})
+            issues.append({'code':'DWG_LINETYPE_EXPANDED_GEOMETRY','entityId':identity,'pattern':pattern.get('name')})
+        elif style.get('resolvedLinetypeHandle') and not pattern:
+            issues.append({'code':'DWG_LINETYPE_RESOURCE_MISSING','entityId':identity})
         for geometry in out:
             if g.get('thickness',0):
                 if geometry['kind'] in ('LINE','POINT','TEXT'):
@@ -312,11 +332,14 @@ def write(scene,path,tolerance=1.,metrics=None):
         handle=layer_handles[layer['id']]
         flags=layer.get('flags',{});flags=flags if isinstance(flags,dict) else {}
         flags=int(bool(flags.get('frozen')))|2*int(bool(flags.get('off')))|8*int(bool(flags.get('locked')))
-        db.layer(handle,n['layers'],layer_names[layer['id']],layer.get('color',{}).get('rgb',0xFFFFFF),n['continuous'],flags)
+        db.layer(handle,n['layers'],layer_names[layer['id']],layer.get('color',{'aci':7}),n['continuous'],flags)
     style_handles={};font_handles={'Arial':n['standard']}
+    patterns={item['id']:item for item in scene.get('linetypes',[])}
     for entity in scene['entities']:
-        if (entity.get('geometry') or {}).get('kind') not in ('TEXT','MTEXT','ATTRIB','ATTDEF'):continue
-        font=entity.get('textStyle',{}).get('fontName','Arial') or 'Arial'
+        pattern=patterns.get(entity.get('sourceId','')+':'+str(entity.get('style',{}).get('resolvedLinetypeHandle')))
+        labels=[d for d in (pattern or {}).get('dashes',[]) if d.get('text')]
+        if (entity.get('geometry') or {}).get('kind') not in ('TEXT','MTEXT','ATTRIB','ATTDEF') and not labels:continue
+        font=entity.get('textStyle',{}).get('fontName') or (labels[0].get('fontName') if labels else None) or 'Arial'
         if font not in font_handles:font_handles[font]=db.allocate('font:'+font)
         style_handles[entity['id']]=font_handles[font]
     for index,(font,handle) in enumerate(font_handles.items()):

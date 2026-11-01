@@ -1,0 +1,55 @@
+Redirect stdout (file: C:\Users\ADMIN\AppData\Local\Temp\accc284242).
+
+AcCoreConsole: StdOutConsoleMode: processed-output: disabled,auto
+
+AutoCAD Core Engine Console - Copyright 2026 Autodesk, Inc.  All rights reserved. (X.118.0.0)
+
+
+
+Execution Path:
+
+C:\Program Files\Autodesk\DWG TrueView 2027 - English\accoreconsole.exe
+
+Current Directory: F:\dwg-react
+
+
+
+Version Number: X.118.0.0 (UNICODE)
+
+LogFilePath has been set to the working folder.
+
+CoreHeartBeat
+
+Regenerating model.
+
+CoreHeartBeat
+
+
+
+**** System Variable Changed ****
+
+1 of the monitored system variables has changed from the preferred value. Use SYSVARMONITOR command to view changes.
+
+
+
+
+
+
+
+
+
+
+
+
+
+_.QUIT
+
+
+
+Really want to discard all changes to drawing? <N>
+
+
+
+LogFilePath has been restored to ''.
+
+

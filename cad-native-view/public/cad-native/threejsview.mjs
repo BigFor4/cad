@@ -104,6 +104,7 @@ export function createView(decoded,THREE,{paper=false,fontFamily=family=>JSON.st
     object.userData.markupTextOutline=true;object.userData.cadTextLayout=l;
     object.userData.cadTextRaster={left:b[0]-padding/pixelScale,top:b[3]+padding/pixelScale,pixelScale};
     object.userData.cadText={...entities.get(item.entityId),geometry:{...item.geometry,insertion:[0,0,0],alignmentPoint:[0,0,0],normal:[0,0,1],xAxis:[1,0,0],rotation:0},displayText:item.displayText,textFormat:item.textFormat,textIssues:item.textIssues};
+    if(entities.get(item.entityId)?.geometry&&!item.decoration)object.userData.cadExportText=entities.get(item.entityId);
     // Older stored packets lack displayText. Resolve logical paragraphs from
     // the source, never expose controls or turn soft wraps into hard breaks.
     const cad=object.userData.cadText;
@@ -121,8 +122,12 @@ export function createView(decoded,THREE,{paper=false,fontFamily=family=>JSON.st
 export function captureSnapshot(root,THREE,{includeHidden=true}={}) {
   root.updateMatrixWorld(true);const objects=[],entities=[],layers=new Map((root.userData.cadLayers||[]).map(l=>[l.id,{...l}]));
   const worldFromView=root.userData.cadCoordinates?.viewToWcs||[1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1];
-  const replaced=new Set();
+  const replaced=new Set(),nativeTextCohorts=new Map(),exportedText=new Set();
   root.traverse(object=>{for(const source of object.odaImportedTextEdit?.sources || [])replaced.add(source);});
+  const initialMatrix=object=>{const value=object.userData.cadInitialWorld;return value?.clone?value.clone():value?.elements?new THREE.Matrix4().fromArray(value.elements):null;};
+  root.traverse(object=>{const native=object.userData.cadExportText,initial=initialMatrix(object);if(!native||!initial)return;
+    const key=native.id,cohort=nativeTextCohorts.get(key)||[];cohort.push({object,native,delta:object.matrixWorld.clone().multiply(initial.invert())});nativeTextCohorts.set(key,cohort);
+  });
   root.traverse(object=>{
     if(replaced.has(object))return;
     for(let parent=object.parent;parent;parent=parent.parent)if(parent.userData.drawType==='text' && parent.userData.richText)return;
@@ -147,6 +152,13 @@ export function captureSnapshot(root,THREE,{includeHidden=true}={}) {
     let visible=object.visible;for(let p=object.parent;p;p=p.parent)visible=visible&&p.visible;
     const id=object.uuid,currentColor=object.material?.color?.getHex?.()??0xffffff,explicit=object.userData.textColor||object.userData.lineColor,style=explicit&&explicit!==object.userData.cadSourceColor?{rgb:parseInt(explicit.replace('#',''),16)}:currentColor===object.userData.cadOriginalDisplayColor?object.userData.cadOriginalStyle:{rgb:currentColor};
     const wcs=new THREE.Matrix4().fromArray(transpose(worldFromView));
+    const sourceText=object.userData.cadExportText,cohort=sourceText&&nativeTextCohorts.get(sourceText.id);
+    if(cohort?.length&&cohort.every(entry=>!replaced.has(entry.object)&&entry.object.visible===object.visible&&entry.delta.elements.every((v,i)=>Math.abs(v-cohort[0].delta.elements[i])<1e-8)&&JSON.stringify(entry.object.userData.cadOriginalStyle)===JSON.stringify(object.userData.cadOriginalStyle)&&(!entry.object.userData.textColor||entry.object.userData.textColor===entry.object.userData.cadSourceColor)&&(!entry.object.userData.lineColor||entry.object.userData.lineColor===entry.object.userData.cadSourceColor))){
+      if(!exportedText.has(sourceText.id)){
+        exportedText.add(sourceText.id);
+        entities.push({...sourceText,layerId:layer,matrix:transpose(wcs.clone().multiply(cohort[0].delta).multiply(new THREE.Matrix4().fromArray(transpose(sourceText.matrix))).toArray()),visible,style,origin:'viewport-native-text'});
+      }return;
+    }
     if(object.userData.cadText){
       const textFrame=object.matrixWorld.clone(),raster=object.userData.cadTextRaster || object.userData.cadTextFrameBounds;
       if(raster){object.geometry.computeBoundingBox();const bounds=object.geometry.boundingBox;

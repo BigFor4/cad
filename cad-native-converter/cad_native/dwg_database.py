@@ -117,7 +117,11 @@ class Database:
         self.store(500 if default is not None else 42,handle,(r,s,h))
     def layer(self,handle,control,name,color,linetype,flags=0):
         r,s,h=self.object(51,handle,control);s.tu(name);r.bs(0);r.bs(16|flags|(29<<5))
-        r.bs(7);r.bl((0xC2000000|color)-0x100000000);r.u8(0)
+        if isinstance(color,dict):
+            method=color.get('colorMethod',194 if 'rgb' in color else 195)
+            value=color.get('rgb',color.get('aci',7))
+        else:method,value=194,color
+        r.bs(0);r.bl(((method<<24)|value)-0x100000000);r.u8(0)
         for target in (0,0,0,linetype):h.handle(target,code=5)
         self.store(51,handle,(r,s,h))
     def style(self,handle,control,name,font):

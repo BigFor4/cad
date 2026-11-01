@@ -2,15 +2,30 @@ import {getMeshBoundarySegments} from '../Three/js/DrawingSelectionGeometry.mjs'
 // Original planar face tracing for a solid-fill paint tool. CAD boundaries are
 // geometry, not pixels: zoom and background colors cannot change the region.
 export function tracePaintFaces(segments,point,tolerance=1e-6) {
- if(segments.length>4000)throw Error('Too many boundaries here. Zoom closer before filling.');
+ // Sweep bounding boxes instead of testing every pair in the drawing. Most
+ // CAD edges are disjoint; a global edge-count limit rejected simple rooms.
  const cuts=segments.map(()=>[0,1]),cross=(a,b)=>a[0]*b[1]-a[1]*b[0],sub=(a,b)=>[a[0]-b[0],a[1]-b[1]];
- for(let i=0;i<segments.length;i++)for(let j=i+1;j<segments.length;j++){
+ const bounds=segments.map(([a,b],i)=>({i,minX:Math.min(a[0],b[0]),maxX:Math.max(a[0],b[0]),minY:Math.min(a[1],b[1]),maxY:Math.max(a[1],b[1])})).sort((a,b)=>a.minX-b.minX);
+ for(let left=0;left<bounds.length;left++)for(let right=left+1;right<bounds.length&&bounds[right].minX<=bounds[left].maxX+tolerance;right++){
+  const first=bounds[left],second=bounds[right];if(first.maxY+tolerance<second.minY||second.maxY+tolerance<first.minY)continue;const i=first.i,j=second.i;
   const [a,b]=segments[i],[c,d]=segments[j],r=sub(b,a),s=sub(d,c),den=cross(r,s);if(Math.abs(den)<1e-12)continue;
   const v=sub(c,a),t=cross(v,s)/den,u=cross(v,r)/den;if(t>1e-9&&t<1-1e-9&&u>=0&&u<=1)cuts[i].push(t);if(u>1e-9&&u<1-1e-9&&t>=0&&t<=1)cuts[j].push(u);
  }
  const nodes=[],lookup=new Map(),edges=new Set();
  const node=p=>{const x=Math.round(p[0]/tolerance),y=Math.round(p[1]/tolerance),k=x+','+y;let i=lookup.get(k);if(i===undefined){i=nodes.length;lookup.set(k,i);nodes.push({p,links:[]});}return i;};
  segments.forEach(([a,b],i)=>{const ts=[...new Set(cuts[i])].sort((a,b)=>a-b);for(let k=1;k<ts.length;k++){const pair=[ts[k-1],ts[k]].map(t=>node([a[0]+(b[0]-a[0])*t,a[1]+(b[1]-a[1])*t]));const [u,v]=pair;if(u===v)continue;const key=Math.min(u,v)+':'+Math.max(u,v);if(edges.has(key))continue;edges.add(key);nodes[u].links.push(v);nodes[v].links.push(u);}});
+ // A dangling wire or a bridge between two islands is not a region boundary.
+ // Remove graph bridges before walking faces; otherwise the face ring walks
+ // out and back along a spur and supplies a self-touching hole to triangulation.
+ const discovered=new Int32Array(nodes.length),low=new Int32Array(nodes.length),parent=new Int32Array(nodes.length).fill(-1),bridges=new Set();let time=0;
+ for(let start=0;start<nodes.length;start++){
+  if(discovered[start])continue;discovered[start]=low[start]=++time;const stack=[{u:start,next:0}];
+  while(stack.length){const frame=stack[stack.length-1],u=frame.u;
+   if(frame.next<nodes[u].links.length){const v=nodes[u].links[frame.next++];if(v===parent[u])continue;if(!discovered[v]){parent[v]=u;discovered[v]=low[v]=++time;stack.push({u:v,next:0});}else low[u]=Math.min(low[u],discovered[v]);}
+   else{stack.pop();const p=parent[u];if(p>=0){low[p]=Math.min(low[p],low[u]);if(low[u]>discovered[p])bridges.add(Math.min(u,p)+':'+Math.max(u,p));}}
+  }
+ }
+ for(let u=0;u<nodes.length;u++)nodes[u].links=nodes[u].links.filter(v=>!bridges.has(Math.min(u,v)+':'+Math.max(u,v)));
  for(const n of nodes)n.links.sort((a,b)=>Math.atan2(nodes[a].p[1]-n.p[1],nodes[a].p[0]-n.p[0])-Math.atan2(nodes[b].p[1]-n.p[1],nodes[b].p[0]-n.p[0]));
  const visited=new Set(),faces=[];
  for(let start=0;start<nodes.length;start++)for(const next of nodes[start].links){if(visited.has(start+':'+next))continue;let u=start,v=next,ring=[],closed=false;for(let step=0;step<edges.size*2+1;step++){const key=u+':'+v;if(visited.has(key)){closed=u===start&&v===next;break;}visited.add(key);ring.push(nodes[u].p);const links=nodes[v].links,w=links[(links.indexOf(u)+links.length-1)%links.length];u=v;v=w;}
@@ -19,22 +34,52 @@ export function tracePaintFaces(segments,point,tolerance=1e-6) {
  const inside=(p,ring)=>{let hit=false;for(let i=0,j=ring.length-1;i<ring.length;j=i++){const a=ring[i],b=ring[j];if((a[1]>p[1])!==(b[1]>p[1])&&p[0]<(b[0]-a[0])*(p[1]-a[1])/(b[1]-a[1])+a[0])hit=!hit;}return hit;};
  const outer=faces.filter(f=>inside(point,f.ring)).sort((a,b)=>a.area-b.area)[0];if(!outer)return null;
  const holes=faces.filter(f=>f!==outer&&f.area<outer.area&&inside(f.ring[0],outer.ring)&&!inside(point,f.ring));
- const immediate=holes.filter(f=>!holes.some(other=>other!==f&&other.area>f.area&&inside(f.ring[0],other.ring)));
- return {outer:outer.ring,holes:immediate.map(f=>f.ring)};
+ // Adjacent enclosed cells (e.g. the wedges inside a circle) form one
+ // island. Earcut holes must not share edges with one another.
+ const islandEdges=new Map(),key=p=>`${Math.round(p[0]/tolerance)},${Math.round(p[1]/tolerance)}`;
+ for(const face of holes)for(let i=0;i<face.ring.length;i++){
+  const a=face.ring[i],b=face.ring[(i+1)%face.ring.length],ak=key(a),bk=key(b),id=ak<bk?ak+'|'+bk:bk+'|'+ak;
+  if(islandEdges.has(id))islandEdges.delete(id);else islandEdges.set(id,{a,b,ak,bk});
+ }
+ const outgoing=new Map();for(const edge of islandEdges.values()){const list=outgoing.get(edge.ak)||[];list.push(edge);outgoing.set(edge.ak,list);}
+ const rings=[],used=new Set();for(const first of islandEdges.values()){
+  if(used.has(first))continue;const ring=[];let edge=first;
+  while(edge&&!used.has(edge)){used.add(edge);ring.push(edge.a);if(edge.bk===first.ak){if(ring.length>=3)rings.push(ring);break;}const angle=Math.atan2(edge.b[1]-edge.a[1],edge.b[0]-edge.a[0]);edge=outgoing.get(edge.bk)?.filter(next=>!used.has(next)).sort((a,b)=>((Math.atan2(a.b[1]-a.a[1],a.b[0]-a.a[0])-angle+Math.PI*2)%(Math.PI*2))-((Math.atan2(b.b[1]-b.a[1],b.b[0]-b.a[0])-angle+Math.PI*2)%(Math.PI*2)))[0];}
+ }
+ const areaOf=ring=>Math.abs(ring.reduce((sum,p,i)=>sum+cross(p,ring[(i+1)%ring.length]),0)/2);
+ const topLevel=rings.filter(ring=>!rings.some(other=>other!==ring&&areaOf(other)>areaOf(ring)+tolerance*tolerance&&inside(ring[0],other)));
+ return {outer:outer.ring,holes:topLevel};
+}
+
+export function triangulatePaintRegion(region,THREE){
+ const outline=region.outer.map(p=>new THREE.Vector2(...p)),holes=region.holes.map(r=>r.map(p=>new THREE.Vector2(...p)));
+ // ShapeUtils removes duplicate closing vertices in-place. Flatten only
+ // afterwards, otherwise every following hole uses shifted vertex indices.
+ const triangles=THREE.ShapeUtils.triangulateShape(outline,holes),points=[...outline,...holes.flat()],positions=[];
+ for(const triangle of triangles)for(const i of triangle)positions.push(points[i].x,0,points[i].y);
+ return positions;
+}
+
+export function findPaintRegion(segments,point,unit,maximum){
+ const tolerance=Math.max(1e-7,unit*.1),within=(segment,radius)=>Math.min(segment[0][0],segment[1][0])<=point[0]+radius&&Math.max(segment[0][0],segment[1][0])>=point[0]-radius&&Math.min(segment[0][1],segment[1][1])<=point[1]+radius&&Math.max(segment[0][1],segment[1][1])>=point[1]-radius;
+ for(const radius of [...new Set([32,96,256].map(p=>Math.min(maximum,p*unit)).concat(maximum))]){
+  const region=tracePaintFaces(segments.filter(segment=>within(segment,radius)),point,tolerance);
+  if(region){const reach=Math.max(...region.outer.flatMap(p=>[Math.abs(p[0]-point[0]),Math.abs(p[1]-point[1])]))+tolerance;return tracePaintFaces(segments.filter(segment=>within(segment,Math.max(radius,reach))),point,tolerance);}
+ }return null;
 }
 
 export function createPaintTool(editor,THREE,commands,viewport,onMessage) {
- let active=false,color='#ffffff',opacity=1,preview=null,previewTimer=null,previewRegion=null;const ray=new THREE.Raycaster(),plane=new THREE.Plane(new THREE.Vector3(0,1,0),0),cursor=document.createElement('div');
+ let active=false,color='#ffffff',opacity=1,preview=null,previewTimer=null,previewRegion=null,busy=false,worker=null,jobId=0,previewVersion=0;const pending=new Map(),regions=[];const meshBoundaries=new WeakMap();const ray=new THREE.Raycaster(),plane=new THREE.Plane(new THREE.Vector3(0,1,0),0),cursor=document.createElement('div');
  cursor.className='cad-paint-cursor';cursor.style.cssText='display:none;position:absolute;z-index:1200;pointer-events:none;align-items:center;gap:8px;white-space:nowrap';
- cursor.innerHTML='<i style="display:block;width:24px;height:24px;background:currentColor;mask:url(/cad-native/paint-icon.svg) center/contain no-repeat"></i><span style="background:#1b232d;padding:4px 7px;border:1px solid #435163;border-radius:4px;font:11px sans-serif">Fill region</span>';
+ cursor.innerHTML='<i style="display:block;width:24px;height:24px;background:#fff;filter:drop-shadow(0 1px 1px #000);mask:url(/cad-native/paint-icon.svg) center/contain no-repeat"></i><span style="background:#1b232d;color:#fff;padding:4px 7px;border:1px solid #435163;border-radius:4px;font:11px sans-serif">Fill region</span>';
  viewport.append(cursor);
  function visible(o){for(let p=o;p&&p!==editor.scene;p=p.parent)if(!p.visible)return false;return true;}
- function context(e){const rect=viewport.getBoundingClientRect();ray.setFromCamera(new THREE.Vector2((e.clientX-rect.left)/rect.width*2-1,-(e.clientY-rect.top)/rect.height*2+1),editor.camera);const point=ray.ray.intersectPlane(plane,new THREE.Vector3());if(!point)return null;const unit=2*point.distanceTo(editor.camera.position)*Math.tan(editor.camera.fov*Math.PI/360)/rect.height/editor.camera.zoom;ray.params.Line.threshold=unit*2;return {point,unit,rect};}
- let cached=null;const boxes=new WeakMap(),invalidate=()=>{cached=null};
+ function context(e){const rect=viewport.getBoundingClientRect(),camera=editor.camera;ray.setFromCamera(new THREE.Vector2((e.clientX-rect.left)/rect.width*2-1,-(e.clientY-rect.top)/rect.height*2+1),camera);const point=ray.ray.intersectPlane(plane,new THREE.Vector3());if(!point)return null;const unit=camera.isOrthographicCamera?(camera.top-camera.bottom)/rect.height/camera.zoom:2*point.distanceTo(camera.position)*Math.tan(camera.fov*Math.PI/360)/rect.height/camera.zoom;ray.params.Line.threshold=unit*2;return {point,unit,rect};}
+ let cached=null;const boxes=new WeakMap(),invalidate=()=>{cached=null;regions.length=0};
  for(const name of ['sceneGraphChanged','objectChanged','objectAdded','objectRemoved'])editor.signals[name]?.add(invalidate);
  function candidates(){if(!cached){cached=[];editor.scene.updateMatrixWorld(true);editor.scene.traverse(o=>{if(o.geometry&&!o.userData.cadDecoration&&o.userData.cadRole!=='helper'&&!o.userData.textBoxFrame){o.geometry.computeBoundingBox();boxes.set(o,o.geometry.boundingBox.clone().applyMatrix4(o.matrixWorld));cached.push(o)}});}return cached.filter(visible);}
  function target(objects){const point=ray.ray.intersectPlane(plane,new THREE.Vector3());const nearby=point?objects.filter(o=>boxes.get(o)?.distanceToPoint(point)<=ray.params.Line.threshold*2):objects;const hits=ray.intersectObjects(nearby,false).filter(h=>!h.object.userData.locked&&!h.object.userData.layerLocked);const edge=hits.find(h=>h.object.isLine||(['LINE','LWPOLYLINE','POLYLINE_2D'].includes(h.object.userData.cadAnalytic?.geometry?.kind)&&h.object.userData.cadAnalytic.geometry.constantWidth));return (edge||hits[0])?.object;}
- function boundaries(objects,ctx){const segments=[],radius=ctx.unit*Math.max(ctx.rect.width,ctx.rect.height)*1.5;
+ function boundaries(objects,ctx){const segments=[],radius=ctx.radius??ctx.unit*Math.max(ctx.rect.width,ctx.rect.height)*1.5;
   const seen=new Set(),transpose=m=>Array.from({length:16},(_,i)=>m[(i%4)*4+Math.floor(i/4)]);
   for(const o of objects){
    const source=o.userData.cadAnalytic,g=source?.geometry;
@@ -50,30 +95,41 @@ export function createPaintTool(editor,THREE,commands,viewport,onMessage) {
    const box=boxes.get(o);if(box&&box.distanceToPoint(ctx.point)>radius)continue;
    // Triangle interiors are not barriers. Only the outside and hole contours
    // participate in connected-region coverage.
-   const boundary=getMeshBoundarySegments(o.geometry);if(!boundary)continue;
+   if(seen.has(o.userData.cadAnalytic?.id))continue;
+   let boundary=meshBoundaries.get(o.geometry);if(boundary===undefined){boundary=getMeshBoundarySegments(o.geometry);meshBoundaries.set(o.geometry,boundary);}if(!boundary)continue;
    for(let i=0;i+5<boundary.length;i+=6){const a=new THREE.Vector3(boundary[i],boundary[i+1],boundary[i+2]).applyMatrix4(o.matrixWorld),b=new THREE.Vector3(boundary[i+3],boundary[i+4],boundary[i+5]).applyMatrix4(o.matrixWorld);segments.push([[a.x,a.z],[b.x,b.z]]);}
   }
-  for(const o of objects){if(boxes.get(o)?.distanceToPoint(ctx.point)>radius)continue;if(!o.isLine||o.userData.cadText||o.userData.drawType==='text'||o.userData.odaDrawingRole==='text')continue;const a=o.geometry.getAttribute('position');if(!a)continue;o.updateWorldMatrix(true,false);const index=o.geometry.index,count=index?index.count:a.count;const at=i=>new THREE.Vector3().fromBufferAttribute(a,index?index.getX(i):i).applyMatrix4(o.matrixWorld);for(let i=0;i+1<count;i+=o.isLineSegments?2:1){const p=at(i),q=at(i+1);if(Math.min(p.x,q.x)>ctx.point.x+radius||Math.max(p.x,q.x)<ctx.point.x-radius||Math.min(p.z,q.z)>ctx.point.z+radius||Math.max(p.z,q.z)<ctx.point.z-radius)continue;segments.push([[p.x,p.z],[q.x,q.z]]);}}
+  for(const o of objects){if(boxes.get(o)?.distanceToPoint(ctx.point)>radius)continue;if(!o.isLine||o.userData.cadText||o.userData.drawType==='text'||o.userData.odaDrawingRole==='text')continue;const a=o.geometry.getAttribute('position');if(!a)continue;o.updateWorldMatrix(true,false);const index=o.geometry.index,count=index?index.count:a.count;const at=i=>new THREE.Vector3().fromBufferAttribute(a,index?index.getX(i%count):i%count).applyMatrix4(o.matrixWorld);for(let i=0;i<(o.isLineLoop?count:count-1);i+=o.isLineSegments?2:1){const p=at(i),q=at(i+1);if(Math.min(p.x,q.x)>ctx.point.x+radius||Math.max(p.x,q.x)<ctx.point.x-radius||Math.min(p.z,q.z)>ctx.point.z+radius||Math.max(p.z,q.z)<ctx.point.z-radius)continue;segments.push([[p.x,p.z],[q.x,q.z]]);}}
   return segments;
  }
- function down(e){if(!active||e.button!==0||e.target.tagName!=='CANVAS')return;e.preventDefault();e.stopImmediatePropagation();try{
+ async function down(e){if(!active||e.button!==0||e.target.tagName!=='CANVAS')return;e.preventDefault();e.stopImmediatePropagation();if(busy)return;busy=true;clearPreview();try{
   const ctx=context(e);if(!ctx)return;const objects=candidates(),hit=target(objects);
-  if(hit){const id=hit.userData.drawingEntityId||hit.userData.cadEntityId;const cohort=[];if(id)editor.scene.traverse(o=>{if(o.geometry&&visible(o)&&o.userData.cadRole!=='helper'&&(o.userData.drawingEntityId||o.userData.cadEntityId)===id)cohort.push(o)});else cohort.push(hit);const editable=editor.prepareCadEditObjects?.(cohort)||cohort;editor.execute(new commands.SetOdaObjectColorCommand(editor,editable,color+Math.round(opacity*255).toString(16).padStart(2,'0')));clearPreview();onMessage('Object color changed');return;}
-  const region=findRegion(objects,ctx);clearPreview();if(!region){onMessage('No closed boundary found at this point.');return;}
-  const outline=region.outer.map(p=>new THREE.Vector2(...p)),holes=region.holes.map(r=>r.map(p=>new THREE.Vector2(...p))),points=[...outline,...holes.flat()],triangles=THREE.ShapeUtils.triangulateShape(outline,holes),positions=[];
-  for(const tri of triangles)for(const i of tri)positions.push(points[i].x,0,points[i].y);
-  const geometry=new THREE.BufferGeometry().setAttribute('position',new THREE.Float32BufferAttribute(positions,3));const mesh=new THREE.Mesh(geometry,new THREE.MeshBasicMaterial({color,opacity,transparent:opacity<1,side:THREE.DoubleSide,depthWrite:false,polygonOffset:true,polygonOffsetFactor:2,polygonOffsetUnits:2}));mesh.renderOrder=-20;mesh.name='Solid fill';mesh.userData={drawType:'fill',entityType:'HATCH',drawingEntityId:'fill:'+mesh.uuid,cadLayerId:'viewport-default',layerName:'Markup',lineColor:color,opacity,fillRegion:region};editor.execute(new commands.AddObjectCommand(editor,mesh));onMessage('Solid fill created');
- }catch(error){onMessage(error.message);}}
- function clearPreview(){if(previewTimer)clearTimeout(previewTimer);previewTimer=null;if(preview){preview.removeFromParent();preview.geometry.dispose();preview.material.dispose();preview=null;}previewRegion=null;editor.requestDrawingRender?.();}
- function findRegion(objects,ctx){return tracePaintFaces(boundaries(objects,ctx),[ctx.point.x,ctx.point.z],Math.max(1e-7,ctx.unit*.1));}
+  if(hit){const id=hit.userData.drawingEntityId||hit.userData.cadEntityId;const cohort=[];if(id)editor.scene.traverse(o=>{if(o.geometry&&visible(o)&&o.userData.cadRole!=='helper'&&(o.userData.drawingEntityId||o.userData.cadEntityId)===id)cohort.push(o)});else cohort.push(hit);const editable=editor.prepareCadEditObjects?.(cohort)||cohort;editor.execute(new commands.SetOdaObjectColorCommand(editor,editable,color+Math.round(opacity*255).toString(16).padStart(2,'0')));editor.deselect?.();editor.signals.selectionSetChanged?.dispatch([]);clearPreview();onMessage('Object color changed');return;}
+  onMessage('Finding closed region…');const region=await findRegion(objects,ctx);if(!active)return;clearPreview();if(!region){onMessage('No closed boundary found at this point.');return;}
+  const positions=triangulatePaintRegion(region,THREE);
+  const geometry=new THREE.BufferGeometry().setAttribute('position',new THREE.Float32BufferAttribute(positions,3));const mesh=new THREE.Mesh(geometry,new THREE.MeshBasicMaterial({color,opacity,transparent:opacity<1,side:THREE.DoubleSide,depthWrite:false,polygonOffset:true,polygonOffsetFactor:2,polygonOffsetUnits:2}));mesh.renderOrder=-20;mesh.name='Solid fill';mesh.userData={drawType:'fill',entityType:'HATCH',drawingEntityId:'fill:'+mesh.uuid,cadLayerId:'viewport-default',layerName:'Markup',lineColor:color,opacity,fillRegion:region};editor.execute(new commands.AddObjectCommand(editor,mesh,false));onMessage('Solid fill created');
+ }catch(error){onMessage(error.message);}finally{busy=false;}}
+ function clearPreview(){previewVersion++;if(previewTimer)clearTimeout(previewTimer);previewTimer=null;if(preview){preview.removeFromParent();preview.geometry.dispose();preview.material.dispose();preview=null;}previewRegion=null;editor.requestDrawingRender?.();}
+ async function findRegion(objects,ctx){
+  const point=[ctx.point.x,ctx.point.z],inside=ring=>{let hit=false;for(let i=0,j=ring.length-1;i<ring.length;j=i++){const a=ring[i],b=ring[j];if((a[1]>point[1])!==(b[1]>point[1])&&point[0]<(b[0]-a[0])*(point[1]-a[1])/(b[1]-a[1])+a[0])hit=!hit;}return hit;};
+  const cachedRegion=regions.find(region=>inside(region.outer)&&!region.holes.some(inside));if(cachedRegion)return cachedRegion;
+  // Yield once so the busy state/cursor can paint before collecting geometry.
+  await new Promise(resolve=>setTimeout(resolve,0));
+  const segments=boundaries(objects,ctx),maximum=ctx.unit*Math.max(ctx.rect.width,ctx.rect.height)*1.5;let region;
+  if(typeof Worker==='undefined')region=findPaintRegion(segments,point,ctx.unit,maximum);
+  else{
+   if(!worker){worker=new Worker(new URL('./paint-region-worker.mjs',import.meta.url),{type:'module'});worker.onmessage=({data})=>{const task=pending.get(data.id);if(!task)return;pending.delete(data.id);data.error?task.reject(Error(data.error)):task.resolve(data.region);};worker.onerror=()=>{for(const task of pending.values())task.reject(Error('Region worker failed.'));pending.clear();worker?.terminate();worker=null;};}
+   region=await new Promise((resolve,reject)=>{const id=++jobId;pending.set(id,{resolve,reject});worker.postMessage({id,segments,point,unit:ctx.unit,maximum});});
+  }
+  if(region){regions.unshift(region);if(regions.length>16)regions.pop();}return region;
+ }
  function showPreview(region){
-  if(!region)return;const outline=region.outer.map(p=>new THREE.Vector2(...p)),holes=region.holes.map(r=>r.map(p=>new THREE.Vector2(...p))),points=[...outline,...holes.flat()],triangles=THREE.ShapeUtils.triangulateShape(outline,holes),positions=[];
-  for(const tri of triangles)for(const i of tri)positions.push(points[i].x,0,points[i].y);
+  if(!region)return;const positions=triangulatePaintRegion(region,THREE);
   preview=new THREE.Mesh(new THREE.BufferGeometry().setAttribute('position',new THREE.Float32BufferAttribute(positions,3)),new THREE.MeshBasicMaterial({color,opacity:.28,transparent:true,side:THREE.DoubleSide,depthWrite:false}));preview.renderOrder=-19;preview.userData={cadRole:'helper',cadPaintPreview:true};preview.raycast=()=>{};editor.scene.add(preview);previewRegion=region;editor.requestDrawingRender?.();
  }
- function move(e){if(!active||e.target.tagName!=='CANVAS')return;e.stopImmediatePropagation();e.target.style.cursor='none';const rect=viewport.getBoundingClientRect();cursor.style.display='flex';cursor.style.left=(e.clientX-rect.left+9)+'px';cursor.style.top=(e.clientY-rect.top+7)+'px';cursor.style.color=color;const ctx=context(e),hit=ctx&&target(candidates());cursor.querySelector('span').textContent=hit?'Change object color':'Fill connected region';clearPreview();if(ctx&&!hit)previewTimer=setTimeout(()=>{try{if(active)showPreview(findRegion(candidates(),ctx));}catch{cursor.querySelector('span').textContent='Zoom closer to inspect region';}},140);}
+ function move(e){if(!active||e.target.tagName!=='CANVAS')return;e.stopImmediatePropagation();e.target.style.cursor='none';const rect=viewport.getBoundingClientRect();cursor.style.display='flex';cursor.style.left=(e.clientX-rect.left+9)+'px';cursor.style.top=(e.clientY-rect.top+7)+'px';cursor.style.color=color;const ctx=context(e),hit=ctx&&target(candidates());cursor.querySelector('span').textContent=hit?'Change object color':'Fill connected region';clearPreview();const version=previewVersion;if(ctx&&!hit&&!busy&&!pending.size)previewTimer=setTimeout(async()=>{try{const region=await findRegion(candidates(),ctx);if(active&&!busy&&version===previewVersion)showPreview(region);}catch{cursor.querySelector('span').textContent='No closed region preview';}},180);}
  function block(e){if(active&&e.target.tagName==='CANVAS'&&e.button===0){e.preventDefault();e.stopImmediatePropagation();}}
  const leave=()=>{cursor.style.display='none';clearPreview();};
  viewport.addEventListener('pointerdown',down,true);viewport.addEventListener('pointermove',move,true);viewport.addEventListener('pointerup',block,true);viewport.addEventListener('click',block,true);viewport.addEventListener('pointerleave',leave);
- return {setActive(value){active=value;cursor.style.display='none';clearPreview();if(!value)viewport.querySelector('canvas')?.style.removeProperty('cursor');},get active(){return active},setColor(value){opacity=/^#[\da-f]{8}$/i.test(value)?parseInt(value.slice(7),16)/255:1;color=value.slice(0,7);clearPreview();},dispose(){clearPreview();for(const name of ['sceneGraphChanged','objectChanged','objectAdded','objectRemoved'])editor.signals[name]?.remove(invalidate);viewport.removeEventListener('pointerdown',down,true);viewport.removeEventListener('pointermove',move,true);viewport.removeEventListener('pointerup',block,true);viewport.removeEventListener('click',block,true);viewport.removeEventListener('pointerleave',leave);cursor.remove()}};
+ return {setActive(value){active=value;if(value){editor.deselect?.();editor.signals.selectionSetChanged?.dispatch([]);}viewport.classList.toggle('cad-paint-active',value);editor.cadPaintActive=value;cursor.style.display='none';clearPreview();if(!value)viewport.querySelector('canvas')?.style.removeProperty('cursor');},get active(){return active},setColor(value){opacity=/^#[\da-f]{8}$/i.test(value)?parseInt(value.slice(7),16)/255:1;color=value.slice(0,7);clearPreview();},dispose(){active=false;worker?.terminate();for(const task of pending.values())task.reject(Error('Paint tool disposed'));pending.clear();editor.cadPaintActive=false;viewport.classList.remove('cad-paint-active');clearPreview();for(const name of ['sceneGraphChanged','objectChanged','objectAdded','objectRemoved'])editor.signals[name]?.remove(invalidate);viewport.removeEventListener('pointerdown',down,true);viewport.removeEventListener('pointermove',move,true);viewport.removeEventListener('pointerup',block,true);viewport.removeEventListener('click',block,true);viewport.removeEventListener('pointerleave',leave);cursor.remove()}};
 }

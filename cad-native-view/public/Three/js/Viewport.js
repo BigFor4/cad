@@ -1,5 +1,6 @@
 import { textSelectionMaterial } from './DrawingTextSelection.mjs';
 import {createDrawingSnapGripOverlay} from './DrawingSnapGripOverlay.mjs';
+import {selectionGripCandidates} from './DrawingSelectionGrips.mjs';
 import {createDrawingSelectionBatch} from './DrawingSelectionBatch.mjs';
 import {createDrawingMovePreview} from './DrawingMovePreview.mjs';
 import {createDrawingPdfTextMeshes} from './DrawingPdfText.mjs';
@@ -220,7 +221,7 @@ function Viewport( editor ) {
 			transformBaseMarker.style.left = `${ basePixel.x - rect.left }px`;
 			transformBaseMarker.style.top = `${ basePixel.y - rect.top }px`;
 		}
-		if ( textInput || ! selectionCenterLocal || ! selectionCenterAnchor?.parent || ! selectedObjects.length ) { selectionCenterMarker.style.display = 'none'; return; }
+		if ( textInput || ! selectionCenterLocal || ! selectionCenterAnchor?.parent || ! selectedObjects.length || selectedObjects.length===1 && (isTextDrawingObject(selectedObjects[0]) || ['circle','arc'].includes(selectedObjects[0].userData.drawingDescriptor?.geometry?.kind)) ) { selectionCenterMarker.style.display = 'none'; return; }
 		selectionCenterAnchor.updateWorldMatrix( true, false );
 		const point = selectionCenterLocal.clone().applyMatrix4( selectionCenterAnchor.matrixWorld ).project( camera );
 		const rect = container.dom.getBoundingClientRect();
@@ -894,8 +895,8 @@ function Viewport( editor ) {
 			}
 		}
 		if ( targets.length && targets.every( isEditableTextDrawingObject ) ) return [];
-		if ( ! targets.length || ! editor.objectSnapIndexReady || objectSnapPointsDirty ) return [];
-		const key = `${ geometryRevision }:${ targets.map( object => object.uuid ).join( ',' ) }`;
+		if ( ! targets.length ) return [];
+		const key = `${ geometryRevision }:${ editor.objectSnapIndexReady && !objectSnapPointsDirty }:${ targets.map( object => object.uuid ).join( ',' ) }`;
 		if ( key === selectionSnapGripCandidateKey ) return selectionSnapGripCandidates;
 		const targetSet = new Set( targets );
 		const belongsToSelection = object => {
@@ -908,8 +909,14 @@ function Viewport( editor ) {
 			const id = snapSourceIdForObject( target ); if ( id ) sourceIds.add( id );
 		}
 		const candidates = [];
+		const nativeSources=new Set();
+		for(const target of targets)target.traverse?.(object=>{
+			const native=nativeGeometrySnapData(object);if(!native?.points.length)return;
+			nativeSources.add(snapSourceIdForObject(object));object.updateWorldMatrix(true,false);
+			for(const candidate of native.points)candidates.push({...candidate,sourceObject:object,localPoint:object.worldToLocal(candidate.point.clone())});
+		});
 		for ( const sourceId of sourceIds ) for ( const candidate of snapPointsForSource( sourceId ) ) {
-			if ( isMoveSourceSnap( candidate ) && candidate.sourceObject && belongsToSelection( candidate.sourceObject ) ) candidates.push( candidate );
+			if ( !nativeSources.has(sourceId) && isMoveSourceSnap( candidate ) && candidate.sourceObject && belongsToSelection( candidate.sourceObject ) ) candidates.push( candidate );
 		}
 		selectionSnapGripCandidateKey = key;
 		selectionSnapGripCandidates = candidates;
@@ -918,7 +925,7 @@ function Viewport( editor ) {
 	function syncSelectionSnapGrips() {
 		const nativeEditGrips = drawingEditMode && editor.getNativeGeometryCapabilities?.().operations?.length;
 		const eligible = drawingMode === 'select' && ! textInput && ! nativeGeometryGrip && ! nativeEditGrips;
-		const candidates = eligible ? selectedSourceSnapCandidates() : [];
+		const candidates = eligible ? selectionGripCandidates(selectedSourceSnapCandidates()) : [];
 		const activeIds = new Set();
 		const occupiedPixels = new Set();
 		drawingView();
@@ -1778,6 +1785,7 @@ function Viewport( editor ) {
 	};
 
 	function renderPassiveSnapPreview( sourceId, view, rect, cursor, activeCandidateId ) {
+		if(drawingMode==='select'&&!cadTransform&&selectedObjects.some(object=>snapSourceIdForObject(object)===sourceId)) {clearPassiveSnapPreview();return;}
 		const candidates = snapPointsForSource( sourceId )
 			.filter( candidate => [ 'endpoint', 'midpoint', 'center', 'quadrant' ].includes( candidate.type ) );
 		const circleEntries = queryObjectSnapIndex( objectSnapCircleIndex, objectSnapOverlayCircleIndex, cursor, view, Math.max( 36, ( Number( editor.objectSnapTolerance ) || 13 ) * 2 ) )
@@ -2094,7 +2102,9 @@ function Viewport( editor ) {
 	function setEditHandlesVisible( object, visible ) {
 		for ( const handle of editHandles ) {
 			const keepTextResizeHandles = activeTransformMode === 'scale' && isEditableTextDrawingObject( object );
-			handle.visible = drawingEditMode && visible && ( ! activeTransformMode || keepTextResizeHandles ) && handle.userData.editObject === object;
+			// Text resize/move uses the eight screen-space grips. Rendering the
+			// world-space sprites as well made each corner look like two squares.
+			handle.visible = !isTextDrawingObject(object) && drawingEditMode && visible && ( ! activeTransformMode || keepTextResizeHandles ) && handle.userData.editObject === object;
 		}
 	}
 
@@ -3428,6 +3438,11 @@ function Viewport( editor ) {
 		textWidthGrip.style.display = cadTransform ? 'none' : '';
 		textWidthGrip.style.left = `${ projected.x - rect.left }px`;
 		textWidthGrip.style.top = `${ projected.y - rect.top }px`;
+		// The width handle replaces the coincident midpoint; one visible grip
+		// must own that location, including when the text frame is rotated.
+		for(const marker of textCornerGripLayer.children){
+			if(marker.odaWorldPoint?.distanceToSquared(textWidthGrip.odaWorldPoint)<1e-10)marker.style.display='none';
+		}
 	}
 
 	function syncTextEditButton() {
@@ -5365,6 +5380,12 @@ function Viewport( editor ) {
 
 	function getSelectionEdgeGeometry( source ) {
 		const geometry = source.geometry;
+		if(source.userData.fillRegion){
+			if(selectionEdgeCache.has(geometry))return selectionEdgeCache.get(geometry);
+			const positions=[],region=source.userData.fillRegion;
+			for(const ring of [region.outer,...region.holes])for(let i=0;i<ring.length;i++){const a=ring[i],b=ring[(i+1)%ring.length];positions.push(a[0],0,a[1],b[0],0,b[1]);}
+			const outline=new LineSegmentsGeometry().setPositions(positions);selectionEdgeCache.set(geometry,outline);return outline;
+		}
         const prepared=geometry.getAttribute('cadTextContourPosition');
         if(prepared){
             if(!selectionEdgeCache.has(geometry))selectionEdgeCache.set(geometry,new LineSegmentsGeometry().setPositions(prepared.array));
@@ -6579,6 +6600,7 @@ function Viewport( editor ) {
 	}
 
 	function updateSelectionCursor( event ) {
+		if(editor.cadPaintActive){selectionCursor.style.display='none';eraserCursor.style.display='none';objectSnapMarker.style.display='none';if(renderer)renderer.domElement.style.cursor='none';return;}
 		if ( drawingMode === 'eraser' && event.target === renderer?.domElement ) {
 			selectionCursor.style.display = 'none';
 			renderer.domElement.style.cursor = 'none';

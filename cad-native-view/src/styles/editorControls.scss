@@ -282,3 +282,10 @@
     width: min(196px, calc(100vw - 16px));
   }
 }
+// Paint owns the pointer. Hide stale CAD pick/snap overlays immediately, even
+// before the next pointer event refreshes the viewport cursor.
+.cad-paint-active {
+  canvas { cursor: none !important; }
+  .oda-selection-cursor, .oda-eraser-cursor, .oda-osnap-marker,
+  .oda-selection-snap-grips, .oda-selection-center { display: none !important; }
+}
