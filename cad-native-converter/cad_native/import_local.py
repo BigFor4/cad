@@ -66,7 +66,7 @@ def main():
                 if artifact.is_file():
                     keys[name] = prefix+'/'+name
                     store.objects.fput_object(store.bucket, keys[name], str(artifact), content_type=mime)
-            target = {'THREEJSVIEW': 'view.cadview', 'DXF': 'output.dxf', 'SVG': 'output.svg'}[old['formatTo']]
+            target = {'DWG':'output.dwg','THREEJSVIEW': 'view.cadview', 'DXF': 'output.dxf', 'SVG': 'output.svg','PDF':'output.pdf'}[old['formatTo']]
             if not {'report.json', 'metrics.json', target}.issubset(keys):
                 print(f'Skipped incomplete artifacts for {old["id"]}')
                 continue

@@ -13,11 +13,12 @@ from .view import read_snapshot,write_view,strict_json
 
 FORMATS=('DWG','DXF','DWF','DWFx','SVG','PDF','THREEJSVIEW')
 READERS=('DWG','DXF','THREEJSVIEW','SVG','PDF','DWF')
-WRITERS=('SVG','DXF','THREEJSVIEW','PDF')
+WRITERS=('SVG','DXF','THREEJSVIEW','PDF','DWG')
 
 
 def request_signature(request):
-    defaults={'SVG':{'profile':'static-2d-subset','paper':True},'DXF':{'profile':'ascii-ac1024-geometry-subset','version':'AC1024'},
+    dwg_options={'profile':'native-dwg-source-copy-v1'} if request['formatForm']=='DWG' else {'profile':'ac1032-edited-scene-geometry-v1','version':'AC1032'}
+    defaults={'DWG':dwg_options,'SVG':{'profile':'static-2d-subset','paper':True},'DXF':{'profile':'ascii-ac1024-geometry-subset','version':'AC1024'},
         'PDF':{'profile':'vector-pdf-2d-subset'},'THREEJSVIEW':{'profile':'diagnostic-analytic-0.1'}}
     options={'curveTolerance':{'value':1.,'unit':'drawing-unit'},**defaults.get(request['formatTo'],{}),**request.get('targetOptions',{})}
     normalized={**request,'mode':request.get('mode','geometry'),'targetOptions':options}
@@ -34,6 +35,14 @@ class ConversionError(DwgError):
         super().__init__(message);self.code,self.status=code,status
 
 
+def file_sha256(path):
+    digest=hashlib.sha256()
+    with Path(path).open('rb') as stream:
+        for chunk in iter(lambda:stream.read(1024*1024),b''):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
 def validate_request(request):
     if not isinstance(request,dict) or set(request)-{'sourceVersionId','formatForm','formatTo','mode','targetOptions'}:
         raise ConversionError('INVALID_FORMAT_PAIR','Only sourceVersionId, formatForm, formatTo, mode and targetOptions are accepted',400)
@@ -44,22 +53,33 @@ def validate_request(request):
     if mode not in ('geometry','presentation','strict-native'):raise ConversionError('INVALID_OPTIONS','Invalid mode',400)
     options=request.get('targetOptions',{})
     if not isinstance(options,dict) or set(options)-{'curveTolerance','paper','version','profile'}:raise ConversionError('INVALID_TARGET_OPTIONS','Unknown target option',400)
-    allowed={'SVG':{'curveTolerance','paper','profile'},'DXF':{'curveTolerance','version','profile'},'THREEJSVIEW':{'curveTolerance','profile'},'PDF':{'curveTolerance','profile'}}
+    allowed={'DWG':{'profile','version','curveTolerance'},'SVG':{'curveTolerance','paper','profile'},'DXF':{'curveTolerance','version','profile'},'THREEJSVIEW':{'curveTolerance','profile'},'PDF':{'curveTolerance','profile'}}
     if request['formatTo'] in allowed and set(options)-allowed[request['formatTo']]:raise ConversionError('INVALID_TARGET_OPTIONS','Option belongs to another target format',400)
     if type(options.get('paper',True))!=bool:raise ConversionError('INVALID_TARGET_OPTIONS','paper must be boolean',400)
     tolerance=options.get('curveTolerance',{'value':1.,'unit':'drawing-unit'})
     if not isinstance(tolerance,dict) or set(tolerance)!={'value','unit'} or type(tolerance.get('value')) not in (int,float) or not math.isfinite(tolerance['value']) or tolerance['value']<=0 or not isinstance(tolerance['unit'],str):raise ConversionError('INVALID_TARGET_OPTIONS','curveTolerance requires a positive value and unit',400)
     if request['formatTo']=='DXF' and options.get('version','AC1024')!='AC1024':raise ConversionError('UNSUPPORTED_CONVERSION','Only ASCII AC1024 DXF output is implemented')
-    profiles={'SVG':'static-2d-subset','DXF':'ascii-ac1024-geometry-subset','THREEJSVIEW':'diagnostic-analytic-0.1','PDF':'vector-pdf-2d-subset'}
+    source_copy=request['formatForm']=='DWG' and options.get('profile','native-dwg-source-copy-v1')=='native-dwg-source-copy-v1'
+    if request['formatTo']=='DWG' and not source_copy and options.get('version','AC1032')!='AC1032':
+        raise ConversionError('UNSUPPORTED_DWG_VERSION','Edited scene DWG writer supports AC1032 only')
+    profiles={'DWG':'native-dwg-source-copy-v1' if source_copy else 'ac1032-edited-scene-geometry-v1','SVG':'static-2d-subset','DXF':'ascii-ac1024-geometry-subset','THREEJSVIEW':'diagnostic-analytic-0.1','PDF':'vector-pdf-2d-subset'}
     if 'profile' in options and options['profile']!=profiles.get(request['formatTo']):raise ConversionError('UNSUPPORTED_CONVERSION','Target profile not implemented')
     return request
 
 
 def preflight(request):
     validate_request(request)
-    possible=request['formatForm'] in READERS and request['formatTo'] in WRITERS
-    if request.get('mode')=='strict-native':raise ConversionError('STRICT_EXPORT_BLOCKED','Independent native preservation is not proven; strict export is blocked')
+    identity_dwg=request['formatForm']=='DWG' and request['formatTo']=='DWG' and request.get('targetOptions',{}).get('profile','native-dwg-source-copy-v1')=='native-dwg-source-copy-v1'
+    possible=identity_dwg or (request['formatForm'] in READERS and request['formatTo'] in WRITERS)
+    if request.get('mode')=='strict-native' and not identity_dwg:raise ConversionError('STRICT_EXPORT_BLOCKED','Independent native preservation is not proven; strict export is blocked')
     if not possible:raise ConversionError('UNSUPPORTED_CONVERSION','This reader/writer pair is not implemented; no fallback will run')
+    if identity_dwg:
+        return {'ready':True,'formatForm':'DWG','formatTo':'DWG','complete':True,'autocadComparisonVerified':False,
+                'profile':'native-dwg-source-copy-v1','warnings':['Exports the immutable original DWG byte-for-byte. Viewport/model edits are not serialized.']}
+    if request['formatTo']=='DWG':
+        return {'ready':True,'formatForm':request['formatForm'],'formatTo':'DWG','complete':False,
+                'autocadComparisonVerified':False,'profile':'ac1032-edited-scene-geometry-v1',
+                'warnings':['Exports edited model-space geometry to AC1032. Blocks are expanded. Original paper layouts and custom CAD objects are not retained. Independent AutoCAD OPEN/AUDIT verification is pending.']}
     return {'ready':True,'formatForm':request['formatForm'],'formatTo':request['formatTo'],
             'complete':False,'autocadComparisonVerified':False,
             'warnings':['Geometry subset only. Preflight is a routing check; content issues can still fail the job.']}
@@ -110,10 +130,30 @@ def scene_report(scene):
 def convert(path,request,out,expected_sha256=None,progress=None,checkpoint=None):
     preflight(request);actual=sniff(path)
     if actual!=request['formatForm']:raise ConversionError('SOURCE_FORMAT_MISMATCH','Declared source does not match validated input')
-    digest=hashlib.sha256(Path(path).read_bytes()).hexdigest()
+    digest=file_sha256(path)
     if expected_sha256 is not None and digest!=expected_sha256:raise ConversionError('SOURCE_HASH_MISMATCH','Immutable source changed since job acceptance')
     if checkpoint and checkpoint.index.get('phase')=='publishing' and checkpoint.has(Path(out)/'report.json'):
         return json.loads((Path(out)/'report.json').read_text(encoding='utf8'))
+    if actual=='DWG' and request['formatTo']=='DWG' and request.get('targetOptions',{}).get('profile','native-dwg-source-copy-v1')=='native-dwg-source-copy-v1':
+        destination=Path(out);destination.mkdir(parents=True,exist_ok=True)
+        filename='output.dwg';target=destination/filename
+        if progress:progress('writing',0,1)
+        import shutil
+        shutil.copyfile(path,target)
+        output_hash=file_sha256(target)
+        if output_hash!=digest or sniff(target)!='DWG':
+            target.unlink(missing_ok=True)
+            raise ConversionError('DWG_PASSTHROUGH_VERIFY_FAILED','Copied DWG did not match the immutable source')
+        if progress:progress('writing',1,1)
+        metrics={'sourceBytes':Path(path).stat().st_size,'outputBytes':target.stat().st_size}
+        report={'formatForm':'DWG','formatTo':'DWG','sourceSha256':digest,'complete':True,
+            'autocadComparisonVerified':False,'issues':[], 'metrics':metrics,
+            'export':{'profile':'native-dwg-source-copy-v1','method':'byte-for-byte source copy',
+                'sourcePreserved':True,'outputSha256':output_hash,'viewportEditsIncluded':False,
+                'entityCoverage':'all source bytes preserved without decoding or rewriting'},'artifact':filename}
+        (destination/'report.json').write_text(json.dumps(report,ensure_ascii=False,allow_nan=False,indent=2)+'\n',encoding='utf-8')
+        (destination/'metrics.json').write_text(json.dumps(metrics,ensure_ascii=False,allow_nan=False,indent=2)+'\n',encoding='utf-8')
+        return report
     native=None
     if progress:progress('reading',0,0)
     from .checkpoint import large_input_threshold
@@ -125,7 +165,8 @@ def convert(path,request,out,expected_sha256=None,progress=None,checkpoint=None)
             'issues':[{'code':'LARGE_VECTOR_TILED_DISPLAY','message':view['largeDisplay']['policy']}], 'metrics':view['metrics'],
             'export':{'profile':view['profile'],'renderObjects':len(view['objects']),'tiles':len(view['largeDisplay']['tiles']),
                 'curveTolerance':setting,
-                'sourceOccurrences':view['largeDisplay']['sourceOccurrences'],'sourceEntities':view['largeDisplay']['sourceEntities']},'artifact':'view.cadview'}
+                'sourceOccurrences':view['largeDisplay']['sourceOccurrences'],'sourceEntities':view['largeDisplay']['sourceEntities'],
+                'performance':view['largeDisplay'].get('performance',{})},'artifact':'view.cadview'}
         for name,value in [('report.json',report),('metrics.json',view['metrics'])]:
             (destination/name).write_text(json.dumps(value,ensure_ascii=False,allow_nan=False)+'\n',encoding='utf8')
         return report
@@ -171,6 +212,9 @@ def convert(path,request,out,expected_sha256=None,progress=None,checkpoint=None)
         from .presentation import pdf
         filename='output.pdf';details=pdf(scene,destination/filename,tolerance)
     elif target=='DXF':filename='output.dxf';details=dxf.write(scene,destination/filename,tolerance)
+    elif target=='DWG':
+        from .dwg_writer import write as write_dwg
+        filename='output.dwg';details=write_dwg(scene,destination/filename,tolerance)
     else:
         filename='view.cadview';view=write_view(scene,destination/filename,tolerance,compressed=True)
         details={'profile':view['profile'],'renderObjects':len(view['objects']),'snapEntities':len(view['snapData']['entities']),

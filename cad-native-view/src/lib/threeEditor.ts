@@ -29,6 +29,7 @@ interface Signal {
 interface LegacyEditor {
   getCadDisplayPickCandidates?: (rect: {minX:number;minY:number;maxX:number;maxY:number}, camera: Three.Camera, exact: boolean) => Three.Object3D[];
   highlightCadDisplaySelection?: (objects: Three.Object3D[]) => void;
+  setPersistentTextLabelVisible?: (labelId: number, visible: boolean) => void;
   commitTextInput?: () => Promise<boolean>;
   translate?: (key: string) => string;
   refreshTextTranslations?: () => void;
@@ -150,7 +151,7 @@ interface NativeDecoded {
       units: unknown;
       source?: { format?: string };
     };
-    coordinates: { viewToWcs: number[] };
+    coordinates: { viewToWcs: number[]; origin?: number[] };
     snapData?: {
       entities: {
         sourceId: string;
@@ -403,7 +404,7 @@ export async function createThreeEditor(
   function drawingObjects() {
     const objects: DrawingObject[] = [];
     editor.scene.traverse((node: DrawingObject) => {
-      if (node.userData.cadRole === 'helper') return;
+      if (node.userData.cadRole === 'helper' || node.userData.cadLayerSelectionProxy) return;
       // Glyph outlines belong to one editable text entity. Listing each run
       // separately breaks layer selection and makes resize inflate the count.
       for (let parent = node.parent; parent && parent !== editor.scene; parent = parent.parent)
@@ -417,6 +418,54 @@ export async function createThreeEditor(
       if (!node.visible) return false;
     }
     return true;
+  }
+  function focusLargeDisplayBounds(bounds: Three.Box3) {
+    if (bounds.isEmpty()) return;
+    // Set EditorControls' pan/zoom target from this exact box. Box3Helper only
+    // updates its position and scale in updateMatrixWorld, so update it before
+    // handing it to the controls.
+    const focusBox = new THREE.Box3Helper(bounds, 0xffffff);
+    focusBox.updateMatrixWorld(true);
+    editor.focusTop(focusBox);
+    focusBox.geometry.dispose();
+    if (Array.isArray(focusBox.material)) focusBox.material.forEach((material) => material.dispose());
+    else focusBox.material.dispose();
+    const size = bounds.getSize(new THREE.Vector3());
+    const center = bounds.getCenter(new THREE.Vector3());
+    const camera = editor.camera;
+    const aspect = Math.max(container.clientWidth / Math.max(container.clientHeight, 1), 0.1);
+    const halfFov = THREE.MathUtils.degToRad(camera.fov) / 2;
+    // The drawing lies in the XZ plane after CAD-to-editor conversion. Fit that
+    // rectangle to the viewport; a bounding sphere wastes most of the screen on
+    // landscape drawings whose width is much larger than their height.
+    const distance = Math.max(size.z / 2, size.x / (2 * aspect)) / Math.tan(halfFov) * 1.2;
+    const direction = new THREE.Vector3(0, 1, 0);
+    if (!Number.isFinite(distance) || distance <= 0) return;
+    camera.up.set(0, 0, 1);
+    camera.position.copy(center).addScaledVector(direction, distance);
+    camera.lookAt(center);
+    camera.near = Math.max(0.01, distance / 10000);
+    camera.far = Math.max(1000, distance * 8);
+    camera.updateProjectionMatrix();
+    camera.updateMatrixWorld(true);
+    editor.signals.cameraChanged.dispatch(camera);
+  }
+  function focusLargeDisplay(target: Three.Object3D) {
+    const bounds = new THREE.Box3();
+    const objectBounds = new THREE.Box3();
+    target.updateWorldMatrix(true, true);
+    target.traverseVisible((node: DrawingObject) => {
+      if (!node.geometry) return;
+      if ((node as Three.InstancedMesh).isInstancedMesh) {
+        const instanced = node as Three.InstancedMesh;
+        if (instanced.boundingBox === null) instanced.computeBoundingBox();
+        if (instanced.boundingBox) bounds.union(objectBounds.copy(instanced.boundingBox).applyMatrix4(node.matrixWorld));
+        return;
+      }
+      if (node.geometry.boundingBox === null) node.geometry.computeBoundingBox();
+      if (node.geometry.boundingBox) bounds.union(objectBounds.copy(node.geometry.boundingBox).applyMatrix4(node.matrixWorld));
+    });
+    focusLargeDisplayBounds(bounds);
   }
   function treeKey(object: DrawingObject) {
     return `${layerId(object)}/${(object.userData.cadTreePath || object.userData.cadInstancePath || []).join('/')}/entity/${object.userData.handle || object.userData.cadEntityId || object.uuid}`;
@@ -798,6 +847,15 @@ export async function createThreeEditor(
     }
     return rows;
   }
+  const isPersistentTextSelection = (object: DrawingObject | undefined) =>
+    Boolean(
+      largeDisplay &&
+      object &&
+      object.userData.cadSelectionOnly &&
+      Number.isInteger(object.userData.cadTextLabelId) &&
+      object.userData.cadTextLabelId >= 0 &&
+      object.userData.cadText?.geometry,
+    );
   const editableSelection = () =>
     !largeDisplay &&
     !textInputActive &&
@@ -877,7 +935,7 @@ export async function createThreeEditor(
     return {
       mode,
       format: authored ? 'rich' : imported.format,
-      canResize: editable && !largeDisplay && !textInputActive && (authored || mode === 'mtext'),
+      canResize: editable && !textInputActive && (authored || mode === 'mtext'),
       resizing,
       editableContents: authored || (mode === 'mtext' && imported.format !== 'unsupported'),
       issues: imported.issues,
@@ -988,7 +1046,16 @@ export async function createThreeEditor(
       },
     ];
     if (targets.length === 1) properties.push(...textRows(object));
-    return largeDisplay ? properties.map(property => ({...property, editable:false})) : properties;
+    if (!largeDisplay) return properties;
+    const persistentText = isPersistentTextSelection(object);
+    const textEditKeys = new Set([
+      'contents', 'styleName', 'attachment', 'textHeight',
+      'lineSpacingFactor', 'lineSpacingDistance', 'width',
+    ]);
+    return properties.map((property) => ({
+      ...property,
+      editable: persistentText && textEditKeys.has(property.key) && property.editable,
+    }));
   }
   function nativeDescriptor(entity: NativeEntity | undefined, object: DrawingObject) {
     const raw = entity?.geometry;
@@ -1163,6 +1230,7 @@ export async function createThreeEditor(
       }));
     options.onSnapshot?.({
       readOnlyDisplay: Boolean(largeDisplay),
+      canSaveWorkspace: Boolean(importedRoot),
       canExplode: canExplode(),
       canGroup:
         editableSelection() &&
@@ -1264,7 +1332,10 @@ export async function createThreeEditor(
     scheduleSnapshot();
   });
   for (const signal of ['sceneGraphChanged', 'objectChanged', 'objectRemoved', 'objectAdded']) {
-    subscribe(signal, scheduleSnapshot);
+    subscribe(signal, () => {
+      if (signal === 'sceneGraphChanged') syncPersistentTextLabels();
+      scheduleSnapshot();
+    });
   }
   const resize = new ResizeObserver(() => {
     if (!disposed) editor.signals.windowResize.dispatch();
@@ -1291,6 +1362,25 @@ export async function createThreeEditor(
   const tileBytes = new Map<string, number>();
   let wantedTiles = new Set<string>();
   let persistentText: Three.Group | undefined;
+  const persistentSuppressedLabels = new Set<number>();
+  function syncPersistentTextLabels() {
+    if (!largeDisplay) return;
+    const next = new Set<number>();
+    for (const object of editor.scene.children) {
+      const labelId = object.userData.cadPersistentTextLabelId;
+      if (object.userData.odaEditorCreated && Number.isInteger(labelId)) next.add(labelId);
+    }
+    for (const labelId of new Set([...persistentSuppressedLabels, ...next]))
+      editor.setPersistentTextLabelVisible?.(labelId, !next.has(labelId));
+    persistentSuppressedLabels.clear();
+    for (const labelId of next) persistentSuppressedLabels.add(labelId);
+  }
+  editor.setPersistentTextLabelVisible = (labelId, visible) => {
+    if (visible) persistentSuppressedLabels.delete(labelId);
+    else persistentSuppressedLabels.add(labelId);
+    persistentText?.userData.cadTextSelection?.setLabelVisible(labelId, visible);
+  };
+  const layerSelectionProxies = new Map<string, Three.Group>();
   editor.getCadDisplayPickCandidates = (rect, camera, exact) => persistentText?.userData.cadTextSelection?.query(rect,camera,exact) || [];
   editor.highlightCadDisplaySelection = (objects) => persistentText?.userData.cadTextSelection?.highlight(objects);
   let textOverlayPending: Promise<void> | undefined;
@@ -1311,6 +1401,8 @@ export async function createThreeEditor(
       root.applyMatrix4(cadToEditor);
       root.userData.locked = true;
       persistentText = root;
+      for (const labelId of persistentSuppressedLabels)
+        root.userData.cadTextSelection?.setLabelVisible(labelId, false);
       for (const detail of loadedTiles.values()) detail.traverse((object) => {
         if (object.userData.cadText) object.visible = false;
       });
@@ -1419,7 +1511,9 @@ export async function createThreeEditor(
           for (const y of [tile.bounds[0][1], tile.bounds[1][1]])
             for (const z of [tile.bounds[0][2], tile.bounds[1][2]]) {
               projected.push(
-                new THREE.Vector3(x, y, z).applyMatrix4(cadToEditor).project(editor.camera),
+                // Tile bounds are WCS coordinates. The camera is framed in the
+                // same WCS frame because each packet root restores its own origin.
+                new THREE.Vector3(x,y,z).applyMatrix4(cadToEditor).project(editor.camera),
               );
             }
         const minX = Math.min(...projected.map((p) => p.x)),
@@ -1501,6 +1595,8 @@ export async function createThreeEditor(
             (layerVisibility.get(String(object.userData.cadLayerId)) ?? true) &&
             (editor.scene.userData.cadNodeVisibility?.[treeKey(object)] ?? true);
         });
+        // createView already positions this packet root at its own WCS origin;
+        // translating it again relative to the overview origin double-shifts tiles.
         root.applyMatrix4(cadToEditor);
         root.updateMatrixWorld(true);
         root.traverse((object: DrawingObject) => {
@@ -1531,9 +1627,19 @@ export async function createThreeEditor(
   const handle: ThreeEditorHandle = {
     selectLayerNode(id) {
       if(largeDisplay && layerDefinitions.some(layer=>layer.id===id)) {
-        const sources:Three.Object3D[]=[];
-        editor.scene.traverse(object=>{if(object.userData.cadLayerId===id && isVisible(object) && (object.userData.cadPersistentText || object.userData.cadTileId || object.userData.cadDisplayOnly && !object.userData.cadSelectionOnly && (object as DrawingObject).geometry)) sources.push(object);});
-        editor.selectObjects(sources);
+        let proxy=layerSelectionProxies.get(id);
+        if(!proxy){
+          const layer=layerDefinitions.find(item=>item.id===id)!;
+          proxy=new THREE.Group();
+          proxy.name=layer.name||id;
+          proxy.userData={cadLayerSelectionProxy:true,cadDisplayLayerSelection:true,cadDisplayLayerId:id,cadLayerId:id,entityType:'Layer',layer:layer.name||id,drawingEntityId:'layer:'+id,locked:true};
+          editor.addObject(proxy);
+          layerSelectionProxies.set(id,proxy);
+        }
+        // A layer can contain tens of thousands of tiled entities. Selecting a
+        // single logical proxy keeps the selection/highlight path constant-size;
+        // the persistent glyph batches tint every label in the selected layer.
+        editor.selectObjects([proxy]);
         return;
       }
       const matches = nodeObjects(id);
@@ -1591,6 +1697,7 @@ export async function createThreeEditor(
       retainedFontBytes = 0;
       const decoded = bridge.decodeView(await bridge.unpackView(buffer));
       largeDisplay = decoded.manifest.largeDisplay;
+      persistentSuppressedLabels.clear();
       const root = await preparePacketRoot(decoded);
       const fonts = (await loadRuntime())[9] as {
         resolveDrawingFontStyle: (name: string) => Record<string, string> | null;
@@ -1677,6 +1784,7 @@ export async function createThreeEditor(
         pendingCommand = '';
         pendingMirror = '';
         layerVisibility.clear();
+        layerSelectionProxies.clear();
         editor.scene.userData.cadNodeVisibility = {};
         layerDefinitions = decoded.manifest.scene.layers.map((layer) => {
           const flags = layer.flags;
@@ -1708,6 +1816,7 @@ export async function createThreeEditor(
             }
           });
         editor.addObject(root);
+        workspace.reset();
         if (decoded.manifest.snapData) {
           const pointToEditor = (point: number[]) =>
             new THREE.Vector3().fromArray(point).applyMatrix4(cadToEditor).toArray();
@@ -1733,12 +1842,12 @@ export async function createThreeEditor(
             })),
           });
         }
-        editor.focusTop(root);
+        if (largeDisplay) focusLargeDisplay(root);
+        else editor.focusTop(root);
         editor.history.clear();
         editor.deselect();
         selection = [];
         mode = 'select';
-        if (!largeDisplay) workspace.reset();
         emitSnapshot();
       } finally {
         loading = false;
@@ -1748,7 +1857,6 @@ export async function createThreeEditor(
       return (await editor.commitTextInput?.()) ?? true;
     },
     captureWorkspace() {
-      if (largeDisplay) throw new Error('This large drawing is read-only.');
       return workspace.capture();
     },
     async restoreWorkspace(state) {
@@ -1799,7 +1907,7 @@ export async function createThreeEditor(
     command(input) {
       if (
         largeDisplay &&
-        !/^(ESC|SELECT|FIT|ZOOM|PAN|ORBIT|PROPERTIES|LAYERS|HIDEOBJECTS|UNISOLATEOBJECTS|ISOLATEOBJECTS)(\s|$)/i.test(
+        !/^(ESC|SELECT|FIT|ZOOM|PAN|ORBIT|PROPERTIES|LAYERS|HIDEOBJECTS|UNISOLATEOBJECTS|ISOLATEOBJECTS|UNDO|REDO|RESIZE_TEXT)(\s|$)/i.test(
           input.trim(),
         )
       )
@@ -2119,7 +2227,8 @@ export async function createThreeEditor(
       return false;
     },
     fit() {
-      editor.focusTop(editor.scene);
+      if (largeDisplay) focusLargeDisplay(editor.scene);
+      else editor.focusTop(editor.scene);
     },
     undo() {
       editor.undo();
@@ -2178,7 +2287,7 @@ export async function createThreeEditor(
     action(action, pointer) {
       if (
         largeDisplay &&
-        !/^(SELECT|FIT|ZOOM|PAN|ORBIT|PROPERTIES|LAYERS|HIDEOBJECTS|UNISOLATEOBJECTS|ISOLATEOBJECTS|LAYON|LAYOFF|LAYISO|LAYUNISO)/i.test(
+        !/^(SELECT|FIT|ZOOM|PAN|ORBIT|PROPERTIES|LAYERS|HIDEOBJECTS|UNISOLATEOBJECTS|ISOLATEOBJECTS|LAYON|LAYOFF|LAYISO|LAYUNISO|RESIZE_TEXT)/i.test(
           action,
         )
       )
@@ -2211,7 +2320,7 @@ export async function createThreeEditor(
         return true;
       }
       if (upper === 'RESIZE_TEXT') {
-        if (largeDisplay) return false;
+        if (largeDisplay && !textCapability()?.canResize) return false;
         try {
           handle.setTextBoundsEditMode(!editor.textBoundsEditMode);
         } catch (error) {
@@ -2440,7 +2549,7 @@ export async function createThreeEditor(
       scheduleSnapshot();
     },
     setTextBoundsEditMode(enabled) {
-      if (largeDisplay) return;
+      if (largeDisplay && enabled && !textCapability()?.canResize) return;
       if (enabled && !textCapability()?.canResize)
         throw new Error('Resize is available only for one editable text box.');
       editor.setTextBoundsEditMode?.(enabled);
@@ -2451,12 +2560,22 @@ export async function createThreeEditor(
       if (object) editor.selectObjects([object]);
     },
     async setSelectionProperty(key, value) {
-      if (largeDisplay) return;
       const targets = selectedObjects();
       if (!targets.length) throw new Error('Select an object first.');
+      const persistentText = largeDisplay && targets.length === 1 && isPersistentTextSelection(targets[0]);
+      const persistentTextKeys = new Set([
+        'contents', 'styleName', 'attachment', 'textHeight',
+        'lineSpacingFactor', 'lineSpacingDistance', 'width',
+      ]);
+      if (largeDisplay && (!persistentText || !persistentTextKeys.has(key)))
+        throw new Error('Only text content and text layout can be edited in this large drawing.');
       for (const object of targets)
         for (let node: Three.Object3D | null = object; node; node = node.parent)
-          if (node.userData.locked || node.userData.layerLocked)
+          if (
+            node.userData.layerLocked ||
+            (!persistentText && node.userData.locked) ||
+            (persistentText && node === object && node.userData.locked && !node.userData.cadSelectionOnly)
+          )
             throw new Error('The entity or its layer is locked.');
       if (targets.length === 1 && isTextObject(targets[0])) {
         const object = targets[0];
@@ -2648,6 +2767,26 @@ export async function createThreeEditor(
       );
     },
     zoomLayer(id) {
+      if (largeDisplay) {
+        const bounds = new THREE.Box3();
+        const objectBounds = new THREE.Box3();
+        editor.scene.updateMatrixWorld(true);
+        editor.scene.traverseVisible((object: DrawingObject) => {
+          if (String(object.userData.cadLayerId) !== id || !object.geometry) return;
+          if ((object as Three.InstancedMesh).isInstancedMesh) {
+            const instanced = object as Three.InstancedMesh;
+            if (instanced.boundingBox === null) instanced.computeBoundingBox();
+            if (instanced.boundingBox) bounds.union(objectBounds.copy(instanced.boundingBox).applyMatrix4(object.matrixWorld));
+            return;
+          }
+          if (object.geometry.boundingBox === null) object.geometry.computeBoundingBox();
+          if (object.geometry.boundingBox) bounds.union(objectBounds.copy(object.geometry.boundingBox).applyMatrix4(object.matrixWorld));
+        });
+        if (!bounds.isEmpty()) {
+          focusLargeDisplayBounds(bounds);
+        }
+        return;
+      }
       const objects = drawingObjects().filter(
         (object) => layerId(object) === id && isVisible(object),
       );

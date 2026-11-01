@@ -54,6 +54,7 @@ export function createView(decoded,THREE,{paper=false,fontFamily=family=>JSON.st
     const object=new THREE.InstancedMesh(geometry,new THREE.MeshBasicMaterial({color:0xffffff,side:THREE.DoubleSide,depthWrite:false,toneMapped:false}),item.count);
     object.instanceMatrix=new THREE.InstancedBufferAttribute(matrices,16);
     object.instanceColor=new THREE.InstancedBufferAttribute(colors,3);
+    object.renderOrder=501;
     object.userData={cadLayerId:item.layerId,cadRole:'helper',cadPersistentText:true,cadDisplayOnly:true,locked:true};
     if(item.labelIds){const ids=values(item.labelIds);if(ids.length!==item.count||!ids.every(id=>Number.isInteger(id)&&id>=0&&id<(manifest.textLabels||[]).length))throw Error('Invalid text label identity');object.userData.cadLabelIds=ids;}
     object.name='Persistent CAD text';object.frustumCulled=false;root.add(object);
@@ -67,6 +68,18 @@ export function createView(decoded,THREE,{paper=false,fontFamily=family=>JSON.st
     object.name=item.id;object.visible=item.visible;object.userData.cadLayerId=item.layerId;object.userData.cadEntityId=item.entityId;
     if(item.colors){const descriptor=item.colors;if(descriptor.type!=='Uint8Array'||descriptor.length!==data.length||descriptor.offset<0||descriptor.offset+descriptor.length>decoded.binaryLength)throw Error('Invalid color buffer');const colors=decoded.byteValues(descriptor);geometry.setAttribute('color',new THREE.BufferAttribute(colors,3,true));object.material.vertexColors=true;}
     if(item.role==='overview'){object.userData.cadRole='helper';object.userData.cadTileId=item.tileId;object.userData.locked=true;}
+    if(item.role==='background-mask'){
+      object.renderOrder=500;object.material.depthTest=false;object.material.depthWrite=false;
+      object.frustumCulled=false;
+      object.userData.cadRole='helper';object.userData.cadBackgroundMask=true;object.userData.cadSelectionOnly=true;
+      object.userData.cadDisplayOnly=true;object.userData.locked=true;
+    }
+    if(item.role==='text-frame'){
+      object.renderOrder=502;object.material.depthTest=false;object.material.depthWrite=false;
+      object.frustumCulled=false;
+      object.userData.cadRole='helper';object.userData.cadTextFrame=true;object.userData.cadSelectionOnly=true;
+      object.userData.cadDisplayOnly=true;object.userData.locked=true;
+    }
     object.userData.cadOriginalDisplayColor=object.material.color.getHex();object.userData.cadOriginalStyle=item.style;object.userData.cadSourceColor='#'+rgb(item.style,paper).toString(16).padStart(6,'0');
     if(!readOnly&&(item.kind==='Line'||item.kind==='LineSegments')&&entities.has(item.entityId)&&entities.get(item.entityId).packetGeometry!=='display-only'){object.userData.cadAnalytic=entities.get(item.entityId);object.userData.cadOriginalPositions=Array.from(data);}
     if(item.kind==='Line'||item.kind==='LineSegments')attachStroke(object,item.style,THREE);

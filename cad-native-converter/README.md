@@ -28,7 +28,7 @@ Contract mới nhất: [formatForm → formatTo, nhận layer/mesh viewport và 
 
 Kế hoạch mở rộng mới: [DWG/DXF/DWF/DWFx/SVG và chuyển đổi hai chiều](docs/14-multiformat-conversion-plan.md), [audit lịch sử](docs/finish/15-expanded-corpus-assessment.md). DWF6/W2D đã có reader 2D plot subset; DWFx chưa có decoder. SVG/PDF input có subset có giới hạn. Hai mẫu DWG 3D có nhánh đọc SAB để hiển thị cạnh và đường biểu diễn mặt cầu, chưa tessellate BRep. [Phạm vi đọc bộ file hiện tại](docs/25-read-all-corpus.md).
 
-**Trạng thái ngày 24/10/2026: reader và conversion subset chạy bằng Python stdlib.** ECS đã kiểm API, capture viewport, snap tĩnh, MTEXT Arial đậm xuống 3 dòng và vòng DXF bằng reader tự viết. Chưa xác minh tương đương AutoCAD; chưa có DWG writer. 39 operations OpenAPI/canonical schema cũ vẫn là dự thảo. Repo Git local chưa có remote GitHub.
+**Trạng thái ngày 01/11/2026: reader và conversion subset chạy bằng Python stdlib.** Đã có writer `THREEJSVIEW → DWG` AC1032 từ snapshot đã sửa, profile `ac1032-edited-scene-geometry-v1`; FE có lựa chọn DWG và tải `output.dwg`. Mẫu ECS 59.343 record đã mở được trong Autodesk TrueView/Core 2027 trong QA độc lập. Chưa xác minh AUDIT hoặc tương đương toàn bộ dữ liệu CAD; block được mở rộng, không giữ layout/custom object gốc. `strict-native` vẫn bị chặn. Đường copy nguồn `DWG → DWG` giữ riêng profile `native-dwg-source-copy-v1`. [Phạm vi và bằng chứng DWG export](docs/dwg-export-research.md).
 
 ## Khởi chạy đầy đủ trên Windows
 

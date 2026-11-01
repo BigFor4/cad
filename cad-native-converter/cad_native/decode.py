@@ -181,6 +181,15 @@ def decode(frame, modern=True):
         g={'kind':kind,'flags':r.bs(),'curveType':r.bs(),'startWidth':r.bd(),'endWidth':r.bd(),'thickness':r.thickness(),'elevation':r.bd(),'normal':r.extrusion(),'coordinateSpace':'OCS'}
         value['vertexHandles']=[frame.reference() for _ in range(count(r.bl()))]
         value['sequenceEndHandle']=frame.reference();value['geometry']=g
+    elif kind=='WIPEOUTVARIABLES':
+        value['frame']=r.bs()
+        if value['frame'] not in (0,1,2):raise DwgError('Invalid WIPEOUT frame setting')
+    elif kind=='WIPEOUT':
+        from .wipeout import read as read_wipeout
+        value.update(geometry=read_wipeout(frame),displayOnly=True,decodeStatus='partial',
+                     unsupportedReason='WIPEOUT boundary display only; draw-order masking not implemented')
+        value['imageDefinitionHandle']=frame.reference()
+        value['imageReactorHandle']=frame.reference()
     elif kind=='HATCH':
         value['geometry']=hatch(frame,count)
     elif kind in ('BLOCK','ENDBLK','SEQEND'):

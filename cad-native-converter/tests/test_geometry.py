@@ -17,6 +17,30 @@ def scene():
 
 
 class GeometryTests(unittest.TestCase):
+    def test_model_space_attribute_definition_shows_tag_but_block_uses_default(self):
+        from cad_native.scene import occurrence_geometry
+        database=scene()
+        definition={'handle':'31','nativeType':'ATTDEF','layerHandle':'7','tag':'G1',
+                    'attributeFlags':0,'decodeStatus':'decoded',
+                    'geometry':{'kind':'ATTDEF','text':'text','insertion':[0,0,0]}}
+        database['31']=definition
+        database['2']['entityHandles'].append('31')
+        database['10']['entityHandles'].append('31')
+        entries,_=occurrences(database)
+        standalone=next(e for e in entries if e['entityHandle']=='31' and not e['instancePath'])
+        inserted=next(e for e in entries if e['entityHandle']=='31' and e['instancePath'])
+        self.assertTrue(standalone['visible'])
+        self.assertEqual(occurrence_geometry(definition,standalone)['text'],'G1')
+        self.assertEqual(definition['geometry']['text'],'text')
+        self.assertFalse(inserted['visible'])
+        definition['attributeFlags']=2
+        entries,_=occurrences(database)
+        inserted=next(e for e in entries if e['entityHandle']=='31' and e['instancePath'])
+        self.assertTrue(inserted['visible'])
+        self.assertEqual(occurrence_geometry(definition,inserted)['text'],'text')
+        standalone=next(e for e in entries if e['entityHandle']=='31' and not e['instancePath'])
+        self.assertEqual(occurrence_geometry(definition,standalone)['text'],'text')
+
     def assertPoint(self,actual,expected):
         for x,y in zip(actual,expected):self.assertAlmostEqual(x,y,places=9)
 

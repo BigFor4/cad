@@ -26,7 +26,7 @@ def recovery_capabilities():
     return {'checkpointSchema':'cad-checkpoint-v1','metadataStore':'mongodb','payloadStore':'minio',
             'inputThresholdBytes':large_input_threshold(),'sweepSeconds':300,'onStartup':True,
             'leaseHeartbeatSeconds':10,'leaseSeconds':60,'maxAttempts':3,'maxCliSeconds':max_cli_seconds(),
-            'batchEntities':max(100,min(100000,int(os.environ.get('CAD_CHECKPOINT_BATCH_ENTITIES','20000')))),
+            'batchEntities':max(100,min(100000,int(os.environ.get('CAD_CHECKPOINT_BATCH_ENTITIES','50000')))),
             'retentionHours':max(1,int(os.environ.get('CAD_CHECKPOINT_RETENTION_HOURS','24'))),
             'tiledDwgStages':['parsed','compile-batch','tile','publishing'],
             'otherProfileStages':['parsed-scene','publishing'],'partialParserResume':False,

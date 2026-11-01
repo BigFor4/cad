@@ -186,7 +186,7 @@ class FileVersions:
                     if 'sha256' not in version:fail(409,'SOURCE_NOT_READY','Source not ready.')
                     handler.json_response(200,{'url':self.url(version['sourceKey']),'filename':version['filename']})
                 else:
-                    names={'SVG':'output.svg','DXF':'output.dxf','PDF':'output.pdf','THREEJSVIEW':'view.cadview'}
+                    names={'DWG':'output.dwg','SVG':'output.svg','DXF':'output.dxf','PDF':'output.pdf','THREEJSVIEW':'view.cadview'}
                     if target not in names:fail(422,'UNSUPPORTED_CONVERSION','Format not supported.')
                     job=self.submit(owner,{'sourceVersionId':version['id'],'formatForm':version['formatForm'],'formatTo':target,'mode':'geometry'})
                     handler.json_response(202,{'job':job,'artifact':names[target],

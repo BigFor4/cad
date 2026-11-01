@@ -498,6 +498,8 @@ export default function App() {
     setExportReport(null);
     setProgress({ stage: 'uploading', message: 'Snapshot' });
     try {
+      if (!(await editor.commitTextEdit()))
+        throw new Error('Finish editing the text before exporting.');
       const content = new Blob([JSON.stringify(editor.snapshot())], { type: 'application/json' });
       const source = await cadNativeClient.uploadDocument(
         content,
@@ -509,13 +511,15 @@ export default function App() {
         onProgress: setProgress,
       });
       const artifact =
-        target === 'SVG'
-          ? 'output.svg'
-          : target === 'DXF'
-            ? 'output.dxf'
-            : target === 'PDF'
-              ? 'output.pdf'
-              : 'view.cadview';
+        target === 'DWG'
+          ? 'output.dwg'
+          : target === 'SVG'
+            ? 'output.svg'
+            : target === 'DXF'
+              ? 'output.dxf'
+              : target === 'PDF'
+                ? 'output.pdf'
+                : 'view.cadview';
       const blob = await cadNativeClient.downloadArtifact(result.job, artifact, controller.signal);
       if (controller.signal.aborted) return;
       const stem = document.filename.replace(/\.[^.]+$/, '');
@@ -689,7 +693,7 @@ export default function App() {
           </button>
           <button
             className="button secondary save-button"
-            disabled={!document || busy || saving || snapshot.readOnlyDisplay}
+            disabled={!document || busy || saving || !snapshot.canSaveWorkspace}
             onClick={() => void saveDrawing()}
             title="Ctrl S"
           >
@@ -1142,14 +1146,14 @@ export default function App() {
                   <option value="SVG">{t('export.svg')}</option>
                   <option value="THREEJSVIEW">{t('export.cadview')}</option>
                   <option value="PDF">PDF</option>
-                  <option value="DWG" disabled>
-                    DWG · {t('library.unsupported')}
-                  </option>
+                  <option value="DWG">DWG · AutoCAD 2018</option>
                 </select>
               </label>
               <div className="export-note">
                 <Icon name="info" size={18} />
-                <p>{t('export.note')}</p>
+                <p>{target === 'DWG'
+                  ? 'DWG xuất các chỉnh sửa hiện tại. Block được tách; không giữ layout gốc và dữ liệu CAD tùy biến. File mẫu đã mở được bằng Autodesk TrueView 2027; chưa xác minh AUDIT và toàn bộ độ chính xác hiển thị.'
+                  : t('export.note')}</p>
               </div>
               <button
                 className="button primary export-submit"

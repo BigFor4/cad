@@ -430,7 +430,7 @@ class CloudStore(FileVersions):
         record = {'id': identifier, 'ownerId': owner, 'sourceVersionId': source['id'], 'kind': 'conversion',
                   'formatForm': request['formatForm'], 'formatTo': request['formatTo'], 'status': 'queued','generation':1,'revision':1,
                   'sourceSha256': source['sha256'], 'sourceKey': source['sourceKey'], 'requestKey': key,
-                  'createdAt': stamp(), 'queuedAt':stamp(), 'converterBuild': 'cad-native-display-0.3', 'attempts': 0, 'complete': False, 'autocadComparisonVerified': False,
+                  'createdAt': stamp(), 'queuedAt':stamp(), 'converterBuild': 'cad-native-display-0.6', 'attempts': 0, 'complete': False, 'autocadComparisonVerified': False,
                   'request':request,'requestHash':signature,'artifactPrefix':prefix}
         # Source-level fencing makes one canonical viewer conversion idempotent.
         if request['formatTo'] == 'THREEJSVIEW' and source['kind'] == 'drawing':
@@ -447,7 +447,7 @@ class CloudStore(FileVersions):
         try:
             if existing:
                 updated=self.db.jobs.find_one_and_update({'id':identifier,'ownerId':owner,'status':{'$in':['succeeded','failed']}},
-                    {'$set':{'status':'queued','attempts':0,'queuedAt':stamp(),'request':request,'requestHash':signature,'rebuildAt':stamp(),'converterBuild':'cad-native-display-0.3'},
+                    {'$set':{'status':'queued','attempts':0,'queuedAt':stamp(),'request':request,'requestHash':signature,'rebuildAt':stamp(),'converterBuild':'cad-native-display-0.6'},
                      '$inc':{'generation':1,'revision':1},'$unset':{'error':'','finishedAt':'','startedAt':'','leaseUntil':'','stale':'','checkpoint':'','progress':'','progressRevision':'','resumeCount':'','notBefore':'','resumePending':''}},return_document=ReturnDocument.AFTER)
                 if not updated:return self.public_job(self.db.jobs.find_one({'id':identifier,'ownerId':owner}))
                 record=updated
@@ -635,9 +635,10 @@ class CloudStore(FileVersions):
                     'code':'CONVERSION_FAILED','message':'File chưa được hỗ trợ hoặc convert thất bại.'}
                 self.finish(record, 'failed', logKey=log_key, error=error)
                 return
-            required = {'report.json', 'metrics.json', {'THREEJSVIEW': 'view.cadview', 'DXF': 'output.dxf', 'SVG': 'output.svg','PDF':'output.pdf'}[record['formatTo']]}
+            required = {'report.json', 'metrics.json', {'DWG':'output.dwg','THREEJSVIEW': 'view.cadview', 'DXF': 'output.dxf', 'SVG': 'output.svg','PDF':'output.pdf'}[record['formatTo']]}
             if not all((output/name).is_file() for name in required):
                 raise RuntimeError('Missing required conversion artifacts')
+            report=json.loads((output/'report.json').read_text(encoding='utf-8'))
             keys = {}
             formats=dict(ARTIFACTS)
             tiles=list(output.glob('tile-*.cadview'))
@@ -655,9 +656,13 @@ class CloudStore(FileVersions):
             owned()
             metadata_key = record.get('metadataKey',prefix+'/metadata.json')
             self.put_json(metadata_key, {'source': self.document(source), 'request': request, 'artifactKeys': keys,
-                                        'converter': 'cad-native', 'converterBuild':record.get('converterBuild'), 'complete': False, 'autocadComparisonVerified': False})
+                                        'converter': 'cad-native', 'converterBuild':record.get('converterBuild'),
+                                        'complete': report.get('complete',False),
+                                        'autocadComparisonVerified': report.get('autocadComparisonVerified',False)})
             checkpoint.progress({'phase':'publishing','stage':'upload','completed':len(available),'total':len(available)},True)
-            self.finish(record, 'succeeded', artifactKeys=keys, metadataKey=metadata_key, logKey=log_key)
+            self.finish(record, 'succeeded', artifactKeys=keys, metadataKey=metadata_key, logKey=log_key,
+                        complete=report.get('complete',False),
+                        autocadComparisonVerified=report.get('autocadComparisonVerified',False))
 
     def dispatch(self, handler, url):
         """All account-mode routes terminate here; never fall back to disk APIs."""

@@ -23,9 +23,11 @@ class ConversionTests(unittest.TestCase):
         self.assertTrue(preflight(base)['ready'])
         for patch in ({'targetFormat':'PDF'}, {'formatTo':['SVG','DXF']},{'formatTo':'all'},{'formatForm':'dwg'}):
             with self.assertRaises(ConversionError):preflight({**base,**patch})
-        for to in ('DWG','DWF','DWFx'):
+        for to in ('DWF','DWFx'):
             with self.assertRaises(ConversionError) as e:preflight({**base,'formatTo':to})
             self.assertEqual(e.exception.code,'UNSUPPORTED_CONVERSION')
+        self.assertEqual(preflight({**base,'formatTo':'DWG'})['profile'],'native-dwg-source-copy-v1')
+        self.assertEqual(preflight({**base,'formatForm':'THREEJSVIEW','formatTo':'DWG'})['profile'],'ac1032-edited-scene-geometry-v1')
         with self.assertRaises(ConversionError):preflight({**base,'mode':'strict-native'})
 
     def test_native_arc_midpoint_and_nonuniform_measure(self):

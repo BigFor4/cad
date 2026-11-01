@@ -1,5 +1,6 @@
 """Original analytic scene, occurrence metrics and snap generation shared by exporters."""
 import math
+from collections import OrderedDict
 from .binary import DwgError
 from .geometry import IDENTITY, transform, cross, normalize
 
@@ -38,6 +39,14 @@ def linetype_resources(maps):
     return linetypes
 
 
+def occurrence_geometry(record, occurrence):
+    geometry=record.get('geometry')
+    if geometry and 'attributeDefinitionTag' in occurrence:
+        return {**geometry,'text':occurrence['attributeDefinitionTag'],
+                'defaultText':geometry.get('text',''),'attributeDefinitionDisplay':'tag'}
+    return geometry
+
+
 def from_drawing(report):
     documents=[report,*report.get('xrefDrawings',[])]
     maps={d['source']['sha256']:{o['handle']:o for o in d['objects']} for d in documents}
@@ -63,7 +72,7 @@ def from_drawing(report):
         entities.append({'id':f'e{len(entities):X}','occurrenceId':occurrence['occurrenceId'],'handle':record['handle'],
             'sourceId':source,'instancePath':occurrence['instancePath'],'layerId':occurrence['effectiveLayerSource']+':'+str(occurrence['effectiveLayerHandle']),
             'visible':occurrence['visible'],'matrix':occurrence['worldMatrix'],
-            'geometry':record.get('geometry'),'style':occurrence['style'],
+            'geometry':occurrence_geometry(record,occurrence),'style':occurrence['style'],
             'dimensionBlockExpanded':occurrence.get('dimensionBlockExpanded',False),'displayOnly':record.get('displayOnly',False) or occurrence.get('displayOnly',False),
             'acisDisplay':record.get('acisDisplay'),
             **({'packetGeometry':'display-only'} if record.get('displayOnly') else {}),
@@ -154,7 +163,11 @@ def primitive(entity,tolerance=1.,static_snaps=True):
     g=entity.get('geometry');m=entity.get('matrix',IDENTITY)
     result={'paths':[],'fills':[],'frames':[],'snapPoints':[],'segments':[],
             'length':None,'method':'unsupported','error':None,'status':'unsupported'}
-    if not g or (entity.get('decodeStatus','decoded')!='decoded' and not entity.get('displayOnly')):return result
+    partial_attribute_text=(entity.get('nativeType') in ('ATTRIB','ATTDEF') and
+        entity.get('decodeStatus')=='partial' and
+        entity.get('unsupportedReason')=='Multiline attribute extension fields not yet decoded' and
+        g and g.get('kind') in ('ATTRIB','ATTDEF') and isinstance(g.get('text'),str))
+    if not g or (entity.get('decodeStatus','decoded')!='decoded' and not entity.get('displayOnly') and not partial_attribute_text):return result
     kind=g['kind'];points=result['snapPoints']
     def snap(p,mode,key):
         if not static_snaps:return
@@ -163,7 +176,13 @@ def primitive(entity,tolerance=1.,static_snaps=True):
         if not static_snaps:return
         result['segments'].append({'start':a,'end':b,'id':entity['id']+':'+key})
         snap(a,'endpoint',key+':a');snap(b,'endpoint',key+':b');snap(scale(add(a,b),.5),'midpoint',key+':mid')
-    if kind=='LINE_SEGMENTS':
+    if kind=='WIPEOUT':
+        from .wipeout import boundary
+        vertices=[transform(m,p) for p in boundary(g)]
+        if g.get('frameVisible') and vertices:
+            result['paths']=[[*vertices,vertices[0]]]
+        result['method']='native-wipeout-boundary'
+    elif kind=='LINE_SEGMENTS':
         vertices=g['vertices']
         if len(vertices)%2:raise DwgError('Odd display segment vertex count')
         result['paths']=[[transform(m,a),transform(m,b)] for a,b in zip(vertices[::2],vertices[1::2])]
@@ -248,12 +267,82 @@ def primitive(entity,tolerance=1.,static_snaps=True):
     return result
 
 
-def analyze(scene,tolerance=1.,static_snaps=True):
+class PrimitiveCache:
+    """Reuse tessellation for repeated block occurrences with the same affine basis.
+
+    INSERT translations commonly differ while the geometry, rotation and scale
+    remain identical. Caching the translation-free primitive avoids repeating
+    curve sampling and then applies the occurrence translation to its vertices.
+    The small vertex budget keeps large drawings bounded in memory.
+    """
+    def __init__(self,max_vertices=150000):
+        self.max_vertices=max_vertices
+        self.vertices=0
+        self.items=OrderedDict()
+        self.hits=0
+        self.misses=0
+
+    @staticmethod
+    def _vertex_count(value):
+        paths,fills,mesh=value
+        return (sum(len(path) for path in paths)+sum(len(path) for path in fills)+
+                len(mesh.get('vertices',[])) if mesh else
+                sum(len(path) for path in paths)+sum(len(path) for path in fills))
+
+    @staticmethod
+    def _shift_paths(paths,delta):
+        if not any(delta):return paths
+        return [[[point[k]+delta[k] for k in range(3)] for point in path] for path in paths]
+
+    def get(self,entity,tolerance=1.,static_snaps=False):
+        if static_snaps:return primitive(entity,tolerance,static_snaps=True)
+        geometry=entity.get('geometry') or {};kind=geometry.get('kind')
+        if kind not in ('ARC','CIRCLE','ELLIPSE','SPLINE','HATCH','MESH','LWPOLYLINE','POLYLINE_2D'):
+            return primitive(entity,tolerance,static_snaps=False)
+        if kind in ('LWPOLYLINE','POLYLINE_2D') and not (
+                len(geometry.get('vertices',[]))>16 or any(geometry.get('bulges') or []) or
+                any(any(width) for width in (geometry.get('widths') or [])) or geometry.get('constantWidth',0.)):
+            return primitive(entity,tolerance,static_snaps=False)
+        matrix=entity.get('matrix',IDENTITY)
+        key=(entity.get('sourceId',''),entity.get('handle',entity['id']),
+             entity.get('decodeStatus','decoded'),bool(entity.get('displayOnly')),
+             bool(entity.get('dimensionBlockExpanded')),bool(entity.get('leaderArrowExpanded')),
+             tuple(matrix[index] for index in (0,1,2,4,5,6,8,9,10)),
+             repr(sorted((entity.get('leaderStyle') or {}).items())))
+        cached=self.items.get(key)
+        if cached is None:
+            self.misses+=1
+            local=list(matrix)
+            local[3]=local[7]=local[11]=0.
+            base=primitive({**entity,'matrix':local},tolerance,static_snaps=False)
+            cost=self._vertex_count([base.get('paths',[]),base.get('fills',[]),base.get('displayMesh')])
+            if cost and cost<=self.max_vertices:
+                while self.items and self.vertices+cost>self.max_vertices:
+                    _,(_,removed)=self.items.popitem(last=False)
+                    self.vertices-=removed
+                self.items[key]=(base,cost)
+                self.vertices+=cost
+        else:
+            self.hits+=1
+            self.items.move_to_end(key)
+            base=cached[0]
+        delta=(matrix[3],matrix[7],matrix[11])
+        if not any(delta):return base
+        result={**base,'paths':self._shift_paths(base['paths'],delta),
+                'fills':self._shift_paths(base['fills'],delta)}
+        mesh=base.get('displayMesh')
+        if mesh:
+            result['displayMesh']={**mesh,'vertices':[[point[k]+delta[k] for k in range(3)] for point in mesh['vertices']]}
+        return result
+
+
+def analyze(scene,tolerance=1.,static_snaps=True,primitive_cache=None):
     layers={v['id']:{'layerId':v['id'],'name':v.get('name',''),'totalLength3d':0.,'measuredOccurrences':0,
                      'unsupportedOccurrences':0,'numericalErrorBound':0.,'bounds':None} for v in scene['layers']}
     compiled=[];snap_entities=[];omitted={}
     for entity in scene['entities']:
-        p=primitive(entity,tolerance,static_snaps=static_snaps);compiled.append((entity,p))
+        p=primitive_cache.get(entity,tolerance,static_snaps) if primitive_cache is not None else primitive(entity,tolerance,static_snaps=static_snaps)
+        compiled.append((entity,p))
         layer=layers.setdefault(entity['layerId'],{'layerId':entity['layerId'],'name':'unknown','totalLength3d':0.,'measuredOccurrences':0,'unsupportedOccurrences':0,'numericalErrorBound':0.,'bounds':None})
         if p['status']=='unsupported':
             layer['unsupportedOccurrences']+=1;kind=entity.get('nativeType','unknown');omitted[kind]=omitted.get(kind,0)+1

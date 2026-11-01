@@ -5,6 +5,16 @@ from cad_native.view import build_view
 from cad_native.text_layout import layout,display_text
 
 class NativeTextCompilationTests(unittest.TestCase):
+ def test_native_vinmec_paragraph_indentation_uses_drawing_distances(self):
+  geometry={'kind':'MTEXT','height':250.,'rectangleWidth':5050.63125,
+            'text':r'\pi751.95273;THANG CÁP 800x 100 \P\pi1595.06324;BOT=+2800'}
+  result=layout(geometry)
+  self.assertEqual(len(result['lines']),2)
+  self.assertAlmostEqual(result['lines'][0][0]['x'],751.95273)
+  self.assertAlmostEqual(result['lines'][1][0]['x'],1595.06324)
+  self.assertLess(result['inkBounds'][2],geometry['rectangleWidth'])
+  self.assertEqual(display_text(result),'THANG CÁP 800x 100 \nBOT=+2800')
+
  def setUp(self):self.scene=json.loads((Path(__file__).parent/'fixtures/ecs-text-cables.json').read_text())
  def test_real_three_column_note_preserves_rows_and_compiles_editable_children(self):
   entity=next(e for e in self.scene['entities'] if e['handle']=='18C7D')

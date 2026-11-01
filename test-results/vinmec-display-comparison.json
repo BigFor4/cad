@@ -1,0 +1,26 @@
+{
+  "before": [
+    {
+      "handle": "B39223D",
+      "text": "THANG CÁP 800x 100 \nBOT=+2800",
+      "width": 400650.6089093378
+    }
+  ],
+  "after": [
+    {
+      "handle": "B39223D",
+      "text": "THANG CÁP 800x 100 \nBOT=+2800",
+      "width": 4298.135415753233
+    },
+    {
+      "handle": "B53C0E6",
+      "text": "G1",
+      "width": 34.11507715188782
+    },
+    {
+      "handle": "B53C0E7",
+      "text": "T1",
+      "width": 29.848794695397373
+    }
+  ]
+}

@@ -7,7 +7,7 @@ from functools import lru_cache
 import math
 import struct
 from .polygon import area
-from .text_layout import font
+from .text_layout import font, glyph_font
 
 
 @lru_cache(maxsize=8192)
@@ -130,6 +130,7 @@ def compile_rows(layout,add_buffer,origins=None):
         for c in line:
             face,_,_=font(c['family'],c['bold'],c['italic'])
             if not face:raise ValueError('Vector text font is unavailable')
+            face=glyph_font(face,c['char'],c['bold'],c['italic'])
             triangles,edges=glyph_mesh(face,c['char']) if not c['char'].isspace() else ([],[])
             factor=c['fontSize']/face.units;w=c['widthFactor'];shear=math.tan(c.get('oblique',0.))
             def point(p):return [(p[0]*w+p[1]*shear)*factor+c['x']-ox,p[1]*factor+c['y']-oy,0.]

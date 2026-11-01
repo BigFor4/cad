@@ -99,6 +99,7 @@ export interface EditorTextCapability {
 
 export interface EditorSnapshot {
   readOnlyDisplay?: boolean;
+  canSaveWorkspace?: boolean;
   canGroup?: boolean;
   canExplode?: boolean;
   blockTexts?: { id: string; text: string }[];

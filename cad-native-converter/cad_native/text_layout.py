@@ -111,6 +111,14 @@ def font(family='Arial', bold=False, italic=False):
     return None,'sans-serif',True
 
 
+def glyph_font(face, char, bold=False, italic=False):
+    """Use an installed Unicode-capable face when the selected CAD font lacks a glyph."""
+    if not face or face.glyph(ord(char)):
+        return face
+    fallback,_,_=font('Arial',bold,italic)
+    return fallback if fallback and fallback.glyph(ord(char)) else face
+
+
 def rich_characters(text, base):
     style=dict(base); stack=[]; out=[]; issues=set();i=0
     text=re.sub(r'%%([dpc])',lambda m:{'d':'°','p':'±','c':'Ø'}[m[1].lower()],text,flags=re.IGNORECASE)
@@ -148,8 +156,10 @@ def rich_characters(text, base):
             elif command=='p':
                 if value.startswith('x'):style.update(leftIndent=0.,firstIndent=0.,paragraphAlign=None);value=value[1:]
                 for field in value.split(','):
-                    if field.startswith('l'):style['leftIndent']=float(field[1:])*base['height']
-                    elif field.startswith('i'):style['firstIndent']=float(field[1:])*base['height']
+                    # Paragraph ruler distances are drawing units. Unlike an
+                    # explicit \\H...x height, they are not height multipliers.
+                    if field.startswith('l'):style['leftIndent']=float(field[1:])
+                    elif field.startswith('i'):style['firstIndent']=float(field[1:])
                     elif field.startswith('q'):style['paragraphAlign']={'l':0,'c':1,'r':2}.get(field[1:])
                     elif field:issues.add('TEXT_PARAGRAPH_FEATURE_UNSUPPORTED')
             elif command=='H':style['height']=float(value.rstrip('x'))*(base['height'] if value.endswith('x') else 1)
@@ -174,6 +184,29 @@ def rich_characters(text, base):
 
 def layout(geometry, native_style=None):
     native_style=native_style or {}
+    # Aligned and Fit TEXT use both DXF points: insertion is the first
+    # baseline endpoint and alignmentPoint is the second. Treating the latter
+    # as the text origin (the ordinary Center/Right justification rule) moves
+    # these labels away from their symbols and can leave tiny text fragments
+    # across the drawing when zoomed out.
+    horizontal=geometry.get('horizontalAlign',0)
+    if geometry.get('kind') in ('TEXT','ATTRIB','ATTDEF') and horizontal in (3,5):
+        start=geometry.get('insertion',[0.,0.,0.]);end=geometry.get('alignmentPoint',start)
+        distance=math.dist(start[:2],end[:2])
+        base_geometry={**geometry,'horizontalAlign':0,'verticalAlign':0}
+        base_layout=layout(base_geometry,native_style)
+        width=base_layout.get('width',0.)
+        if distance>1e-12 and width>1e-12 and math.isfinite(distance/width):
+            factor=distance/width
+            fitted={**base_geometry}
+            if horizontal==3:
+                fitted['height']=float(geometry.get('height',1.))*factor
+            else:
+                fitted['widthFactor']=float(geometry.get('widthFactor',native_style.get('widthFactor',1.)))*factor
+            result=layout(fitted,native_style)
+            result['justificationTransform']={'mode':'aligned' if horizontal==3 else 'fit','factor':factor,'length':distance}
+            return result
+        return base_layout
     base={'family':native_style.get('fontName','Arial'),'bold':False,'italic':False,
           'height':geometry.get('height',1.),'widthFactor':geometry.get('widthFactor',1. if geometry.get('kind')=='MTEXT' else native_style.get('widthFactor',1.)),
           'tracking':1.,'oblique':geometry.get('oblique',native_style.get('obliqueAngle',0.))}
@@ -293,12 +326,19 @@ def text_format(geometry,layout_result):
 def text_matrix(entity):
     from .geometry import multiply,translate,normalize,cross
     g=entity['geometry'];insertion=g['insertion']
-    if g['kind']!='MTEXT' and (g.get('horizontalAlign',0) or g.get('verticalAlign',0)):insertion=g.get('alignmentPoint',insertion)
+    horizontal=g.get('horizontalAlign',0)
+    aligned=g['kind']!='MTEXT' and horizontal in (3,5)
+    if g['kind']!='MTEXT' and not aligned and (horizontal or g.get('verticalAlign',0)):insertion=g.get('alignmentPoint',insertion)
     if g['kind']=='MTEXT':
         x=normalize(g.get('xAxis',[1,0,0]));n=normalize(g.get('normal',[0,0,1]));y=normalize(cross(n,x))
         orientation=(x[0],y[0],n[0],0.,x[1],y[1],n[1],0.,x[2],y[2],n[2],0.,0.,0.,0.,1.)
     else:
-        c,s=math.cos(g.get('rotation',0.)),math.sin(g.get('rotation',0.))
+        angle=g.get('rotation',0.)
+        if aligned:
+            point=g.get('alignmentPoint',insertion)
+            dx,dy=point[0]-insertion[0],point[1]-insertion[1]
+            if math.hypot(dx,dy)>1e-12:angle=math.atan2(dy,dx)
+        c,s=math.cos(angle),math.sin(angle)
         orientation=(c,-s,0.,0.,s,c,0.,0.,0.,0.,1.,0.,0.,0.,0.,1.)
     return multiply(multiply(entity['matrix'],translate(insertion)),orientation)
 

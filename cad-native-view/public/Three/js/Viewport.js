@@ -583,7 +583,7 @@ function Viewport( editor ) {
 		if(!isEditableTextDrawingObject(object))return null;
 		if(object.userData.editData?.points?.length>=2){await prepareTextFrameRenderer(object);return object;}
 		if((object.userData.odaEditorCreated || object.userData.drawType==='text') && typeof object.userData.text==='string'){const points=getTextEditBoundsPoints(object);if(points){object.userData.editData={type:'textBox',points:points.map(point=>point.clone())};return object;}}
-		const descriptor=await editor.resolveImportedText?.(object);
+		const descriptor=await editor.resolveImportedText?.(object) || resolveImportedTextDescriptor(object);
 		if(!descriptor)throw new Error('Native text data is unavailable for resizing its box.');
 		if(editor.selected!==object)return null;
 		object=await editor.prepareNativeTextPropertyEditor(object,descriptor);
@@ -3325,7 +3325,7 @@ function Viewport( editor ) {
 	}
 
 	function isEditableTextDrawingObject( object ) {
-		if ( object?.userData?.cadSelectionOnly ) return false;
+		if ( object?.userData?.cadSelectionOnly && ! Number.isInteger( object.userData?.cadTextLabelId ) ) return false;
 		if ( /Attribute/.test( object?.userData?.dwgEntityType || '' ) ) return false;
 		if ( ! object || ! isTextDrawingObject( object ) ) return false;
 		let measure = false;
@@ -3523,6 +3523,7 @@ function Viewport( editor ) {
 			entityType: descriptor.entityType,
 			dwgEntityType: descriptor.style.dwgEntityType || descriptor.entityType,
 			odaEditorCreated: true,
+			...( Number.isInteger( object.userData?.cadPersistentTextLabelId ) ? { cadPersistentTextLabelId: object.userData.cadPersistentTextLabelId } : {} ),
 			drawType: 'text',
 			textColor: descriptor.style.textColor || '#' + ( object.userData.dwgOriginalColor ?? 0xffffff ).toString( 16 ).padStart( 6, '0' ),
 			nativeTextContents: descriptor.raw ?? nativeDescriptor.nativeTextContents,
@@ -3591,6 +3592,7 @@ function Viewport( editor ) {
 		updateEditorCreatedSnapOverlay( proxy, true );
 		delete proxy.odaImportedTextEdit; delete proxy.odaNativeTextPropertiesPreview;
 		if ( pendingNativeTextPropertyPreview === proxy ) pendingNativeTextPropertyPreview = null;
+		signals.sceneGraphChanged.dispatch();
 		if ( restoreSelection && sources.some( source => source.parent ) ) {
 			selectedObjects = sources.filter( source => source.parent );
 			editor.select( selectedObjects[ selectedObjects.length - 1 ] || null );
@@ -6697,7 +6699,7 @@ function Viewport( editor ) {
 		scheduleSelectionPreview( event );
 	}
 
-	function startSelectionBox( event ) {
+	function startSelectionBox( event, startedOnObject = false ) {
 		if ( finalSelectionGesture ) finalSelectionGesture.cancelled = true;
 		finalSelectionGesture = null;
 		selectionBoxVersion ++;
@@ -6705,7 +6707,7 @@ function Viewport( editor ) {
 		selectionBoxActive = true;
 		selectionBoxStart = new THREE.Vector2( event.clientX - rect.left, event.clientY - rect.top );
 		const start = { x: event.clientX, y: event.clientY };
-		selectionGesture = { kind: 'pending', start, points: [ start ], base: selectedObjects.slice(), mode: 'window', modeLocked: false };
+		selectionGesture = { kind: 'pending', start, startedOnObject, points: [ start ], base: selectedObjects.slice(), mode: 'window', modeLocked: false };
 		selectionBoxElement = document.createElement( 'div' );
 		selectionBoxElement.className = 'oda-selection-box';
 		selectionBoxElement.style.cssText = 'position:absolute;border:1px solid #3b82f6;background:rgba(59,130,246,0.25);pointer-events:none;z-index:999';
@@ -6730,6 +6732,10 @@ function Viewport( editor ) {
 		if ( ! selectionGesture ) return false;
 		if ( selectionGesture.kind === 'pending' ) {
 			const gesture = selectionGesture;
+			// A press over geometry is still only a candidate click. Dragging
+			// starts the same region selection as dragging from empty space.
+			// Commit the object pick only after releasing without a drag.
+			if ( gesture.startedOnObject ) { cancelSelectionGesture(); return false; }
 			const mode = lockSelectionMode( gesture.start, { x: event.clientX, y: event.clientY }, gesture.modeLocked ? gesture.mode : null );
 			if ( mode ) { gesture.mode = mode; gesture.modeLocked = true; }
 			gesture.kind = 'box'; controls.enabled = true; updateSelectionBox( event ); return true;
@@ -6782,7 +6788,8 @@ function Viewport( editor ) {
 
 		if ( drawingMode !== 'select' ) return;
 
-		if ( onDownPosition.distanceTo( onUpPosition ) === 0 ) {
+		const clickRect = container.dom.getBoundingClientRect();
+		if ( Math.hypot( ( onDownPosition.x - onUpPosition.x ) * clickRect.width, ( onDownPosition.y - onUpPosition.y ) * clickRect.height ) < 4 ) {
 			if ( clipboardObjects.length > 0 && clipboardClickCandidate ) clipboardPastePoint = clipboardClickCandidate.clone();
 
 			// The screen-space picker filters by projected object bounds before
@@ -6901,8 +6908,8 @@ function Viewport( editor ) {
 		const array = getMousePosition( container.dom, event.clientX, event.clientY );
 		onDownPosition.fromArray( array );
 		clipboardClickCandidate = clipboardObjects.length > 0 ? getDrawingPoint( event ) : null;
-		if ( ! selectionBoxActive && ! getClickBoxObject( onDownPosition ) ) {
-			startSelectionBox( event );
+		if ( ! selectionBoxActive ) {
+			startSelectionBox( event, Boolean( getClickBoxObject( onDownPosition ) ) );
 		}
 
 	}

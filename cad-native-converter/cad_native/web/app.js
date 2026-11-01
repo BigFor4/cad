@@ -6,7 +6,7 @@ function operationLabel(operation) {
  const key=operation['x-websocket']?'events':path.endsWith('/login')?'login':path.endsWith('/logout')?'logout':path.endsWith('/active')?'active':path.endsWith('/rebuild')?'rebuild':path.endsWith('/downloads')?'download':path.endsWith('/complete-upload')?'verify':path==='/v1/conversions'?'convert':operation.method;
  return tr(key);
 }
-const artifactNames = ['drawing.json','layers.json','blocks.json','inserts.json','report.json','preview.svg','output.svg','output.dxf','output.pdf','view.cadview','metrics.json'];
+const artifactNames = ['drawing.json','layers.json','blocks.json','inserts.json','report.json','preview.svg','output.svg','output.dxf','output.dwg','output.pdf','view.cadview','metrics.json'];
 function resolvePath() {
   let path = selected.path;
   for (const input of $('parameters').querySelectorAll('[data-parameter]')) path = path.replace(`{${input.dataset.parameter}}`, encodeURIComponent(input.value.trim()));

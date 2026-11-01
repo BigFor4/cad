@@ -1,6 +1,6 @@
 /** Recognized source keys; capabilities determines which readers are implemented. */
 export type NativeSourceFormat = 'DWG' | 'DXF' | 'THREEJSVIEW' | 'SVG' | 'PDF' | 'DWF' | 'DWFx';
-export type NativeTargetFormat = 'SVG' | 'DXF' | 'THREEJSVIEW' | 'PDF';
+export type NativeTargetFormat = 'SVG' | 'DXF' | 'THREEJSVIEW' | 'PDF' | 'DWG';
 export type NativeFormat = NativeSourceFormat | NativeTargetFormat | 'DWF' | 'DWFx' | 'PDF';
 
 export interface NativeDocument {
@@ -16,10 +16,11 @@ export interface NativeTargetOptions {
   profile?:
     | 'static-2d-subset'
     | 'ascii-ac1024-geometry-subset'
+    | 'ac1032-edited-scene-geometry-v1'
     | 'diagnostic-analytic-0.1'
     | 'vector-pdf-2d-subset';
   paper?: boolean;
-  version?: 'AC1024';
+  version?: 'AC1024' | 'AC1032';
   curveTolerance?: { value: number; unit: string };
 }
 
@@ -57,6 +58,7 @@ export type NativeArtifactName =
   | 'preview.svg'
   | 'output.svg'
   | 'output.dxf'
+  | 'output.dwg'
   | 'output.pdf'
   | 'view.cadview'
   | 'metrics.json';

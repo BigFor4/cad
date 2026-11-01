@@ -6,6 +6,7 @@ from cad_native.curve_export import commands
 from cad_native.presentation import svg,pdf
 from cad_native.pdf_input import read as read_pdf
 from cad_native.scene import primitive
+from cad_native.large_view import robust_origin
 from cad_native.text_layout import layout,text_matrix
 from test_geometry import scene
 
@@ -52,6 +53,43 @@ class RenderFixes(unittest.TestCase):
         self.assertAlmostEqual(run['x'],-run['advance']/2)
         self.assertEqual(run['y'],-125)
         self.assertEqual(transform(text_matrix({'geometry':g,'matrix':IDENTITY}),[0,0,0]),[1000,2000,0])
+
+    def test_aligned_and_fit_text_stay_on_their_two_native_points(self):
+        from cad_native.geometry import transform
+        from cad_native.text_layout import layout,text_matrix
+        for mode in (3,5):
+            g={'kind':'TEXT','text':'G1','height':10.,'widthFactor':1.,'horizontalAlign':mode,
+               'verticalAlign':0,'insertion':[10.,20.,0.],'alignmentPoint':[10.,70.,0.]}
+            result=layout(g,{'fontName':'Arial'})
+            matrix=text_matrix({'geometry':g,'matrix':IDENTITY})
+            self.assertEqual(transform(matrix,[0.,0.,0.]),g['insertion'])
+            self.assertAlmostEqual(matrix[1],-1.)
+            self.assertAlmostEqual(matrix[4],1.)
+            self.assertAlmostEqual(result['width'],50.,places=5)
+
+    def test_closed_lwpolyline_emits_its_last_edge(self):
+        result=primitive({'id':'closed','geometry':{'kind':'LWPOLYLINE','vertices':[[0.,0.,0.],[10.,0.,0.],[10.,5.,0.],[0.,5.,0.]],'bulges':[],'closed':True},'matrix':IDENTITY})
+        path=result['paths'][0]
+        self.assertEqual(path[0],path[-1])
+        self.assertEqual(len(path),5)
+
+    def test_large_view_origin_ignores_isolated_remote_samples(self):
+        samples=[float(value) for value in range(50)]+[10_000_000.]
+        samples.sort()
+        self.assertEqual(robust_origin(samples),25.)
+
+    def test_decoded_multiline_attribute_keeps_its_available_text_visible(self):
+        result=primitive({'id':'attribute','nativeType':'ATTRIB','decodeStatus':'partial',
+            'unsupportedReason':'Multiline attribute extension fields not yet decoded',
+            'geometry':{'kind':'ATTRIB','text':'G1','height':10.,'insertion':[0.,0.,0.]},'matrix':IDENTITY})
+        self.assertEqual(result['status'],'supported')
+        self.assertEqual(result['text']['text'],'G1')
+
+    def test_unrelated_partial_entities_remain_excluded_from_display(self):
+        result=primitive({'id':'partial','nativeType':'ATTRIB','decodeStatus':'partial',
+            'unsupportedReason':'Unknown attribute format',
+            'geometry':{'kind':'ATTRIB','text':'G1','height':10.,'insertion':[0.,0.,0.]},'matrix':IDENTITY})
+        self.assertEqual(result['status'],'unsupported')
 
     def test_named_annotation_context_and_attribute_inherited_layer(self):
         db=scene();db['8']['color']={'colorMethod':195,'rgb':3}

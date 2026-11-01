@@ -777,7 +777,8 @@
                       "version": {
                         "type": "string",
                         "enum": [
-                          "AC1024"
+                          "AC1024",
+                          "AC1032"
                         ]
                       },
                       "profile": {
@@ -786,7 +787,9 @@
                           "static-2d-subset",
                           "ascii-ac1024-geometry-subset",
                           "diagnostic-analytic-0.1",
-                          "vector-pdf-2d-subset"
+                          "vector-pdf-2d-subset",
+                          "ac1032-edited-scene-geometry-v1",
+                          "native-dwg-source-copy-v1"
                         ]
                       },
                       "curveTolerance": {
@@ -844,17 +847,6 @@
               }
             }
           },
-          "422": {
-            "description": "SOURCE_FORMAT_MISMATCH, VIEW_SNAPSHOT_INVALID, UNSUPPORTED_CONVERSION or calibration/coverage issue",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "additionalProperties": true
-                }
-              }
-            }
-          },
           "401": {
             "description": "Unauthorized",
             "content": {
@@ -868,6 +860,17 @@
           },
           "404": {
             "description": "Source not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "SOURCE_FORMAT_MISMATCH, VIEW_SNAPSHOT_INVALID, UNSUPPORTED_CONVERSION or calibration/coverage issue",
             "content": {
               "application/json": {
                 "schema": {
@@ -959,7 +962,8 @@
                       "version": {
                         "type": "string",
                         "enum": [
-                          "AC1024"
+                          "AC1024",
+                          "AC1032"
                         ]
                       },
                       "profile": {
@@ -968,7 +972,9 @@
                           "static-2d-subset",
                           "ascii-ac1024-geometry-subset",
                           "diagnostic-analytic-0.1",
-                          "vector-pdf-2d-subset"
+                          "vector-pdf-2d-subset",
+                          "ac1032-edited-scene-geometry-v1",
+                          "native-dwg-source-copy-v1"
                         ]
                       },
                       "curveTolerance": {
@@ -1026,17 +1032,6 @@
               }
             }
           },
-          "422": {
-            "description": "SOURCE_FORMAT_MISMATCH, VIEW_SNAPSHOT_INVALID, UNSUPPORTED_CONVERSION or calibration/coverage issue",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "additionalProperties": true
-                }
-              }
-            }
-          },
           "401": {
             "description": "Unauthorized",
             "content": {
@@ -1050,6 +1045,17 @@
           },
           "404": {
             "description": "Source not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "SOURCE_FORMAT_MISMATCH, VIEW_SNAPSHOT_INVALID, UNSUPPORTED_CONVERSION or calibration/coverage issue",
             "content": {
               "application/json": {
                 "schema": {

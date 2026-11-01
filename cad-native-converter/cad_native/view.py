@@ -193,10 +193,18 @@ def read_snapshot(path):
     return validate_scene(scene)
 
 
-def build_view(scene,tolerance=1.,static_snaps=True,compile_text=True):
-    compiled,metrics,snaps=analyze(scene,tolerance,static_snaps=static_snaps)
-    bounds=[layer['bounds'] for layer in metrics['layers'] if layer['bounds'] is not None]
-    origin=[(min(box[0][k] for box in bounds)+max(box[1][k] for box in bounds))/2 for k in range(3)] if bounds else [0.,0.,0.]
+def build_view(scene,tolerance=1.,static_snaps=True,compile_text=True,primitive_cache=None,fixed_origin=None,skip_metrics=False,compact_display_entities=False):
+    if skip_metrics:
+        compile_primitive=primitive_cache.get if primitive_cache is not None else primitive
+        compiled=[(entity,compile_primitive(entity,tolerance,static_snaps=False)) for entity in scene['entities']]
+        metrics={'schemaVersion':'layer-metrics-0.1','units':scene['units'],'layers':[],'unsupportedTypes':{},'complete':False}
+        snaps={'format':'analytic-snap-0.1','entities':[],'dynamicModesImplemented':False,'coordinateSpace':'WCS','complete':False}
+    else:
+        compiled,metrics,snaps=analyze(scene,tolerance,static_snaps=static_snaps,primitive_cache=primitive_cache)
+    if fixed_origin is not None:origin=list(fixed_origin)
+    else:
+        bounds=[layer['bounds'] for layer in metrics['layers'] if layer['bounds'] is not None]
+        origin=[(min(box[0][k] for box in bounds)+max(box[1][k] for box in bounds))/2 for k in range(3)] if bounds else [0.,0.,0.]
     parts=[];offset=0;objects=[];text=[]
     def add_buffer(values):
         nonlocal offset
@@ -263,7 +271,12 @@ def build_view(scene,tolerance=1.,static_snaps=True,compile_text=True):
         origins={p['index']:p['origin'] for p in item.get('preparedParts',[])}
         item['vectorRows']=compile_rows(item['layout'],add_buffer,origins)
     cached=[entity for entity in scene['entities'] if entity.get('displayProvenance')=='native-cached-proxy']
-    packet_scene={**scene,'entities':[{**e,'geometry':None} if e.get('packetGeometry')=='display-only' else e for e in scene['entities']]}
+    packet_entities=[]
+    for entity in scene['entities']:
+        if compact_display_entities or entity.get('packetGeometry')=='display-only':
+            packet_entities.append({**entity,'geometry':None,'packetGeometry':'display-only'})
+        else:packet_entities.append(entity)
+    packet_scene={**scene,'entities':packet_entities}
     # Ship the exact permitted font faces used for metrics. A bundled browser
     # substitute with different cap height otherwise changes wrapping/spacing.
     import base64
@@ -304,8 +317,10 @@ def encode_compressed(path,manifest,parts):
             for part in parts:stream.write(part)
 
 
-def write_view(scene,destination,tolerance=1.,compressed=False,static_snaps=True,lettering=None):
-    manifest,parts=build_view(scene,tolerance,static_snaps=static_snaps,compile_text=lettering is None)
+def write_view(scene,destination,tolerance=1.,compressed=False,static_snaps=True,lettering=None,primitive_cache=None,
+               fixed_origin=None,skip_metrics=False,compact_display_entities=False):
+    manifest,parts=build_view(scene,tolerance,static_snaps=static_snaps,compile_text=lettering is None,primitive_cache=primitive_cache,
+                              fixed_origin=fixed_origin,skip_metrics=skip_metrics,compact_display_entities=compact_display_entities)
     if not static_snaps:manifest['snapData']['entities']=[]
     if lettering is not None:
         lettering.add_packet(manifest)

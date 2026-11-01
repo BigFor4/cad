@@ -76,6 +76,8 @@ def occurrences(objects, root_block=None, limit=1000000, external=None, source_i
         return [], [{'code':'MODEL_SPACE_UNRESOLVED','message':'No unambiguous active model-space block control'}]
 
     def ordered(block,database):
+        cache_key=(id(database),block.get('handle'))
+        if cache_key in ordered_cache:return ordered_cache[cache_key]
         keys = {}
         dictionary = database.get(block.get('extensionDictionaryHandle'),{})
         candidates = [e['handle'] for e in dictionary.get('entries',[]) if e['name']=='ACAD_SORTENTS']
@@ -85,7 +87,11 @@ def occurrences(objects, root_block=None, limit=1000000, external=None, source_i
                 keys = {entry['entityHandle']:int(entry['sortHandle'],16) for entry in table['entries']}
             else:
                 issues.append({'code':'DRAWORDER_UNRESOLVED','handle':block['handle']})
-        return sorted(block.get('entityHandles',[]),key=lambda h:keys.get(h,int(h,16)) if h else -1)
+        result=sorted(block.get('entityHandles',[]),key=lambda h:keys.get(h,int(h,16)) if h else -1)
+        ordered_cache[cache_key]=result
+        return result
+
+    ordered_cache={}
 
     def visit(block_handle, parent, path, inherited_layer, inherited_style, visible, ancestors, source, overrides, display_only=False):
         database=databases[source]
@@ -237,7 +243,13 @@ def occurrences(objects, root_block=None, limit=1000000, external=None, source_i
                     entry['length3d'] = math.dist(entry['worldStart'],entry['worldEnd'])
                 elif 'insertion' in g:
                     entry['worldInsertion'] = transform(effective,g['insertion'])
-                if entity['nativeType']=='ATTDEF' and not entity.get('attributeFlags',0)&2:
-                    entry['visible'] = False
+                if entity['nativeType']=='ATTDEF':
+                    if not path and not entity.get('attributeFlags',0)&2:
+                        # An uninserted definition in model space displays its
+                        # tag. Only definitions inside an INSERT are replaced by
+                        # ATTRIB values (or their constant default).
+                        entry['attributeDefinitionTag']=entity.get('tag','')
+                    elif path and not entity.get('attributeFlags',0)&2:
+                        entry['visible'] = False
     visit(root_block,IDENTITY,[],None,{},True,(),source_id,{})
     return result,issues

@@ -1,0 +1,34 @@
+[
+  {
+    "handle": "101679B",
+    "version": "AC1021",
+    "data": "CMCcgAAAAQBAWebkBoCQQxBDPw==",
+    "typeCode": 547,
+    "classInfo": {
+      "number": 547,
+      "dxfName": "WIPEOUTVARIABLES",
+      "cppName": "AcDbWipeoutVariables",
+      "application": "\"WipeOut|Product Desc:     WipeOut Dbx Application|Company:          Autodesk, Inc.|WEB Address:      www.autodesk.com\"",
+      "isEntity": false,
+      "proxyFlags": 0,
+      "instanceCount": 1,
+      "zombie": false
+    }
+  },
+  {
+    "handle": "B52D09A",
+    "version": "AC1021",
+    "data": "CICEgkAAAQLUtCasYAAABGAAAAAIAAAEIAAAADAAAAAoAAACLtLbMLgeogX6KVQNeu+CB+eG3Oj275XrQd/MzpPGogXiKVQNeu+CB+eG3Oj275Xrad/MzpPGogYQp/nWmX+CB+eG3Oj275XpttLbMLgeogYIp/nWmX+CB+eG3Oj275XqLtLbMLgeogX6KVQNeu+CB+eG3Oj275XtUDQACHYNtpbZhcD1EAwRT/OtMv8EA/PDbnR7d8r0xn6YFSPuhkCoxn6YFSPuhkCAAAAAAAA8D8AAAAAAADwP0HmRkAIEgkt9f////+/fgAAAAAAAcF+sanvlmZNhH6p+f////+/f3mv75ZmTYR+7/3/////vn4AAAAAAAHBf////////75+VAsMY65QMPw==",
+    "typeCode": 546,
+    "classInfo": {
+      "number": 546,
+      "dxfName": "WIPEOUT",
+      "cppName": "AcDbWipeout",
+      "application": "WipeOut|Product Desc: Object Enabler for WipeOut entity | Company: Autodesk, Inc. | WEB Address: www.autodesk.com",
+      "isEntity": true,
+      "proxyFlags": 2175,
+      "instanceCount": 433,
+      "zombie": false
+    }
+  }
+]

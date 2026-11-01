@@ -22,6 +22,7 @@ import type { StoredDrawing } from './accountClient';
 const MAX_UPLOAD_BYTES = 128 * 1024 * 1024;
 const JOB_ID = /^[0-9a-f]{32}$/;
 const TARGET_PROFILES: Record<NativeTargetFormat, NativeTargetOptions> = {
+  DWG: { profile: 'ac1032-edited-scene-geometry-v1', version: 'AC1032' },
   SVG: { profile: 'static-2d-subset', paper: true },
   DXF: { profile: 'ascii-ac1024-geometry-subset', version: 'AC1024' },
   THREEJSVIEW: { profile: 'diagnostic-analytic-0.1' },
