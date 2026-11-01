@@ -28,8 +28,8 @@ def capabilities():
         'displayReaders':{'DWF':'DWF6 ZIP/W2D 2D plot subset; no DWFx or 3D DWF',
                           'ACIS':'SAB v2 straight/elliptic edges and analytic sphere isocurves; no BRep tessellation'},
         'largeDrawingDisplay':{'profile':'large-vector-tiles-0.1','automaticDwgThresholdBytes':24*1024*1024,
-                              'readOnly':True,'maxTiles':2048,'maxExpandedPacketBytes':512*1024*1024,
-                              'viewportDetailTileLimit':4,'nativeExport':False,'complete':False},
+                              'readOnly':False,'editing':'lazy-entity-overlays','maxTiles':2048,'maxExpandedPacketBytes':512*1024*1024,
+                              'viewportDetailTileLimit':4,'nativeExport':'ac1032-geometry-subset','complete':False},
         'routes':[{'formatForm':a,'formatTo':b,'implemented':(a=='DWG' and b=='DWG') or (a in READERS and b in WRITERS),
                    'complete':a=='DWG' and b=='DWG'} for a in FORMATS for b in FORMATS if a!=b or (a,b)==('DWG','DWG')],
     }

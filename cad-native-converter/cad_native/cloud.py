@@ -593,6 +593,18 @@ class CloudStore(FileVersions):
             command = [sys.executable, '-m', 'cad_native', 'convert', '--input', str(directory/'source'),
                        '--request', str(directory/'request.json'), '--out', str(output),
                        '--expected-sha256', source['sha256'],'--progress-file',str(directory/'progress.json')]
+            if source['formatForm']=='THREEJSVIEW':
+                with (directory/'source').open('rb') as snapshot_stream:prefix_bytes=snapshot_stream.read(1)
+                if prefix_bytes==b'{':
+                    from .view import strict_json
+                    doc=strict_json((directory/'source').read_bytes())
+                    if doc.get('schemaVersion')=='cad-large-edit-snapshot-v1':
+                        from .large_edits import authorized_base
+                        base=authorized_base(self,record['ownerId'],doc)
+                        base_path=directory/'base-original.dwg'
+                        self.objects.fget_object(self.bucket,base['sourceKey'],str(base_path))
+                        if hashlib.sha256(base_path.read_bytes()).hexdigest()!=base['sha256']:raise ValueError('LARGE_EDIT_BASE_HASH_MISMATCH')
+                        command.extend(['--base-drawing',str(base_path)])
             from .checkpoint import large_input_threshold
             if source['bytes']>large_input_threshold():
                 command.extend(['--checkpoint-dir',str(checkpoint.root),'--checkpoint-binding',str(directory/'binding.json')])

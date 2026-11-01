@@ -58,7 +58,7 @@ export function createPaintTool(editor,THREE,commands,viewport,onMessage) {
  }
  function down(e){if(!active||e.button!==0||e.target.tagName!=='CANVAS')return;e.preventDefault();e.stopImmediatePropagation();try{
   const ctx=context(e);if(!ctx)return;const objects=candidates(),hit=target(objects);
-  if(hit){const id=hit.userData.drawingEntityId||hit.userData.cadEntityId;const cohort=[];if(id)editor.scene.traverse(o=>{if(o.geometry&&visible(o)&&o.userData.cadRole!=='helper'&&(o.userData.drawingEntityId||o.userData.cadEntityId)===id)cohort.push(o)});else cohort.push(hit);editor.execute(new commands.SetOdaObjectColorCommand(editor,cohort,color+Math.round(opacity*255).toString(16).padStart(2,'0')));clearPreview();onMessage('Object color changed');return;}
+  if(hit){const id=hit.userData.drawingEntityId||hit.userData.cadEntityId;const cohort=[];if(id)editor.scene.traverse(o=>{if(o.geometry&&visible(o)&&o.userData.cadRole!=='helper'&&(o.userData.drawingEntityId||o.userData.cadEntityId)===id)cohort.push(o)});else cohort.push(hit);const editable=editor.prepareCadEditObjects?.(cohort)||cohort;editor.execute(new commands.SetOdaObjectColorCommand(editor,editable,color+Math.round(opacity*255).toString(16).padStart(2,'0')));clearPreview();onMessage('Object color changed');return;}
   const region=findRegion(objects,ctx);clearPreview();if(!region){onMessage('No closed boundary found at this point.');return;}
   const outline=region.outer.map(p=>new THREE.Vector2(...p)),holes=region.holes.map(r=>r.map(p=>new THREE.Vector2(...p))),points=[...outline,...holes.flat()],triangles=THREE.ShapeUtils.triangulateShape(outline,holes),positions=[];
   for(const tri of triangles)for(const i of tri)positions.push(points[i].x,0,points[i].y);

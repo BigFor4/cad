@@ -104,7 +104,7 @@ def sniff(path):
     if stripped.startswith(b'{'):
         try:
             doc=strict_json(Path(path).read_bytes())
-            if doc.get('schemaVersion') in ('threejsview-v1','threejsview-snapshot-v1'):return 'THREEJSVIEW'
+            if doc.get('schemaVersion') in ('threejsview-v1','threejsview-snapshot-v1','cad-large-edit-snapshot-v1'):return 'THREEJSVIEW'
         except (ValueError,UnicodeError,AttributeError,DwgError):pass
     if b'<svg' in prefix:return 'SVG'
     if prefix.startswith(b'AutoCAD Binary DXF') or b'SECTION' in prefix and (b'HEADER' in prefix or b'ENTITIES' in prefix):return 'DXF'
@@ -127,7 +127,7 @@ def scene_report(scene):
             'limitations':['Geometry subset; clipping, complex text shaping and several entity families remain unsupported.']}
 
 
-def convert(path,request,out,expected_sha256=None,progress=None,checkpoint=None):
+def convert(path,request,out,expected_sha256=None,progress=None,checkpoint=None,base_drawing=None):
     preflight(request);actual=sniff(path)
     if actual!=request['formatForm']:raise ConversionError('SOURCE_FORMAT_MISMATCH','Declared source does not match validated input')
     digest=file_sha256(path)
@@ -185,10 +185,18 @@ def convert(path,request,out,expected_sha256=None,progress=None,checkpoint=None)
     elif actual=='DWF':
         from .dwf_input import read
         scene=read(path)
-    else:scene=read_snapshot(path)
+    else:
+        with Path(path).open('rb') as stream:is_json=stream.read(1)==b'{'
+        doc=strict_json(Path(path).read_bytes()) if is_json else {}
+        if doc.get('schemaVersion')=='cad-large-edit-snapshot-v1':
+            from .large_edits import read as read_large_edits
+            scene=read_large_edits(path,base_drawing,progress)
+        else:scene=read_snapshot(path)
     scene['source']={k:v for k,v in scene['source'].items() if k!='path'}
     scene['source'].update(sha256=digest,format=actual)
-    if len(scene['entities'])>200000:raise ConversionError('OUTPUT_PROFILE_LIMIT','Conversion profile supports at most 200000 expanded entities; use the inventory reader for larger files')
+    large_edit=base_drawing is not None and actual=='THREEJSVIEW'
+    limit=1000000 if large_edit and request['formatTo']=='DWG' else 200000
+    if len(scene['entities'])>limit:raise ConversionError('OUTPUT_PROFILE_LIMIT','Expanded entity count exceeds the target profile budget')
     if cached_scene and not checkpoint.has(cached_scene):
         import gzip
         cached_scene.parent.mkdir(parents=True,exist_ok=True)
@@ -199,9 +207,9 @@ def convert(path,request,out,expected_sha256=None,progress=None,checkpoint=None)
     if setting['unit'] not in ('drawing-unit',scene['units'].get('unit')):raise ConversionError('UNIT_MISMATCH','Tolerance unit must match validated drawing units; calibration is not yet implemented')
     destination=Path(out);destination.mkdir(parents=True,exist_ok=True)
     if progress:progress('analysis',0,len(scene['entities']))
-    compiled,metrics,_=analyze(scene,tolerance)
+    compiled,metrics,_=analyze(scene,tolerance,static_snaps=not large_edit,retain_compiled=not large_edit)
     if progress:progress('analysis',len(scene['entities']),len(scene['entities']))
-    if not any(e.get('visible',True) and (p['paths'] or p['fills'] or p.get('text') or p.get('displayMesh')) for e,p in compiled):
+    if not (metrics.get('renderableOccurrences',0) if large_edit else any(e.get('visible',True) and (p['paths'] or p['fills'] or p.get('text') or p.get('displayMesh')) for e,p in compiled)):
         raise ConversionError('NO_RENDERABLE_GEOMETRY','No supported display geometry; unsupported entity types: '+str(metrics['unsupportedTypes']))
     target=request['formatTo']
     if progress:progress('writing',0,1)
@@ -214,7 +222,7 @@ def convert(path,request,out,expected_sha256=None,progress=None,checkpoint=None)
     elif target=='DXF':filename='output.dxf';details=dxf.write(scene,destination/filename,tolerance)
     elif target=='DWG':
         from .dwg_writer import write as write_dwg
-        filename='output.dwg';details=write_dwg(scene,destination/filename,tolerance)
+        filename='output.dwg';details=write_dwg(scene,destination/filename,tolerance,metrics=metrics)
     else:
         filename='view.cadview';view=write_view(scene,destination/filename,tolerance,compressed=True)
         details={'profile':view['profile'],'renderObjects':len(view['objects']),'snapEntities':len(view['snapData']['entities']),

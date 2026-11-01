@@ -8,6 +8,8 @@ export function createLargeEditOverlay(editor, THREE) {
   root.traverse(o=>{
    if(!o.geometry||!o.userData.cadEntityId)return;
    o.userData.cadLargeSourceKey=name+':'+o.userData.cadEntityId;
+   const source=o.userData.cadSourceEntity;
+   if(source?.handle)o.userData.cadLargeSourceIdentity={handle:source.handle,instancePath:source.instancePath||[]};
    if(hidden.has(o.userData.cadLargeSourceKey))o.visible=false;
   });
  }
@@ -51,7 +53,10 @@ export function createLargeEditOverlay(editor, THREE) {
    const center=new THREE.Box3().setFromObject(group).getCenter(new THREE.Vector3());
    group.position.copy(center);for(const child of group.children)child.position.sub(center);
    editor.addObject(group);group.updateWorldMatrix(true,true);
-   hidden.add(key);promoted.set(key,group);next.push(group);
+   hidden.add(key);
+   const identities=editor.scene.userData.cadLargeSourceIdentities||={};
+   if(object.userData.cadLargeSourceIdentity)identities[key]=object.userData.cadLargeSourceIdentity;
+   promoted.set(key,group);next.push(group);
   }
   editor.scene.userData.cadLargeSuppressedKeys=[...hidden];sync();
   const unique=[...new Set(next)];

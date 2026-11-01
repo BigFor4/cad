@@ -27,6 +27,8 @@ interface Signal {
   dispatch: (...args: unknown[]) => void;
 }
 interface LegacyEditor {
+  prepareCadEditSelection?: () => DrawingObject[];
+  prepareCadEditObjects?: (objects: DrawingObject[]) => DrawingObject[];
   getCadDisplayPickCandidates?: (rect: {minX:number;minY:number;maxX:number;maxY:number}, camera: Three.Camera, exact: boolean) => Three.Object3D[];
   highlightCadDisplaySelection?: (objects: Three.Object3D[]) => void;
   setPersistentTextLabelVisible?: (labelId: number, visible: boolean) => void;
@@ -357,6 +359,16 @@ export async function createThreeEditor(
     };
   };
   const workspace = workspaceModule.createWorkspaceState(editor, THREE);
+  const largeEditModule = (await loadRuntime())[13] as {
+    createLargeEditOverlay: (...args: unknown[]) => {
+      bind: (root: Three.Group, name: string) => void;
+      sync: () => void;
+      prepare: (objects: DrawingObject[]) => DrawingObject[];
+    };
+  };
+  const largeEdits = largeEditModule.createLargeEditOverlay(editor, THREE);
+  editor.prepareCadEditSelection = () => largeEdits.prepare(selectedObjects());
+  editor.prepareCadEditObjects = objects => largeEdits.prepare(objects);
   const paintModule = (await loadRuntime())[12] as {
     createPaintTool: (...args: unknown[]) => {
       active: boolean;
@@ -857,9 +869,9 @@ export async function createThreeEditor(
       object.userData.cadText?.geometry,
     );
   const editableSelection = () =>
-    !largeDisplay &&
     !textInputActive &&
     selectedObjects().every((object) => {
+      if (object.userData.cadLargeSourceKey && !object.userData.layerLocked) return true;
       for (let node: Three.Object3D | null = object; node; node = node.parent)
         if (node.userData.locked || node.userData.layerLocked || node.userData.cadDisplayOnly)
           return false;
@@ -1046,7 +1058,7 @@ export async function createThreeEditor(
       },
     ];
     if (targets.length === 1) properties.push(...textRows(object));
-    if (!largeDisplay) return properties;
+    if (!largeDisplay || object.userData.cadLargeSourceKey && !object.userData.layerLocked) return properties;
     const persistentText = isPersistentTextSelection(object);
     const textEditKeys = new Set([
       'contents', 'styleName', 'attachment', 'textHeight',
@@ -1229,7 +1241,7 @@ export async function createThreeEditor(
         visible: isVisible(object),
       }));
     options.onSnapshot?.({
-      readOnlyDisplay: Boolean(largeDisplay),
+      readOnlyDisplay: false,
       canSaveWorkspace: Boolean(importedRoot),
       canExplode: canExplode(),
       canGroup:
@@ -1333,7 +1345,7 @@ export async function createThreeEditor(
   });
   for (const signal of ['sceneGraphChanged', 'objectChanged', 'objectRemoved', 'objectAdded']) {
     subscribe(signal, () => {
-      if (signal === 'sceneGraphChanged') syncPersistentTextLabels();
+      if (signal === 'sceneGraphChanged') { syncPersistentTextLabels(); largeEdits.sync(); }
       scheduleSnapshot();
     });
   }
@@ -1368,7 +1380,11 @@ export async function createThreeEditor(
     const next = new Set<number>();
     for (const object of editor.scene.children) {
       const labelId = object.userData.cadPersistentTextLabelId;
-      if (object.userData.odaEditorCreated && Number.isInteger(labelId)) next.add(labelId);
+      if (object.userData.odaEditorCreated && Number.isInteger(labelId)) {
+        next.add(labelId);
+        const label=persistentText?.userData.cadTextSelection?.label(labelId);
+        if(label) object.userData.nativeTextInstancePath=label.instancePath||[];
+      }
     }
     for (const labelId of new Set([...persistentSuppressedLabels, ...next]))
       editor.setPersistentTextLabelVisible?.(labelId, !next.has(labelId));
@@ -1589,7 +1605,8 @@ export async function createThreeEditor(
           object.userData.layer = names.get(String(object.userData.cadLayerId));
           object.userData.cadInstancePath = entity?.instancePath || [];
           object.userData.cadSourceEntity = entity;
-          object.userData.layerLocked = true;
+          const layer=layerDefinitions.find(l=>l.id===String(object.userData.cadLayerId));
+          object.userData.layerLocked = typeof layer?.flags === 'object' ? Boolean(layer.flags?.locked) : Boolean(Number(layer?.flags||0)&4);
           object.userData.cadDisplayOnly = true;
           object.visible &&=
             (layerVisibility.get(String(object.userData.cadLayerId)) ?? true) &&
@@ -1606,6 +1623,7 @@ export async function createThreeEditor(
             if(entity){object.userData.drawingDescriptor=nativeDescriptor(entity,object);object.userData.cadAllowAnalyticSnaps=Boolean(object.userData.drawingDescriptor.geometry);}
           }
         });
+        largeEdits.bind(root,tile.name);
         loadedTiles.set(tile.name, root);
         editor.addObject(root);
         importedRoot?.traverse((object) => {
@@ -1689,6 +1707,8 @@ export async function createThreeEditor(
       tileBytes.clear();
       loadingTiles.clear();
       largeDisplay = undefined;
+      editor.scene.userData.cadLargeSuppressedKeys=[];
+      editor.scene.userData.cadLargeSourceIdentities={};
       tileLoader = loadArtifact;
       if (disposed) throw new Error('The editor has been closed.');
       for (const face of packetFontFaces) globalThis.document.fonts.delete(face);
@@ -1863,17 +1883,25 @@ export async function createThreeEditor(
       loading = true;
       try {
         await workspace.restore(state);
+        largeEdits.sync();
         emitSnapshot();
       } finally {
         loading = false;
       }
     },
     snapshot() {
-      if (largeDisplay)
-        throw new Error(
-          'Large drawing display is read-only. Download the original source from the file library.',
-        );
       if (!importedRoot) throw new Error('Open a drawing before exporting.');
+      if (largeDisplay) {
+        const edits=new THREE.Group();edits.userData={...editor.scene.userData};
+        editor.scene.updateMatrixWorld(true);
+        const removed=Object.values(editor.scene.userData.cadLargeSourceIdentities||{});
+        for(const object of editor.scene.children) {
+          if(!(object.userData.odaEditorCreated || object.userData.drawType) || object.userData.cadDisplayOnly || object.userData.cadRole==='helper')continue;
+          const copy=object.clone(true);object.matrixWorld.decompose(copy.position,copy.quaternion,copy.scale);edits.add(copy);
+          if(object.userData.nativeTextSourceHandle)removed.push({handle:object.userData.nativeTextSourceHandle,instancePath:object.userData.nativeTextInstancePath||[]});
+        }
+        return {schemaVersion:'cad-large-edit-snapshot-v1',removedSources:removed,snapshot:bridge.captureSnapshot(edits,THREE)};
+      }
       editor.scene.traverse((object: DrawingObject) => {
         if (!object.geometry) return;
         object.userData.cadLayerId ||= layerId(object);
@@ -1905,13 +1933,6 @@ export async function createThreeEditor(
       return result;
     },
     command(input) {
-      if (
-        largeDisplay &&
-        !/^(ESC|SELECT|FIT|ZOOM|PAN|ORBIT|PROPERTIES|LAYERS|HIDEOBJECTS|UNISOLATEOBJECTS|ISOLATEOBJECTS|UNDO|REDO|RESIZE_TEXT)(\s|$)/i.test(
-          input.trim(),
-        )
-      )
-        return false;
       if (disposed) return false;
       const raw = input.trim();
       const upper = raw.toUpperCase();
@@ -2070,7 +2091,7 @@ export async function createThreeEditor(
         return true;
       }
       if (command === 'ERASE') {
-        const selected = selection.length ? selection : editor.selected ? [editor.selected] : [];
+        const selected = largeEdits.prepare(selection.length ? selection : editor.selected ? [editor.selected] : []);
         if (selected.length)
           editor.execute(
             new MultiCmdsCommand(
@@ -2285,13 +2306,6 @@ export async function createThreeEditor(
       handle.setSettings({ snap: enabled });
     },
     action(action, pointer) {
-      if (
-        largeDisplay &&
-        !/^(SELECT|FIT|ZOOM|PAN|ORBIT|PROPERTIES|LAYERS|HIDEOBJECTS|UNISOLATEOBJECTS|ISOLATEOBJECTS|LAYON|LAYOFF|LAYISO|LAYUNISO|RESIZE_TEXT)/i.test(
-          action,
-        )
-      )
-        return false;
       const upper = action.toUpperCase();
       if (upper === 'PAINT') {
         const active = !paint.active;
@@ -2308,6 +2322,7 @@ export async function createThreeEditor(
       paint.setActive(false);
       if (upper === 'GROUP') {
         if (!editableSelection() || selectedObjects().length < 2) return false;
+        largeEdits.prepare(selectedObjects());
         editor.setDrawingMode('select');
         editor.setDrawingEditMode(false);
         editor.execute(new commands.GroupDrawingObjectsCommand(editor, selectedObjects()));
@@ -2498,7 +2513,7 @@ export async function createThreeEditor(
       handle.setSettings({ navigation: mode });
     },
     setStyle(style) {
-      if (largeDisplay) return;
+      if (largeDisplay && selectedObjects().length && !isPersistentTextSelection(selectedObjects()[0])) largeEdits.prepare(selectedObjects());
       const normalized = {
         ...style,
         color: style.color ?? style.lineColor ?? style.textColor,
@@ -2560,15 +2575,10 @@ export async function createThreeEditor(
       if (object) editor.selectObjects([object]);
     },
     async setSelectionProperty(key, value) {
-      const targets = selectedObjects();
+      let targets = selectedObjects();
       if (!targets.length) throw new Error('Select an object first.');
       const persistentText = largeDisplay && targets.length === 1 && isPersistentTextSelection(targets[0]);
-      const persistentTextKeys = new Set([
-        'contents', 'styleName', 'attachment', 'textHeight',
-        'lineSpacingFactor', 'lineSpacingDistance', 'width',
-      ]);
-      if (largeDisplay && (!persistentText || !persistentTextKeys.has(key)))
-        throw new Error('Only text content and text layout can be edited in this large drawing.');
+      if (largeDisplay && !persistentText) targets=largeEdits.prepare(targets);
       for (const object of targets)
         for (let node: Three.Object3D | null = object; node; node = node.parent)
           if (

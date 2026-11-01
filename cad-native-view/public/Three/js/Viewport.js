@@ -1034,6 +1034,7 @@ function Viewport( editor ) {
 		transformPrompt( 'Transform cancelled' ); return true;
 	};
 	editor.startCadTransform = mode => {
+		editor.prepareCadEditSelection?.();
 		const copyCommand = mode === 'copy'; if ( copyCommand ) mode = 'move';
 		editor.cancelNativeGeometryEdit();
 		editor.cancelCadTransform();
@@ -6669,13 +6670,15 @@ function Viewport( editor ) {
 		if ( g.kind === 'pending' ) {
 			if ( Math.hypot( point.x - g.start.x, point.y - g.start.y ) < 4 ) return;
 			if ( ! ( event.buttons & 1 ) ) return;
-			g.kind = 'lasso';
+			g.kind = g.freehand ? 'lasso' : 'box';
+			if ( g.freehand ) {
 			selectionBoxElement.remove();
 			selectionBoxElement = document.createElementNS( 'http://www.w3.org/2000/svg', 'svg' );
 			selectionBoxElement.classList.add( 'oda-selection-lasso' );
 			selectionBoxElement.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:999';
 			selectionBoxElement.appendChild( document.createElementNS( 'http://www.w3.org/2000/svg', 'polygon' ) );
 			container.dom.appendChild( selectionBoxElement );
+			}
 		}
 		// Keep the Window/Crossing type chosen at the first meaningful movement.
 		// The path can reverse across the start point without changing selection mode.
@@ -6707,7 +6710,7 @@ function Viewport( editor ) {
 		selectionBoxActive = true;
 		selectionBoxStart = new THREE.Vector2( event.clientX - rect.left, event.clientY - rect.top );
 		const start = { x: event.clientX, y: event.clientY };
-		selectionGesture = { kind: 'pending', start, startedOnObject, points: [ start ], base: selectedObjects.slice(), mode: 'window', modeLocked: false };
+		selectionGesture = { kind: 'pending', start, startedOnObject, freehand: Boolean( event.altKey ), points: [ start ], base: selectedObjects.slice(), mode: 'window', modeLocked: false };
 		selectionBoxElement = document.createElement( 'div' );
 		selectionBoxElement.className = 'oda-selection-box';
 		selectionBoxElement.style.cssText = 'position:absolute;border:1px solid #3b82f6;background:rgba(59,130,246,0.25);pointer-events:none;z-index:999';

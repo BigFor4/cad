@@ -79,5 +79,5 @@ export function attachTextSelection(root,manifest,THREE){
   }
   previous=selected;
  }
- root.userData.cadTextSelection={query,highlight,setLabelVisible,layer:id=>batches.filter(batch=>String(batch.userData.cadLayerId)===id)};
+ root.userData.cadTextSelection={query,highlight,setLabelVisible,label:id=>labels[id],layer:id=>batches.filter(batch=>String(batch.userData.cadLayerId)===id)};
 }

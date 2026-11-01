@@ -336,13 +336,14 @@ class PrimitiveCache:
         return result
 
 
-def analyze(scene,tolerance=1.,static_snaps=True,primitive_cache=None):
+def analyze(scene,tolerance=1.,static_snaps=True,primitive_cache=None,retain_compiled=True):
     layers={v['id']:{'layerId':v['id'],'name':v.get('name',''),'totalLength3d':0.,'measuredOccurrences':0,
                      'unsupportedOccurrences':0,'numericalErrorBound':0.,'bounds':None} for v in scene['layers']}
-    compiled=[];snap_entities=[];omitted={}
+    compiled=[];snap_entities=[];omitted={};renderable=0
     for entity in scene['entities']:
         p=primitive_cache.get(entity,tolerance,static_snaps) if primitive_cache is not None else primitive(entity,tolerance,static_snaps=static_snaps)
-        compiled.append((entity,p))
+        if retain_compiled:compiled.append((entity,p))
+        if entity.get('visible',True) and (p['paths'] or p['fills'] or p.get('text') or p.get('displayMesh')):renderable+=1
         layer=layers.setdefault(entity['layerId'],{'layerId':entity['layerId'],'name':'unknown','totalLength3d':0.,'measuredOccurrences':0,'unsupportedOccurrences':0,'numericalErrorBound':0.,'bounds':None})
         if p['status']=='unsupported':
             layer['unsupportedOccurrences']+=1;kind=entity.get('nativeType','unknown');omitted[kind]=omitted.get(kind,0)+1
@@ -363,5 +364,6 @@ def analyze(scene,tolerance=1.,static_snaps=True,primitive_cache=None):
     metrics={'schemaVersion':'layer-metrics-0.1','units':scene['units'],
              'policy':{'count':'expanded-occurrences','visibility':'all','space':'WCS','textAndFillEdgesExcluded':True},
              'layers':list(layers.values()),'complete':not omitted and all(layer['complete'] for layer in layers.values()),'unsupportedTypes':omitted}
+    if not retain_compiled:metrics['renderableOccurrences']=renderable
     return compiled,metrics,{'format':'analytic-snap-0.1','entities':snap_entities,
                 'dynamicModesImplemented':False,'coordinateSpace':'WCS','complete':False}

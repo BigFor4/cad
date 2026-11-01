@@ -500,7 +500,9 @@ export default function App() {
     try {
       if (!(await editor.commitTextEdit()))
         throw new Error('Finish editing the text before exporting.');
-      const content = new Blob([JSON.stringify(editor.snapshot())], { type: 'application/json' });
+      const snapshot=editor.snapshot();
+      if(snapshot.schemaVersion==='cad-large-edit-snapshot-v1')Object.assign(snapshot,{baseVersionId:document.source.sourceVersionId,baseJobId:document.job.id,baseGeneration:document.job.generation||0});
+      const content = new Blob([JSON.stringify(snapshot)], { type: 'application/json' });
       const source = await cadNativeClient.uploadDocument(
         content,
         'THREEJSVIEW',
@@ -1146,7 +1148,7 @@ export default function App() {
                   <option value="SVG">{t('export.svg')}</option>
                   <option value="THREEJSVIEW">{t('export.cadview')}</option>
                   <option value="PDF">PDF</option>
-                  <option value="DWG">DWG · AutoCAD 2018</option>
+                  <option value="DWG">DWG · AutoCAD 2018–2027 (AC1032)</option>
                 </select>
               </label>
               <div className="export-note">

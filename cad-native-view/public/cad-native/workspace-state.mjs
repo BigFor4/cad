@@ -32,10 +32,11 @@ export function createWorkspaceState(editor, THREE) {
   for(const k of doc.removed)map.get(k)?.removeFromParent();
   editor.scene.userData.cadNodeVisibility=doc.layerVisibility||{};
   editor.scene.userData.cadLargeSuppressedKeys=Array.isArray(doc.largeSuppressedKeys)?doc.largeSuppressedKeys.filter(k=>typeof k==='string'):[];
+  editor.scene.userData.cadLargeSourceIdentities=doc.largeSourceIdentities||{};
   if(doc.camera){editor.camera.position.fromArray(doc.camera.position);editor.camera.quaternion.fromArray(doc.camera.quaternion);editor.camera.up.fromArray(doc.camera.up);editor.camera.zoom=doc.camera.zoom;editor.camera.updateProjectionMatrix();editor.camera.updateMatrixWorld(true);}
   editor.scene.updateMatrixWorld(true);editor.history.clear();editor.deselect();
   if(records.length||doc.removed.length){editor.invalidatePreparedSnapsFor?.(doc.changes.filter(e=>e.geometry).map(e=>map.get(e.key)).filter(Boolean));editor.signals.sceneGraphChanged.dispatch({type:'WorkspaceRestore',preservePreparedSnaps:true});}else editor.requestDrawingRender?.();
   editor.signals.cameraChanged.dispatch(editor.camera);
  }
- return {reset,capture,restore};
+ return {reset,capture:()=>({...capture(),largeSourceIdentities:copy(editor.scene.userData.cadLargeSourceIdentities||{})}),restore};
 }

@@ -276,7 +276,7 @@ def build_object_sections(records):
     return {'AcDb:AcDbObjects':bytes(payload),'AcDb:Handles':encode_handle_map(locations)}
 
 
-def write(scene,path,tolerance=1.):
+def write(scene,path,tolerance=1.,metrics=None):
     """Create a new AC1032 DWG from the edited scene, with a fidelity report.
 
     This geometry profile rebuilds model space. It does not round-trip custom
@@ -348,7 +348,7 @@ def write(scene,path,tolerance=1.):
         db.block(n[name],n['blocks'],block_name,n[begin],n[end],entities,n[layout])
         db.records[n[begin]]=encode_entity_record({'kind':'BLOCK','name':block_name},n[begin],n[name],n['layer0'])
         db.records[n[end]]=encode_entity_record({'kind':'ENDBLK'},n[end],n[name],n['layer0'])
-    _,metrics,_=analyze(scene,tolerance,static_snaps=False)
+    if metrics is None:_,metrics,_=analyze(scene,tolerance,static_snaps=False,retain_compiled=False)
     boxes=[layer['bounds'] for layer in metrics['layers'] if layer['bounds']]
     bounds=[[min(b[0][k] for b in boxes) for k in range(3)],[max(b[1][k] for b in boxes) for k in range(3)]] if boxes else [[0.,0.,0.],[1.,1.,0.]]
     db.layout(n['modellayout'],n['layouts'],'Model',n['modelspace'],bounds)
