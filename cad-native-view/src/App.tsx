@@ -846,18 +846,6 @@ export default function App() {
               >
                 SELECT
               </button>
-              {(['MOVE', 'ROTATE', 'SCALE'] as const).map(command => (
-                <button
-                  key={command}
-                  className={`modify-tool-button ${activeEditorCommand(snapshot) === command ? 'active' : ''}`}
-                  type="button"
-                  aria-pressed={activeEditorCommand(snapshot) === command}
-                  disabled={!document || busy}
-                  onClick={() => runCommand(command)}
-                >
-                  {command}
-                </button>
-              ))}
             </div>
             <div className="toolbar-group">
               <button

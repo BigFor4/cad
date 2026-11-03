@@ -928,7 +928,7 @@ function Viewport( editor ) {
 		if ( ! targets.length ) return [];
 		const key = `${ geometryRevision }:${ ready }:${ targets.map( object => object.uuid ).join( ',' ) }`;
 		if ( key === selectionSnapGripCandidateKey ) { selectionSnapGripFastKey = { targets, revision: geometryRevision, ready, result: selectionSnapGripCandidates }; return selectionSnapGripCandidates; }
-		prepareLocalSnaps(targets);
+		prepareLocalSnaps(targets,false);
 		const targetSet = new Set( targets );
 		const belongsToSelection = object => {
 			for ( let current = object; current && current !== scene; current = current.parent ) if ( targetSet.has( current ) ) return true;
@@ -1289,7 +1289,7 @@ function Viewport( editor ) {
 	}
 
 	const localSnapRecordCache = new WeakMap();
-	function * rebuildObjectSnapPoints( scopedSources = [] ) {
+	function * rebuildObjectSnapPoints( scopedSources = [], buildIndexes = true ) {
 		objectSnapOverlayBySource = new Map();
 		objectSnapOverlayPoints = []; objectSnapOverlaySegments = []; objectSnapOverlayCircles = [];
 		objectSnapOverlayPointIndex = null; objectSnapOverlaySegmentIndex = null; objectSnapOverlayCircleIndex = null; objectSnapOverlayExtensionIndex = null;
@@ -1375,7 +1375,7 @@ function Viewport( editor ) {
 			currentSnapSourceObject = object;
             object.updateWorldMatrix(true,false);
             const cached=localSnapRecordCache.get(object);
-            if(cached && cached.revision===geometryRevision && cached.matrix.equals(object.matrixWorld)){
+            if(cached && cached.geometry===object.geometry && cached.attribute===object.geometry?.attributes.position && cached.version===(object.geometry?.attributes.position?.version||0) && cached.index===object.geometry?.index && cached.indexVersion===(object.geometry?.index?.version||0) && cached.descriptor===object.userData?.drawingDescriptor?.geometry && cached.edit===object.userData?.editData && cached.matrix.equals(object.matrixWorld)){
                 for(const point of cached.points){objectSnapPoints.push(point);if(!objectSnapPointsBySource.has(point.sourceId))objectSnapPointsBySource.set(point.sourceId,[]);objectSnapPointsBySource.get(point.sourceId).push(point);}
                 for(const segment of cached.segments)objectSnapSegments.push(segment);
                 for(const circle of cached.circles)objectSnapCircles.push(circle);
@@ -1505,10 +1505,11 @@ function Viewport( editor ) {
 				if ( insertion ) addPoint( object.localToWorld( new THREE.Vector3( insertion.x || 0, insertion.y || 0, insertion.z || 0 ) ), 'insertion' );
 			}
             } finally {
-                localSnapRecordCache.set(object,{revision:geometryRevision,matrix:object.matrixWorld.clone(),points:objectSnapPoints.slice(pointStart),segments:objectSnapSegments.slice(segmentStart),circles:objectSnapCircles.slice(circleStart)});
+                localSnapRecordCache.set(object,{geometry:object.geometry,attribute:object.geometry?.attributes.position,version:object.geometry?.attributes.position?.version||0,index:object.geometry?.index,indexVersion:object.geometry?.index?.version||0,descriptor:object.userData?.drawingDescriptor?.geometry,edit:object.userData?.editData,matrix:object.matrixWorld.clone(),points:objectSnapPoints.slice(pointStart),segments:objectSnapSegments.slice(segmentStart),circles:objectSnapCircles.slice(circleStart)});
             }
 		}
 		}
+        if(!buildIndexes){objectSnapPointIndex=null;objectSnapSegmentIndex=null;objectSnapCircleIndex=null;objectSnapExtensionIndex=null;objectSnapPointsDirty=false;editor.objectSnapIndexReady=true;render();return;}
 		objectSnapCircleIndexEntries = [];
 		for ( const circle of objectSnapCircles ) {
 			const extent = new THREE.Vector3( Math.abs(circle.axisX.x)+Math.abs(circle.axisZ.x),Math.abs(circle.axisX.y)+Math.abs(circle.axisZ.y),Math.abs(circle.axisX.z)+Math.abs(circle.axisZ.z) );
@@ -1775,7 +1776,7 @@ function Viewport( editor ) {
 	}
 
 	// Reuse the geometry solver only for the selection and sources near the cursor.
-	let localSnapSources = new Set();
+	let localSnapSources = new Set(), localSnapIndexesBuilt = false;
 	function scheduleObjectSnapRebuild() {
         editor.objectSnapIndexReady = true;
         const token=++snapSourceBoundsToken;
@@ -1821,16 +1822,17 @@ function Viewport( editor ) {
         collect();
     }
 	editor.setPreparedSnapData = () => false;
-	function prepareLocalSnaps( sources ) {
+	function prepareLocalSnaps( sources, buildIndexes = true ) {
 		const next = new Set();
 		for ( const root of sources ) root?.traverse?.( object => {
 			next.add(object);
 		} );
-		if ( !objectSnapPointsDirty && next.size === localSnapSources.size && [...next].every(object => localSnapSources.has(object)) ) return;
+		if ( (!buildIndexes || localSnapIndexesBuilt) && !objectSnapPointsDirty && next.size === localSnapSources.size && [...next].every(object => localSnapSources.has(object)) ) return;
 		localSnapSources = next;
 		preparedSnapDataCache = null;
 		objectSnapOverlayBySource.clear(); objectSnapOverlayDirty = true;
-		const iterator = rebuildObjectSnapPoints([...next]);
+		localSnapIndexesBuilt=buildIndexes;
+		const iterator = rebuildObjectSnapPoints([...next],buildIndexes);
 		let result = iterator.next();
 		while ( !result.done ) result = iterator.next(result.value ? createDrawingSnapIndex(result.value.entries) : undefined);
 	}
@@ -1844,7 +1846,7 @@ function Viewport( editor ) {
 			const bounds = getProjectedBounds(object);
 			if ( bounds && bounds.maxX >= x-dx && bounds.minX <= x+dx && bounds.maxY >= y-dy && bounds.minY <= y+dy ) sources.add(object);
 		};
-		for ( const source of editor.getCadDisplayPickCandidates?.({minX:x-dx,minY:y-dy,maxX:x+dx,maxY:y+dy},camera,true) || [] ) consider(source);
+		for ( const source of editor.getCadDisplayPickCandidates?.({minX:x-dx,minY:y-dy,maxX:x+dx,maxY:y+dy},camera,false) || [] ) consider(source);
         for(const source of querySnapBoundsTree(snapSourceBoundsTree,snapSourceBoundsObjects,{x:event.clientX,y:event.clientY},drawingView(),aperture))consider(source);
         if(!snapSourceBoundsTree){
             if(snapSourceBoundsObjects.length<=512)for(const source of snapSourceBoundsObjects)consider(source);
@@ -6810,8 +6812,8 @@ function Viewport( editor ) {
 		if ( g.kind === 'pending' ) {
 			if ( Math.hypot( point.x - g.start.x, point.y - g.start.y ) < 4 ) return;
 			if ( ! ( event.buttons & 1 ) ) return;
-			g.kind = g.freehand ? 'lasso' : 'box';
-			if ( g.freehand ) {
+			g.kind = 'lasso';
+			{
 			selectionBoxElement.remove();
 			selectionBoxElement = document.createElementNS( 'http://www.w3.org/2000/svg', 'svg' );
 			selectionBoxElement.classList.add( 'oda-selection-lasso' );

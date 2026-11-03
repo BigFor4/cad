@@ -6,7 +6,7 @@ function nativePacket(overview:boolean){
 }
 
 test('a snap grip promotes a locked streamed layer and moves it with undo',async({page},info)=>{
- const errors:string[]=[];page.on('pageerror',e=>errors.push(e.message));
+ const errors:string[]=[];page.on('pageerror',e=>errors.push(e.message));page.on('crash',()=>errors.push('Browser page crashed'));
  let boundsWorkers=0;page.on('worker',worker=>{if(worker.url().includes('DrawingSnapBoundsWorker'))boundsWorkers++;});
  await page.route('**/qa-grip/**',route=>route.fulfill({body:nativePacket(route.request().url().endsWith('/root'))}));
  await page.goto('/login');
@@ -26,6 +26,7 @@ test('a snap grip promotes a locked streamed layer and moves it with undo',async
  await page.mouse.click(grip!.x+grip!.width/2,grip!.y+grip!.height/2);
  const before=await page.evaluate(()=>({position:window.qaLargeEngine.selected.position.toArray(),promoted:!window.qaLargeEngine.selected.userData.cadDisplayOnly,suppressed:window.qaLargeEngine.scene.userData.cadLargeSuppressedKeys.length}));
  expect(before.promoted).toBe(true);expect(before.suppressed).toBe(1);
+ for(let i=0;i<4;i++){await page.mouse.move(center.x+30+i*10,center.y+20,{steps:3});await page.mouse.wheel(0,i%2?-120:120);}
  await page.mouse.move(center.x+90,center.y+40,{steps:6});await page.mouse.click(center.x+90,center.y+40);
  const after=await page.evaluate(()=>window.qaLargeEngine.selected.position.toArray());expect(after).not.toEqual(before.position);
  await page.screenshot({path:info.outputPath('streamed-snap-move.png')});

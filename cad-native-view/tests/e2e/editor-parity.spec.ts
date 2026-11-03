@@ -312,3 +312,26 @@ test('curve grips start Move, highlight toolbar and context menu, and expose fra
  await page.mouse.click(midpoint!.x+midpoint!.width/2,midpoint!.y+midpoint!.height/2);
  await expect(page.getByRole('button',{name:'MOVE',exact:true})).toHaveAttribute('aria-pressed','true');
 });
+
+test('hold and draw restores blue/window and green/crossing lasso without Alt',async({page},info)=>{
+ await openTextFixture(page);
+ const positions=await page.evaluate(async()=>{
+  const [T]=await window.__cadNativeRuntime,e=window.qaRuntime;
+  const group=new T.Group();
+  for(const [name,a,b] of [['lasso-left',-80,-40],['lasso-right',40,80]]){const line=new T.Line(new T.BufferGeometry().setFromPoints([new T.Vector3(a,0,0),new T.Vector3(b,0,0)]),new T.LineBasicMaterial({color:0xffffff}));line.name=name;line.userData.odaEditorCreated=true;line.userData.editData={type:'line',points:[new T.Vector3(a,0,0),new T.Vector3(b,0,0)]};group.add(line);}
+  e.addObject(group);e.deselect();e.focusTop(group);e.signals.selectionSetChanged.add(objects=>window.qaLassoNames=objects.map(o=>o.name));
+  const rect=document.querySelector('.three-host').getBoundingClientRect();const project=x=>{const p=new T.Vector3(x,0,0).project(e.camera);return {x:rect.x+(p.x+1)*rect.width/2,y:rect.y+(1-p.y)*rect.height/2};};
+  return {left:project(-80),right:project(80)};
+ });
+ const x1=Math.min(positions.left.x,positions.right.x)-25,x2=Math.max(positions.left.x,positions.right.x)+25,y=positions.left.y;
+ const expected=positions.left.x<positions.right.x?'lasso-left':'lasso-right';
+ for(const crossing of [false,true]){
+  await page.evaluate(()=>window.qaRuntime.deselect());
+  const path=crossing?[[x2,y-55],[x1,y-55],[x1,y+75],[x2,y-55]]:[[x1,y-55],[x2,y-55],[x1,y+75],[x1,y-55]];
+  await page.mouse.move(path[0][0],path[0][1]);await page.mouse.down();
+  for(const p of path.slice(1))await page.mouse.move(p[0],p[1],{steps:12});
+  const lasso=page.locator('.oda-selection-lasso polygon');await expect(lasso).toHaveAttribute('stroke',crossing?'#34b96a':'#3b82f6');
+  await page.screenshot({path:info.outputPath(crossing?'lasso-crossing.png':'lasso-window.png')});
+  await page.mouse.up();await expect.poll(()=>page.evaluate(()=>window.qaLassoNames)).toEqual([expected]);
+ }
+});

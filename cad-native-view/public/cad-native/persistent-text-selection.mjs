@@ -6,7 +6,7 @@ export function attachTextSelection(root,manifest,THREE){
  if(!labels.length)return;
  const batches=root.children.filter(o=>o.userData.cadPersistentText&&o.userData.cadLabelIds);
  if(!batches.length)return;
- const proxies=new Map(),members=new Map(),hiddenLabels=new Set();
+ const proxies=new Map(),members=new Map(),hiddenLabels=new Set(),exactProxies=new Map();
  let viewRevision=0,lastViewRevision=-1,lastWidth=0,lastHeight=0,tree=null,worker=null;
  const lastProjection=new THREE.Matrix4(),labelIds=labels.map((_,id)=>id);
  for(const batch of batches){
@@ -39,6 +39,16 @@ export function attachTextSelection(root,manifest,THREE){
     for(let i=0;i<p.count;i++){v.fromBufferAttribute(p,i).applyMatrix4(matrix);positions.push(v.x,v.y,v.z);}
    }
    object.geometry.dispose();object.geometry=new THREE.BufferGeometry();object.geometry.setAttribute('position',new THREE.Float32BufferAttribute(positions,3));object.userData.cadExactPick=true;
+  }
+  if(exact){
+   exactProxies.delete(id);exactProxies.set(id,object);
+   for(const [oldId,old] of exactProxies){
+    if(exactProxies.size<=64)break;
+    if(previous.has(oldId)||oldId===id)continue;
+    old.geometry.dispose();old.geometry=new THREE.BufferGeometry();
+    old.geometry.setAttribute('position',new THREE.Float32BufferAttribute([0,1,2,0,2,3].flatMap(i=>labels[oldId].corners[i]),3));
+    delete old.userData.cadExactPick;exactProxies.delete(oldId);
+   }
   }
   object.updateWorldMatrix(true,false);return object;
  }
@@ -107,8 +117,11 @@ export function attachTextSelection(root,manifest,THREE){
    let minX=Infinity,minY=Infinity,maxX=-Infinity,maxY=-Infinity;
    for(const corner of labels[id].corners){point.fromArray(corner).applyMatrix4(projection);minX=Math.min(minX,point.x);maxX=Math.max(maxX,point.x);minY=Math.min(minY,point.y);maxY=Math.max(maxY,point.y);}
    if(maxX < -1 || minX > 1 || maxY < -1 || minY > 1)continue;
-   // Text below a pixel has no legible glyphs; keep its logical pick label.
-   if(Math.max((maxX-minX)*width,(maxY-minY)*height)<2)continue;
+   // Measure the label's height edge, rather than its total sentence width.
+   // Long subpixel annotations otherwise submitted thousands of unreadable glyphs.
+   const lower=new THREE.Vector3().fromArray(labels[id].corners[0]).applyMatrix4(projection);
+   const upper=new THREE.Vector3().fromArray(labels[id].corners[3]).applyMatrix4(projection);
+   if(Math.hypot((upper.x-lower.x)*width/2,(upper.y-lower.y)*height/2)<1.25)continue;
    visible++;
    for(const [batch,index] of list){
     const slot=batch.count++;batch.userData.cadSourceSlots[index]=slot;batch.userData.cadVisibleSources.push(index);
