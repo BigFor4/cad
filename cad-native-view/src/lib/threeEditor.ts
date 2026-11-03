@@ -18,6 +18,7 @@ type ThreeRuntime = typeof Three;
 type DrawingObject = Three.Object3D & {
   geometry?: Three.BufferGeometry;
   material?: Three.Material | Three.Material[];
+  odaMergedRecord?: {setVisible: (visible: boolean) => void; visible: boolean};
 };
 type SignalHandler = (...args: unknown[]) => void;
 interface Signal {
@@ -27,6 +28,9 @@ interface Signal {
   dispatch: (...args: unknown[]) => void;
 }
 interface LegacyEditor {
+  requestDrawingRender?: () => void;
+  updateCadViewport?: (view: {camera: Three.Camera; width: number; height: number}) => void;
+  loader: {optimizeNativeDisplay: (scene: Three.Object3D) => Promise<void>};
   getCadBlockSelectionKey?: (object: Three.Object3D) => string | null;
   prepareCadEditSelection?: () => DrawingObject[];
   prepareCadEditObjects?: (objects: DrawingObject[]) => DrawingObject[];
@@ -222,6 +226,8 @@ function loadRuntime(): Promise<unknown[]> {
 function disposeObjects(root: Three.Object3D) {
   const resources = new Set<{ dispose: () => void }>();
   root.traverse((node: DrawingObject) => {
+    node.userData.cadTextSelection?.dispose?.();
+    node.userData.disposeCadBatches?.();
     if ((node as Three.InstancedMesh).isInstancedMesh)
       resources.add(node as Three.InstancedMesh);
     if (node.geometry) resources.add(node.geometry);
@@ -1463,9 +1469,11 @@ export async function createThreeEditor(
   const tileBytes = new Map<string, number>();
   let wantedTiles = new Set<string>();
   let persistentText: Three.Group | undefined;
+  editor.updateCadViewport = ({camera,width,height}) => persistentText?.userData.cadTextSelection?.updateView(camera,width,height);
   const persistentSuppressedLabels = new Set<number>();
   function syncPersistentTextLabels() {
     if (!largeDisplay) return;
+    persistentText?.userData.cadTextSelection?.invalidateView();
     const next = new Set<number>();
     for (const object of editor.scene.children) {
       const labelId = object.userData.cadPersistentTextLabelId;
@@ -1568,6 +1576,7 @@ export async function createThreeEditor(
         packetFonts.get(hash || '') ||
         fontModule.getDrawingFontCss(fontModule.resolveDrawingFontFamily(family)),
     });
+    root.userData.cadRequestRender = () => editor.requestDrawingRender?.();
     if (darkInk)
       root.traverse((object) => {
         object.userData.cadDarkInk = true;
@@ -1713,6 +1722,8 @@ export async function createThreeEditor(
           }
         });
         largeEdits.bind(root,tile.name);
+        await editor.loader.optimizeNativeDisplay(root);
+        if(controller.signal.aborted || !wantedTiles.has(tile.name)) { disposeObjects(root); continue; }
         loadedTiles.set(tile.name, root);
         editor.addObject(root);
         importedRoot?.traverse((object) => {
@@ -2350,8 +2361,11 @@ export async function createThreeEditor(
       const nodeVisibility = editor.scene.userData.cadNodeVisibility as
         Record<string, boolean> | undefined;
       const hasNodeVisibility = Boolean(nodeVisibility && Object.keys(nodeVisibility).length);
-      for (const object of drawingObjectIndex().byLayer.get(id) || [])
-        object.visible = visible && (!hasNodeVisibility || (nodeVisibility![treeKey(object)] ?? true));
+      for (const object of drawingObjectIndex().byLayer.get(id) || []) {
+        const next = visible && (!hasNodeVisibility || (nodeVisibility![treeKey(object)] ?? true));
+        if (object.odaMergedRecord) { object.odaMergedRecord.setVisible(next); object.visible = false; }
+        else object.visible = next;
+      }
       invalidateLayerTree();
       scheduleLayerVisibilityChanged();
       if (!loading) options.onDirty?.();

@@ -1,4 +1,4 @@
-import { UIPanel, UIBreak, UIText } from './libs/ui.js';
+import { UIPanel, UIText } from './libs/ui.js';
 
 function ViewportInfo( editor ) {
 
@@ -13,7 +13,7 @@ function ViewportInfo( editor ) {
 	container.setBottom( '8px' );
 	container.setFontSize( '12px' );
 	container.setColor( '#fff' );
-	container.setTextTransform( 'lowercase' );
+	container.dom.style.minWidth = '190px';
 
 	const objectsText  = new UIText( '0' ).setTextAlign( 'right' ).setWidth( '60px' ).setMarginRight( '6px' );
 	const verticesText = new UIText( '0' ).setTextAlign( 'right' ).setWidth( '60px' ).setMarginRight( '6px' );
@@ -22,14 +22,24 @@ function ViewportInfo( editor ) {
 	const frameCpuText = new UIText( '0' ).setTextAlign( 'right' ).setWidth( '60px' ).setMarginRight( '6px' );
 	const overlayText = new UIText( '0' ).setTextAlign( 'right' ).setWidth( '60px' ).setMarginRight( '6px' );
 	const snapText = new UIText( '0' ).setTextAlign( 'right' ).setWidth( '60px' ).setMarginRight( '6px' );
+	const callsText = new UIText( '0' ).setTextAlign( 'right' );
 
-	container.add( objectsText, new UIText( strings.getKey( 'viewport/info/objects' ) ), new UIBreak() );
-	container.add( verticesText, new UIText( strings.getKey( 'viewport/info/vertices' ) ), new UIBreak() );
-	container.add( trianglesText, new UIText( strings.getKey( 'viewport/info/triangles' ) ), new UIBreak() );
-	container.add( frametimeText, new UIText( strings.getKey( 'viewport/info/rendertime' ) ), new UIBreak() );
-	container.add( frameCpuText, new UIText( 'CPU frame' ), new UIBreak() );
-	container.add( overlayText, new UIText( 'overlays' ), new UIBreak() );
-	container.add( snapText, new UIText( 'OSNAP' ), new UIBreak() );
+	function row(label,value) {
+		const panel=new UIPanel();
+		panel.dom.className='cad-render-stat-row';
+		panel.dom.style.cssText='display:grid;grid-template-columns:max-content minmax(9ch,1fr);column-gap:14px;align-items:baseline;';
+		value.setWidth('auto').setMarginRight('0');
+		value.dom.style.whiteSpace='nowrap';
+		panel.add(new UIText(label),value);container.add(panel);
+	}
+	row(strings.getKey('viewport/info/objects'),objectsText);
+	row(strings.getKey('viewport/info/vertices'),verticesText);
+	row(strings.getKey('viewport/info/triangles'),trianglesText);
+	row(strings.getKey('viewport/info/rendertime'),frametimeText);
+	row('CPU frame',frameCpuText);
+	row('overlays',overlayText);
+	row('OSNAP',snapText);
+	row('draw calls',callsText);
 	container.dom.title = 'CPU timings in milliseconds. Render time measures draw submission, not GPU execution. Overlays include selection and grip updates; OSNAP measures the latest pointer query.';
 
 	signals.objectAdded.add( scheduleUpdate );
@@ -91,6 +101,12 @@ function ViewportInfo( editor ) {
 	}
 
 	function updateFrametime( frametime, timing = {} ) {
+		if(Number.isFinite(timing.vertices))verticesText.setValue(Number(timing.vertices).toLocaleString());
+		if(Number.isFinite(timing.triangles))trianglesText.setValue(Number(timing.triangles).toLocaleString());
+		if(Number.isFinite(timing.calls))callsText.setValue(String(timing.calls));
+		container.dom.dataset.drawMs=String(frametime);
+		container.dom.dataset.frameMs=String(timing.frameMs || frametime);
+		container.dom.dataset.calls=String(timing.calls || 0);
 
 		frametimeText.setValue( Number( frametime ).toFixed( 2 ) + ' ms' );
 		frameCpuText.setValue( Number( timing.frameMs || frametime ).toFixed( 2 ) + ' ms' );

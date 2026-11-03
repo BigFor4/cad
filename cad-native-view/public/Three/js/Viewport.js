@@ -8757,6 +8757,7 @@ function Viewport( editor ) {
 		if ( disposed || ! renderer ) return;
 		const frameStarted=performance.now();
 		positionSelectionCenter();
+		editor.updateCadViewport?.({camera:editor.viewportCamera,width:container.dom.clientWidth,height:container.dom.clientHeight});
 		syncEditHandles();
 		syncTextWidthGrip();
 		syncSelectionSnapGrips();
@@ -8767,6 +8768,7 @@ function Viewport( editor ) {
 
 		renderer.setViewport( 0, 0, container.dom.offsetWidth, container.dom.offsetHeight );
 		renderer.render( scene, editor.viewportCamera );
+		const submitted={...renderer.info.render};
 
 		if ( camera === editor.viewportCamera ) {
 
@@ -8779,7 +8781,7 @@ function Viewport( editor ) {
 		}
 
 		endTime = performance.now();
-		editor.signals.sceneRendered.dispatch( endTime - startTime, { frameMs:endTime-frameStarted, overlayMs:startTime-frameStarted, drawMs:endTime-startTime } );
+		editor.signals.sceneRendered.dispatch( endTime - startTime, { frameMs:endTime-frameStarted, overlayMs:startTime-frameStarted, drawMs:endTime-startTime, calls:submitted.calls, vertices:submitted.triangles*3+submitted.lines*2+submitted.points, triangles:submitted.triangles } );
 
 	}
 

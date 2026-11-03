@@ -1,3 +1,4 @@
+import {buildSnapBoundsTree,querySnapBoundsFrustum} from '../Three/js/DrawingSnapBoundsTree.mjs';
 // Logical labels remain selectable while their shared glyphs stay in GPU batches.
 // Selection changes instance colors; it does not rebuild thousands of outlines.
 export function attachTextSelection(root,manifest,THREE){
@@ -5,9 +6,15 @@ export function attachTextSelection(root,manifest,THREE){
  if(!labels.length)return;
  const batches=root.children.filter(o=>o.userData.cadPersistentText&&o.userData.cadLabelIds);
  if(!batches.length)return;
- const proxies=new Map(),members=new Map(),hiddenLabels=new Set(),hiddenMatrices=new Map();
+ const proxies=new Map(),members=new Map(),hiddenLabels=new Set();
+ let viewRevision=0,lastViewRevision=-1,lastWidth=0,lastHeight=0,tree=null,worker=null;
+ const lastProjection=new THREE.Matrix4(),labelIds=labels.map((_,id)=>id);
  for(const batch of batches){
   batch.userData.cadBaseColors=batch.instanceColor.array.slice();
+  batch.userData.cadSourceColors=batch.instanceColor.array.slice();
+  batch.userData.cadSourceMatrices=batch.instanceMatrix.array.slice();
+  batch.userData.cadSourceSlots=new Int32Array(batch.count);for(let i=0;i<batch.count;i++)batch.userData.cadSourceSlots[i]=i;
+  batch.userData.cadVisibleSources=Array.from({length:batch.count},(_,i)=>i);
   const ids=batch.userData.cadLabelIds;
   for(let i=0;i<ids.length;i++){let list=members.get(ids[i]);if(!list)members.set(ids[i],list=[]);list.push([batch,i]);}
  }
@@ -28,7 +35,7 @@ export function attachTextSelection(root,manifest,THREE){
   if(exact&&!object.userData.cadExactPick){
    const positions=[],matrix=new THREE.Matrix4(),v=new THREE.Vector3();
    for(const [batch,index] of members.get(id)||[]){
-    batch.getMatrixAt(index,matrix);const p=batch.geometry.attributes.position;
+    matrix.fromArray(batch.userData.cadSourceMatrices,index*16);const p=batch.geometry.attributes.position;
     for(let i=0;i<p.count;i++){v.fromBufferAttribute(p,i).applyMatrix4(matrix);positions.push(v.x,v.y,v.z);}
    }
    object.geometry.dispose();object.geometry=new THREE.BufferGeometry();object.geometry.setAttribute('position',new THREE.Float32BufferAttribute(positions,3));object.userData.cadExactPick=true;
@@ -39,7 +46,7 @@ export function attachTextSelection(root,manifest,THREE){
  function query(rect,camera,exact=false){
   root.updateWorldMatrix(true,false);camera.updateMatrixWorld();projection.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse).multiply(root.matrixWorld);
   const hits=[];
-  for(let id=0;id<labels.length;id++){
+  for(const id of candidates(rect)){
    const membersForLabel=members.get(id);if(hiddenLabels.has(id)||!membersForLabel?.[0]?.[0].visible)continue;
    let minX=Infinity,minY=Infinity,maxX=-Infinity,maxY=-Infinity;
    for(const corner of labels[id].corners){point.fromArray(corner).applyMatrix4(projection);const x=(point.x+1)/2,y=(1-point.y)/2;minX=Math.min(minX,x);maxX=Math.max(maxX,x);minY=Math.min(minY,y);maxY=Math.max(maxY,y);}
@@ -51,23 +58,18 @@ export function attachTextSelection(root,manifest,THREE){
  }
  let previous=new Set();
  function setLabelVisible(id,visible){
-  id=Number(id);const membersForLabel=members.get(id);if(!membersForLabel)return;
-  if(!visible){
-   if(hiddenLabels.has(id))return;
-   const saved=[];
-   for(const [batch,index] of membersForLabel){const start=index*16;saved.push([batch,index,batch.instanceMatrix.array.slice(start,start+16)]);batch.instanceMatrix.array.fill(0,start,start+16);batch.instanceMatrix.needsUpdate=true;}
-   hiddenMatrices.set(id,saved);hiddenLabels.add(id);
-  }else{
-   if(!hiddenLabels.has(id))return;
-   for(const [batch,index,values] of hiddenMatrices.get(id)||[]){batch.instanceMatrix.array.set(values,index*16);batch.instanceMatrix.needsUpdate=true;}
-   hiddenMatrices.delete(id);hiddenLabels.delete(id);
+  id=Number(id);if(!members.has(id))return;
+  if(visible){if(!hiddenLabels.delete(id))return;}else{if(hiddenLabels.has(id))return;hiddenLabels.add(id);}
+  viewRevision++;
+  if(!visible)for(const [batch,index] of members.get(id)){
+   const slot=batch.userData.cadSourceSlots[index];if(slot>=0){batch.instanceMatrix.array.fill(0,slot*16,slot*16+16);batch.instanceMatrix.addUpdateRange(slot*16,16);batch.instanceMatrix.needsUpdate=true;}
   }
  }
  function highlight(objects){
   const selected=new Set(objects.filter(o=>o.userData.cadSelectionOnly).map(o=>o.userData.cadTextLabelId));
   const layers=new Set(objects.filter(o=>o.userData.cadPersistentText||o.userData.cadDisplayLayerSelection).map(o=>String(o.userData.cadDisplayLayerId??o.userData.cadLayerId)));
   for(const batch of batches){
-   const colors=batch.instanceColor.array,base=batch.userData.cadBaseColors,ids=batch.userData.cadLabelIds;
+   const colors=batch.userData.cadSourceColors,base=batch.userData.cadBaseColors,ids=batch.userData.cadLabelIds;
    const all=layers.has(String(batch.userData.cadLayerId));let changed=false;
    for(let i=0;i<ids.length;i++){
     const picked=all||selected.has(ids[i]),old=previous.has(ids[i]);
@@ -75,9 +77,58 @@ export function attachTextSelection(root,manifest,THREE){
     const k=i*3;colors[k]=picked?1:base[k];colors[k+1]=picked ? .19461783 : base[k+1];colors[k+2]=picked?0:base[k+2];changed=true;
    }
    batch.userData.cadLayerHighlighted=all;
-   if(changed)batch.instanceColor.needsUpdate=true;
+   if(changed){
+    for(const index of batch.userData.cadVisibleSources){const slot=batch.userData.cadSourceSlots[index];if(slot>=0)batch.instanceColor.array.set(colors.subarray(index*3,index*3+3),slot*3);}
+    batch.instanceColor.addUpdateRange(0,batch.count*3);batch.instanceColor.needsUpdate=true;
+   }
   }
   previous=selected;
  }
- root.userData.cadTextSelection={query,highlight,setLabelVisible,label:id=>labels[id],layer:id=>batches.filter(batch=>String(batch.userData.cadLayerId)===id)};
+ function candidates(rect){
+  if(!tree)return labelIds;
+  const dx=Math.max(1e-9,rect.maxX-rect.minX),dy=Math.max(1e-9,rect.maxY-rect.minY);
+  const sx=1/dx,sy=1/dy,x=rect.minX+rect.maxX-1,y=1-rect.minY-rect.maxY;
+  const crop=new THREE.Matrix4().set(sx,0,0,-x*sx,0,sy,0,-y*sy,0,0,1,0,0,0,0,1);
+  const frustum=new THREE.Frustum().setFromProjectionMatrix(crop.multiply(projection));
+  return querySnapBoundsFrustum(tree,labelIds,frustum);
+ }
+ function updateView(camera,width,height){
+  root.updateWorldMatrix(true,false);camera.updateMatrixWorld(true);
+  projection.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse).multiply(root.matrixWorld);
+  if(lastViewRevision===viewRevision && lastWidth===width && lastHeight===height && lastProjection.equals(projection))return;
+  lastProjection.copy(projection);lastViewRevision=viewRevision;lastWidth=width;lastHeight=height;
+  for(const batch of batches){
+   for(const index of batch.userData.cadVisibleSources)batch.userData.cadSourceSlots[index]=-1;
+   batch.userData.cadVisibleSources=[];batch.count=0;
+  }
+  let visible=0;
+  for(const id of candidates({minX:0,minY:0,maxX:1,maxY:1})){
+   const list=members.get(id);if(hiddenLabels.has(id)||!list?.[0]?.[0].visible)continue;
+   let minX=Infinity,minY=Infinity,maxX=-Infinity,maxY=-Infinity;
+   for(const corner of labels[id].corners){point.fromArray(corner).applyMatrix4(projection);minX=Math.min(minX,point.x);maxX=Math.max(maxX,point.x);minY=Math.min(minY,point.y);maxY=Math.max(maxY,point.y);}
+   if(maxX < -1 || minX > 1 || maxY < -1 || minY > 1)continue;
+   // Text below a pixel has no legible glyphs; keep its logical pick label.
+   if(Math.max((maxX-minX)*width,(maxY-minY)*height)<2)continue;
+   visible++;
+   for(const [batch,index] of list){
+    const slot=batch.count++;batch.userData.cadSourceSlots[index]=slot;batch.userData.cadVisibleSources.push(index);
+    batch.instanceMatrix.array.set(batch.userData.cadSourceMatrices.subarray(index*16,index*16+16),slot*16);
+    batch.instanceColor.array.set(batch.userData.cadSourceColors.subarray(index*3,index*3+3),slot*3);
+   }
+  }
+  for(const batch of batches)if(batch.count){batch.instanceMatrix.addUpdateRange(0,batch.count*16);batch.instanceMatrix.needsUpdate=true;batch.instanceColor.addUpdateRange(0,batch.count*3);batch.instanceColor.needsUpdate=true;}
+  root.userData.cadVisibleTextLabels=visible;
+ }
+ const bounds=new Float64Array(labels.length*6);
+ for(let id=0;id<labels.length;id++){
+  const box=new THREE.Box3();for(const corner of labels[id].corners)box.expandByPoint(new THREE.Vector3().fromArray(corner));
+  bounds.set([box.min.x,box.min.y,box.min.z,box.max.x,box.max.y,box.max.z],id*6);
+ }
+ if(typeof Worker==='undefined')tree=buildSnapBoundsTree(bounds);
+ else {
+  worker=new Worker('/Three/js/DrawingSnapBoundsWorker.mjs',{type:'module'});
+  worker.onmessage=({data})=>{if(!data.error){tree=data;viewRevision++;root.userData.cadRequestRender?.();}worker?.terminate();worker=null;};
+  worker.onerror=()=>{worker?.terminate();worker=null;};worker.postMessage(bounds,[bounds.buffer]);
+ }
+ root.userData.cadTextSelection={query,highlight,setLabelVisible,updateView,invalidateView:()=>{viewRevision++;},dispose:()=>{worker?.terminate();worker=null;},label:id=>labels[id],layer:id=>batches.filter(batch=>String(batch.userData.cadLayerId)===id)};
 }

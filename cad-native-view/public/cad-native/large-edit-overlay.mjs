@@ -18,7 +18,10 @@ export function createLargeEditOverlay(editor, THREE) {
   // Runs on every scene change: nothing is suppressed in ordinary drawings.
   if(!hidden.size)return;
   editor.scene.traverse(o=>{
-   if(o.userData.cadDisplayOnly&&hidden.has(o.userData.cadLargeSourceKey))o.visible=false;
+   if(o.userData.cadDisplayOnly&&hidden.has(o.userData.cadLargeSourceKey)){
+    if(o.odaMergedRecord)o.odaMergedRecord.setVisible(false);
+    o.visible=false;
+   }
   });
  }
  function prepare(objects){
@@ -46,9 +49,11 @@ export function createLargeEditOverlay(editor, THREE) {
    for(const member of members){
     const clone=member.clone(false);
     clone.geometry=member.geometry.clone();
-    const materials=Array.isArray(member.material)?member.material:[member.material];
+    const original=member.odaMergedOriginalMaterial || member.material;
+    const materials=Array.isArray(original)?original:[original];
     const copies=materials.map(m=>m?.clone());clone.material=Array.isArray(member.material)?copies:copies[0];
     Object.assign(clone.userData,{cadDisplayOnly:false,locked:false,layerLocked:false,odaEditorCreated:true});
+    clone.visible=true;
     delete clone.userData.cadRole;
     member.matrixWorld.decompose(clone.position,clone.quaternion,clone.scale);
     if(member.userData.cadSourceEntity?.geometry){

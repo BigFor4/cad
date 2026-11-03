@@ -265,6 +265,9 @@ function Loader(editor) {
 		editor.focusTop(scene);
 		return scene;
 	};
+	this.optimizeNativeDisplay = async function (scene) {
+		await optimizeGltfScene(scene, () => {}, null, true, true);
+	};
 
 	this.loadFile = function (file, manager) {
 
@@ -1655,7 +1658,7 @@ function Loader(editor) {
 			const processed = new Set(), changedBatches = new Set();
 			const updateSource = source => {
 				const record = source.odaMergedRecord;
-				if (!record || !record.renderObject || processed.has(source) || preview?.covers(source)) return;
+				if (!record || record.mergedParent !== layer || !record.renderObject || processed.has(source) || preview?.covers(source)) return;
 				processed.add(source);
 				source.updateWorldMatrix(true, false);
 				const relativeMatrix = new THREE.Matrix4().copy(layer.matrixWorld).invert().multiply(source.matrixWorld);
@@ -1750,10 +1753,16 @@ function Loader(editor) {
 			updateMergedTransforms(object);
 		};
 		editor.signals.objectsChanged.add(handleObjectsChanged);
-		editor.signals.transformsPreviewed?.add((objects, preview) => updateMergedTransforms(objects, preview));
+		const handlePreview = (objects, preview) => updateMergedTransforms(objects, preview);
+		editor.signals.transformsPreviewed?.add(handlePreview);
 		// Keep the standard single-object path working for history, edits, and
 		// property changes outside TransformControls.
 		editor.signals.objectChanged.add(handleObjectChanged);
+		layer.userData.disposeCadBatches = () => {
+			editor.signals.objectsChanged.remove(handleObjectsChanged);
+			editor.signals.transformsPreviewed?.remove(handlePreview);
+			editor.signals.objectChanged.remove(handleObjectChanged);
+		};
 		layer.updateMatrixWorld(true);
 	}
 
@@ -1804,6 +1813,7 @@ function Loader(editor) {
 	function setMergedSourceVisibility(object, visible) {
 		const record = object?.odaMergedRecord;
 		if (!record) return false;
+		if (record.visible === Boolean(visible)) return true;
 		record.visible = Boolean(visible);
 		const attribute = record.renderObject.geometry.getAttribute('odaVisibility');
 		attribute.array.fill(record.visible ? 1 : 0, record.vertexOffset, record.vertexOffset + record.vertexCount);

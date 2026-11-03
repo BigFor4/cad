@@ -45,3 +45,24 @@ it('native arcs have only start, midpoint and end while circles have five points
  expect(activeEditorCommand({activeCommand:'MOVE',pendingCommand:'',mode:'select'})).toBe('MOVE');
  expect(activeEditorCommand({pendingCommand:'',mode:'polyline'})).toBe('PLINE');
 });
+import {attachTextSelection} from '../../public/cad-native/persistent-text-selection.mjs';
+import * as THREE from '../../public/Three/build/three.module.js';
+
+it('viewport culling packs glyphs while preserving picking, colors and hidden labels',()=>{
+ const root=new THREE.Group(),geometry=new THREE.BufferGeometry();geometry.setAttribute('position',new THREE.Float32BufferAttribute([0,0,0,5,0,0,0,10,0],3));
+ const batch=new THREE.InstancedMesh(geometry,new THREE.MeshBasicMaterial(),2);
+ batch.setMatrixAt(0,new THREE.Matrix4());batch.setMatrixAt(1,new THREE.Matrix4().makeTranslation(1000,0,0));batch.setColorAt(0,new THREE.Color(0xffffff));batch.setColorAt(1,new THREE.Color(0x00ff00));batch.userData={cadPersistentText:true,cadLabelIds:[0,1],cadLayerId:'L'};root.add(batch);
+ const labels=[0,1000].map((x,i)=>({id:'text'+i,handle:String(i),text:'A',entityType:'TEXT',layerId:'L',corners:[[x,0,0],[x+5,0,0],[x+5,10,0],[x,10,0]],geometry:{kind:'TEXT'}}));
+ attachTextSelection(root,{textLabels:labels,scene:{layers:[{id:'L'}]}},THREE);
+ const api=root.userData.cadTextSelection,camera=new THREE.OrthographicCamera(-50,50,50,-50,.1,1000);
+ camera.position.set(0,0,100);camera.lookAt(0,0,0);camera.updateMatrixWorld();api.updateView(camera,1000,1000);expect(batch.count).toBe(1);
+ camera.position.x=1000;camera.lookAt(1000,0,0);camera.updateMatrixWorld();api.updateView(camera,1000,1000);expect(batch.count).toBe(1);expect(batch.instanceMatrix.array[12]).toBe(1000);
+ camera.position.x=0;camera.lookAt(0,0,0);camera.updateMatrixWorld();
+ const picked=api.query({minX:.49,minY:.39,maxX:.56,maxY:.51},camera,true);expect(picked).toHaveLength(1);
+ picked[0].geometry.computeBoundingBox();expect(picked[0].geometry.boundingBox.max.x).toBe(5);
+ api.highlight(picked);expect(batch.instanceColor.array[0]).toBe(0);expect(batch.instanceColor.array[1]).toBe(1);
+ api.updateView(camera,1000,1000);expect(batch.instanceColor.array[0]).toBe(1);expect(batch.instanceColor.array[2]).toBe(0);
+ api.setLabelVisible(0,false);api.updateView(camera,1000,1000);expect(batch.count).toBe(0);
+ api.setLabelVisible(0,true);api.updateView(camera,1000,1000);expect(batch.count).toBe(1);
+ api.dispose();
+});

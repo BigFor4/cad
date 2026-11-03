@@ -34,6 +34,11 @@ export function querySnapBoundsTree(tree,sources,pointer,view,aperture) {
   const sx=rect.width/(2*aperture),sy=rect.height/(2*aperture);
   const crop=new Matrix4().set(sx,0,0,-x*sx,0,sy,0,-y*sy,0,0,1,0,0,0,0,1);
   const frustum=new Frustum().setFromProjectionMatrix(crop.multiply(camera.projectionMatrix).multiply(camera.matrixWorldInverse));
+  return querySnapBoundsFrustum(tree,sources,frustum);
+}
+
+export function querySnapBoundsFrustum(tree,sources,frustum) {
+  if(!tree?.nodes.length)return [];
   const box=new Box3(),stack=[0],result=[],{nodes,order}=tree;
   while(stack.length){
     const i=stack.pop();box.min.fromArray(nodes,i);box.max.fromArray(nodes,i+3);

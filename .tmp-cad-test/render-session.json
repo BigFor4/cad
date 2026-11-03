@@ -1,0 +1,9 @@
+{
+  "kind": "test-live-app-session/v1",
+  "port": 9331,
+  "targetId": "CEE3A108B19D4D27AC5C35A22DEFC776",
+  "browserEndpoint": "ws://127.0.0.1:9331/devtools/browser/1fb8f0b1-f221-439d-915c-19082a4a20b2",
+  "origin": "http://localhost:5173",
+  "pathname": "/login",
+  "createdAt": "2026-11-03T14:42:50.365Z"
+}
