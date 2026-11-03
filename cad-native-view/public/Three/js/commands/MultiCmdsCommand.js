@@ -18,6 +18,12 @@ class MultiCmdsCommand extends Command {
 
 	}
 
+	// A batch made only of appearance edits (e.g. recolor) moves no geometry, so
+	// snap indexes listening to sceneGraphChanged can skip their rebuild.
+	get snapNeutral() {
+		return this.cmdArray.length > 0 && this.cmdArray.every( command => command.snapNeutral === true );
+	}
+
 	execute() {
 		this.runBatch( false );
 	}
@@ -50,7 +56,7 @@ class MultiCmdsCommand extends Command {
 			}
 			if ( this.snapIndexUpdate ) editor.endTextSnapBatch?.( this.snapIndexUpdate );
 			if ( graphActive ) {
-				if ( this.snapIndexUpdate ) editor.signals.sceneGraphChanged.dispatch( this );
+				if ( this.snapIndexUpdate || this.snapNeutral ) editor.signals.sceneGraphChanged.dispatch( this );
 				else editor.signals.sceneGraphChanged.dispatch();
 			}
 		}

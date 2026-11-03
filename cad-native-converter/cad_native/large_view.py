@@ -50,7 +50,7 @@ def write_large(path,destination,progress=None,tile_limit=6000,tolerance=1.,tole
     else:
         native=read_drawing(path,expand=False,compact=True,progress=progress)
         if checkpoint:
-            with gzip.open(cache,'wt',encoding='utf8') as stream:json.dump(native,stream,ensure_ascii=False,separators=(',',':'),allow_nan=False)
+            with gzip.open(cache,'wt',encoding='utf8',compresslevel=6) as stream:json.dump(native,stream,ensure_ascii=False,separators=(',',':'),allow_nan=False)
             checkpoint.capture([cache],'parsed',1,1)
             if progress:progress('parsed',1,1)
     if tolerance_unit not in ('drawing-unit',native['units'].get('unit')):raise DwgError('UNIT_MISMATCH: tolerance must match drawing units')

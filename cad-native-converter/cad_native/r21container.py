@@ -20,21 +20,40 @@ SYSTEM_CHECKS=_multipliers(0x169,range(239,255))
 DATA_CHECKS=_multipliers(0x11D,range(251,255))
 
 
+_SYNDROME_POWERS={}
+
+
+def _syndrome_powers(table):
+    """Translate tables multiplying by table-constant**e for e=0..254."""
+    powers=_SYNDROME_POWERS.get(table)
+    if powers is None:
+        powers=[bytes(range(256))]
+        for _ in range(254):powers.append(powers[-1].translate(table))
+        _SYNDROME_POWERS[table]=powers
+    return powers
+
+
 def verified_rs(raw,blocks,k,interleaved=True):
     if blocks<1 or blocks*255>len(raw):
         raise DwgError('Truncated R21 Reed-Solomon page')
     tables=SYSTEM_CHECKS if k==239 else DATA_CHECKS
-    for lane in range(blocks):
-        if interleaved:
-            codeword=raw[lane:blocks*255:blocks]
-        else:
-            codeword=raw[lane*k:(lane+1)*k]+raw[blocks*k+lane*(255-k):blocks*k+(lane+1)*(255-k)]
-        for table in tables:
-            value=0
-            for byte in codeword:
-                value=table[value]^byte
-            if value:
-                raise DwgError('RS_SYNDROME_MISMATCH: corrupt R21 codeword; correction not implemented')
+    # Row i holds codeword byte i of every lane. Horner's syndrome is the XOR
+    # of each byte times constant**(254-i); GF(256) products are byte-wise, so
+    # one translated row checks all lanes and XOR-folding never carries.
+    if interleaved:
+        rows=[raw[i*blocks:(i+1)*blocks] for i in range(255)]
+    else:
+        base=blocks*k;parity=255-k
+        rows=[raw[i:base:k] for i in range(k)]+[raw[base+i:base+blocks*parity:parity] for i in range(parity)]
+    lane=blocks*8
+    for table in tables:
+        powers=_syndrome_powers(table)
+        value=int.from_bytes(b''.join([row.translate(powers[254-i]) for i,row in enumerate(rows)]),'little')
+        width=lane*128
+        while width>=lane:
+            value=(value>>width)^(value&((1<<width)-1));width>>=1
+        if value:
+            raise DwgError('RS_SYNDROME_MISMATCH: corrupt R21 codeword; correction not implemented')
     return rs_data(raw,blocks,k,interleaved)
 
 

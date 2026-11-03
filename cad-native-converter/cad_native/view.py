@@ -193,14 +193,16 @@ def read_snapshot(path):
     return validate_scene(scene)
 
 
-def build_view(scene,tolerance=1.,static_snaps=True,compile_text=True,primitive_cache=None,fixed_origin=None,skip_metrics=False,compact_display_entities=False):
+def build_view(scene,tolerance=1.,static_snaps=False,compile_text=True,primitive_cache=None,fixed_origin=None,skip_metrics=False,compact_display_entities=False,analysis=None):
+    static_snaps=False
     if skip_metrics:
         compile_primitive=primitive_cache.get if primitive_cache is not None else primitive
         compiled=[(entity,compile_primitive(entity,tolerance,static_snaps=False)) for entity in scene['entities']]
         metrics={'schemaVersion':'layer-metrics-0.1','units':scene['units'],'layers':[],'unsupportedTypes':{},'complete':False}
         snaps={'format':'analytic-snap-0.1','entities':[],'dynamicModesImplemented':False,'coordinateSpace':'WCS','complete':False}
     else:
-        compiled,metrics,snaps=analyze(scene,tolerance,static_snaps=static_snaps,primitive_cache=primitive_cache)
+        # Callers that already analysed the same scene pass it in; the result is identical.
+        compiled,metrics,snaps=analysis if analysis is not None else analyze(scene,tolerance,static_snaps=static_snaps,primitive_cache=primitive_cache)
     if fixed_origin is not None:origin=list(fixed_origin)
     else:
         bounds=[layer['bounds'] for layer in metrics['layers'] if layer['bounds'] is not None]
@@ -273,7 +275,9 @@ def build_view(scene,tolerance=1.,static_snaps=True,compile_text=True,primitive_
     cached=[entity for entity in scene['entities'] if entity.get('displayProvenance')=='native-cached-proxy']
     packet_entities=[]
     for entity in scene['entities']:
-        if compact_display_entities or entity.get('packetGeometry')=='display-only':
+        analytic_kind=(entity.get('geometry') or {}).get('kind')
+        keep_analytic=analytic_kind in ('LINE','CIRCLE','ARC','ELLIPSE','LWPOLYLINE','POLYLINE_2D','SPLINE')
+        if (compact_display_entities and not keep_analytic) or entity.get('packetGeometry')=='display-only':
             packet_entities.append({**entity,'geometry':None,'packetGeometry':'display-only'})
         else:packet_entities.append(entity)
     packet_scene={**scene,'entities':packet_entities}
@@ -318,9 +322,9 @@ def encode_compressed(path,manifest,parts):
 
 
 def write_view(scene,destination,tolerance=1.,compressed=False,static_snaps=True,lettering=None,primitive_cache=None,
-               fixed_origin=None,skip_metrics=False,compact_display_entities=False):
+               fixed_origin=None,skip_metrics=False,compact_display_entities=False,analysis=None):
     manifest,parts=build_view(scene,tolerance,static_snaps=static_snaps,compile_text=lettering is None,primitive_cache=primitive_cache,
-                              fixed_origin=fixed_origin,skip_metrics=skip_metrics,compact_display_entities=compact_display_entities)
+                              fixed_origin=fixed_origin,skip_metrics=skip_metrics,compact_display_entities=compact_display_entities,analysis=analysis)
     if not static_snaps:manifest['snapData']['entities']=[]
     if lettering is not None:
         lettering.add_packet(manifest)

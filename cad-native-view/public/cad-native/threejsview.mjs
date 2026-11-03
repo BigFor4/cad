@@ -33,8 +33,9 @@ export function decodeView(buffer) {
 function transpose(m){return Array.from({length:16},(_,i)=>m[(i%4)*4+Math.floor(i/4)]);}
 function rgb(style,paper=false){const value=style.resolvedRgb??style.rgb;if(Number.isFinite(value))return value&0xffffff;const aci=style.resolvedAci??style.aci??7;if(paper&&aci===7)return 0;
   const basic=[0xffffff,0xff0000,0xffff00,0x00ff00,0x00ffff,0x0000ff,0xff00ff,0xffffff,0x808080,0xc0c0c0];if(aci>=0&&aci<10)return basic[aci];
-  // Same approximate preview palette as the original SVG adapter; CTB/STB is not decoded.
-  if(aci>=10&&aci<250){const hue=Math.floor((aci-10)/10)/24*6,shade=(aci-10)%10,v=[1,1,.65,.65,.5,.5,.3,.3,.15,.15][shade],s=shade%2?.5:1,c=v*s,x=c*(1-Math.abs(hue%2-1)),m=v-c;const channels=[[c,x,0],[x,c,0],[0,c,x],[0,x,c],[x,0,c],[c,0,x]][Math.floor(hue)];return channels.reduce((n,k)=>(n<<8)|Math.round((k+m)*255),0);}
+  // AutoCAD ACI table (same as the converter's SVG/PDF writers); CTB/STB is not decoded.
+  if(aci>=10&&aci<250){const hue=Math.floor((aci-10)/10)/24*6,shade=(aci-10)%10,v=[1,1,.8,.8,.6,.6,.5,.5,.3,.3][shade],s=shade%2?.5:1,c=v*s,x=c*(1-Math.abs(hue%2-1)),m=v-c;const channels=[[c,x,0],[x,c,0],[0,c,x],[0,x,c],[x,0,c],[c,0,x]][Math.floor(hue)];return channels.reduce((n,k)=>(n<<8)|Math.floor((k+m)*255),0);}
+  if(aci>=250&&aci<256){const gray=[51,91,132,173,214,255][aci-250];return gray*0x10101;}
   return 0xc0c0c0;
 }
 export function resolveStyleColor(style){return rgb(style);}
@@ -65,6 +66,7 @@ export function createView(decoded,THREE,{paper=false,fontFamily=family=>JSON.st
     else if(item.kind==='Line')object=new THREE.Line(geometry,new THREE.LineBasicMaterial({color:rgb(item.style,paper),toneMapped:false}));
     else if(item.kind==='Fill'||item.kind==='Triangles'){if(item.kind==='Fill'){const indices=[];for(let i=1;i<data.length/3-1;i++)indices.push(0,i,i+1);geometry.setIndex(indices);}else if(data.length%9)throw Error('Invalid triangle stride');object=new THREE.Mesh(geometry,new THREE.MeshBasicMaterial({color:rgb(item.style,paper),side:THREE.DoubleSide,toneMapped:false}));}
     else throw Error('Unsupported view primitive');
+    const opacity=item.style?.opacity;if(Number.isFinite(opacity)&&opacity<1){object.material.transparent=true;object.material.opacity=Math.max(0,opacity);object.material.depthWrite=false;}
     object.name=item.id;object.visible=item.visible;object.userData.cadLayerId=item.layerId;object.userData.cadEntityId=item.entityId;
     if(item.colors){const descriptor=item.colors;if(descriptor.type!=='Uint8Array'||descriptor.length!==data.length||descriptor.offset<0||descriptor.offset+descriptor.length>decoded.binaryLength)throw Error('Invalid color buffer');const colors=decoded.byteValues(descriptor);geometry.setAttribute('color',new THREE.BufferAttribute(colors,3,true));object.material.vertexColors=true;}
     if(item.role==='overview'){object.userData.cadRole='helper';object.userData.cadTileId=item.tileId;object.userData.locked=true;}
@@ -119,6 +121,9 @@ export function createView(decoded,THREE,{paper=false,fontFamily=family=>JSON.st
   root.updateMatrixWorld(true);root.traverse(object=>{if(object.geometry)object.userData.cadInitialWorld=object.matrixWorld.clone();});return root;
 }
 
+const strokeKeys=new Set(['lineweightCode','resolvedLineweightMm','lineweightMm','strokeWidth','linecap','linejoin','linetypeMode','linetypeHandle','resolvedLinetypeHandle','linetypeScale']);
+function strokeStyle(style){return Object.fromEntries(Object.entries(style||{}).filter(([key])=>strokeKeys.has(key)));}
+function inkStyle(hex){return (hex&0xffffff)===0xffffff?{aci:7,resolvedAci:7}:{rgb:hex&0xffffff};}
 export function captureSnapshot(root,THREE,{includeHidden=true}={}) {
   root.updateMatrixWorld(true);const objects=[],entities=[],layers=new Map((root.userData.cadLayers||[]).map(l=>[l.id,{...l}]));
   const worldFromView=root.userData.cadCoordinates?.viewToWcs||[1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1];
@@ -144,13 +149,17 @@ export function captureSnapshot(root,THREE,{includeHidden=true}={}) {
       // Use the converter's native attachment for uniform alignment. Preserve
       // per-paragraph controls when a document needs different alignments.
       if(uniform && align!=='justify')contents=contents.replace(/\\pxq[lcr];/g,'');
-      entities.push({id:object.uuid,layerId:layer,instancePath:[],matrix:transpose(wcs.multiply(object.matrixWorld).multiply(frame).toArray()),visible,style:{rgb:parseInt((data.textColor||'#ffffff').slice(1),16)},textStyle:{fontName:data.fontFamily||'Arial'},geometry:{kind:'MTEXT',text:contents,height:height*cap,rectangleWidth:Math.max(.001,width-2*padding),attachment:horizontal+1,insertion:[0,0,0],normal:[0,0,1],xAxis:[1,0,0],rotation:0,lineSpacingStyle:1,lineSpacingFactor:(data.richText.paragraphs[0]?.lineSpacing||1.25)*3/(5*cap)},origin:'viewport-text'});
+      entities.push({id:object.uuid,layerId:layer,instancePath:[],matrix:transpose(wcs.multiply(object.matrixWorld).multiply(frame).toArray()),visible,style:inkStyle(parseInt((data.textColor||'#ffffff').slice(1),16)),textStyle:{fontName:data.fontFamily||'Arial'},geometry:{kind:'MTEXT',text:contents,height:height*cap,rectangleWidth:Math.max(.001,width-2*padding),attachment:horizontal+1,insertion:[0,0,0],normal:[0,0,1],xAxis:[1,0,0],rotation:0,lineSpacingStyle:1,lineSpacingFactor:(data.richText.paragraphs[0]?.lineSpacing||1.25)*3/(5*cap)},origin:'viewport-text'});
       return;
     }
     if(object.userData?.cadDecoration||!object.geometry||(!includeHidden&&!object.visible)||object.userData?.cadRole==='helper'||object.isTransformControls)return;
     const layer=String(object.userData.cadLayerId||'viewport-default');if(!layers.has(layer))layers.set(layer,{id:layer,name:layer});
     let visible=object.visible;for(let p=object.parent;p;p=p.parent)visible=visible&&p.visible;
-    const id=object.uuid,currentColor=object.material?.color?.getHex?.()??0xffffff,explicit=object.userData.textColor||object.userData.lineColor,style=explicit&&explicit!==object.userData.cadSourceColor?{rgb:parseInt(explicit.replace('#',''),16)}:currentColor===object.userData.cadOriginalDisplayColor?object.userData.cadOriginalStyle:{rgb:currentColor};
+    const id=object.uuid,currentColor=object.material?.color?.getHex?.()??0xffffff,explicit=object.userData.textColor||object.userData.lineColor,sourceStyle=object.userData.cadOriginalStyle;
+    // A recolour changes ink only: keep the source lineweight/linetype. White editor
+    // ink is the background-following ACI 7, not true-colour white that vanishes on paper.
+    const recolor=hex=>({...strokeStyle(sourceStyle),...inkStyle(hex)});
+    const style=explicit&&explicit!==object.userData.cadSourceColor?recolor(parseInt(explicit.replace("#",""),16)):currentColor===object.userData.cadOriginalDisplayColor?sourceStyle:recolor(currentColor);
     const wcs=new THREE.Matrix4().fromArray(transpose(worldFromView));
     const sourceText=object.userData.cadExportText,cohort=sourceText&&nativeTextCohorts.get(sourceText.id);
     if(cohort?.length&&cohort.every(entry=>!replaced.has(entry.object)&&entry.object.visible===object.visible&&entry.delta.elements.every((v,i)=>Math.abs(v-cohort[0].delta.elements[i])<1e-8)&&JSON.stringify(entry.object.userData.cadOriginalStyle)===JSON.stringify(object.userData.cadOriginalStyle)&&(!entry.object.userData.textColor||entry.object.userData.textColor===entry.object.userData.cadSourceColor)&&(!entry.object.userData.lineColor||entry.object.userData.lineColor===entry.object.userData.cadSourceColor))){

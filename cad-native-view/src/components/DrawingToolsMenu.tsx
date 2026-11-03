@@ -49,11 +49,12 @@ const arcMethods = [
 
 interface DrawingToolsMenuProps {
   editor: ThreeEditorHandle | null;
+  activeCommand?: string;
   disabled: boolean;
   onCommand: (command: string) => void;
 }
 
-export function DrawingToolsMenu({ editor, disabled, onCommand }: DrawingToolsMenuProps) {
+export function DrawingToolsMenu({ editor, disabled, onCommand, activeCommand = 'SELECT' }: DrawingToolsMenuProps) {
   const {t}=useTranslation();
   const trigger = useRef<HTMLButtonElement>(null);
   const menu = useRef<HTMLDivElement>(null);
@@ -135,7 +136,7 @@ export function DrawingToolsMenu({ editor, disabled, onCommand }: DrawingToolsMe
       <button
         ref={trigger}
         type="button"
-        className={`tool-button draw-tools-trigger ${open ? 'active' : ''}`}
+        className={`tool-button draw-tools-trigger ${open || drawTools.some(([command]) => command === activeCommand) ? 'active' : ''}`}
         aria-haspopup="menu"
         aria-expanded={open}
         disabled={disabled}
@@ -156,7 +157,8 @@ export function DrawingToolsMenu({ editor, disabled, onCommand }: DrawingToolsMe
                     key={command}
                     type="button"
                     role="menuitem"
-                    className={submenu === 'arc' ? 'active' : ''}
+                    className={submenu === 'arc' || activeCommand === 'ARC' ? 'active' : ''}
+                    aria-current={activeCommand === 'ARC' ? 'true' : undefined}
                     aria-haspopup="menu"
                     aria-expanded={submenu === 'arc'}
                     onMouseEnter={() => openSubmenu('arc')}
@@ -171,6 +173,8 @@ export function DrawingToolsMenu({ editor, disabled, onCommand }: DrawingToolsMe
                     key={command}
                     type="button"
                     role="menuitem"
+                    className={activeCommand === (command === 'ESC' ? 'SELECT' : command) ? 'active' : ''}
+                    aria-current={activeCommand === (command === 'ESC' ? 'SELECT' : command) ? 'true' : undefined}
                     onMouseEnter={() => setSubmenu(null)}
                     onClick={() => chooseCommand(command)}
                   >
@@ -182,7 +186,7 @@ export function DrawingToolsMenu({ editor, disabled, onCommand }: DrawingToolsMe
               <button
                 type="button"
                 role="menuitem"
-                className={submenu === 'symbols' ? 'active' : ''}
+                className={submenu === 'symbols' || planSymbols.some(([command]) => command === activeCommand) ? 'active' : ''}
                 aria-haspopup="menu"
                 aria-expanded={submenu === 'symbols'}
                 onMouseEnter={() => openSubmenu('symbols')}
@@ -197,6 +201,8 @@ export function DrawingToolsMenu({ editor, disabled, onCommand }: DrawingToolsMe
                 role="menuitem"
                 onMouseEnter={() => setSubmenu(null)}
                 onClick={() => chooseCommand('DIST')}
+                className={activeCommand === 'DIST' ? 'active' : ''}
+                aria-current={activeCommand === 'DIST' ? 'true' : undefined}
               >
                 <i className="ph ph-ruler drawing-tool-icon" aria-hidden="true" />
                 <span>{t('menu.distance')}</span>
@@ -206,6 +212,8 @@ export function DrawingToolsMenu({ editor, disabled, onCommand }: DrawingToolsMe
                 role="menuitem"
                 onMouseEnter={() => setSubmenu(null)}
                 onClick={() => chooseCommand('AREA')}
+                className={activeCommand === 'AREA' ? 'active' : ''}
+                aria-current={activeCommand === 'AREA' ? 'true' : undefined}
               >
                 <i className="ph ph-selection drawing-tool-icon" aria-hidden="true" />
                 <span>{t('menu.area')}</span>
@@ -259,6 +267,8 @@ export function DrawingToolsMenu({ editor, disabled, onCommand }: DrawingToolsMe
                       type="button"
                       role="menuitem"
                       onClick={() => chooseCommand(command)}
+                      className={activeCommand === command ? 'active' : ''}
+                      aria-current={activeCommand === command ? 'true' : undefined}
                     >
                       <i className={`ph ph-${icon} drawing-tool-icon`} aria-hidden="true" />
                       <span>{label}</span>

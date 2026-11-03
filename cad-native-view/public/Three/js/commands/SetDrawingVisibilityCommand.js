@@ -8,6 +8,8 @@ class SetDrawingVisibilityCommand extends Command {
     this.entries = entries;
     this.beforeContext = beforeContext;
     this.afterContext = afterContext;
+    // Visibility never changes source geometry; snap rebuilds keep prepared data.
+    this.preservePreparedSnaps = true;
   }
   apply(forward) {
     const attributes = new Set();
@@ -28,7 +30,7 @@ class SetDrawingVisibilityCommand extends Command {
       attribute.clearUpdateRanges(); attribute.addUpdateRange(0, attribute.count); attribute.needsUpdate = true;
     }
     this.editor.restoreDrawingVisibilityContext?.(forward ? this.afterContext : this.beforeContext);
-    this.editor.signals.sceneGraphChanged.dispatch();
+    this.editor.signals.sceneGraphChanged.dispatch(this);
   }
   execute() { this.apply(true); }
   undo() { this.apply(false); }

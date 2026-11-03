@@ -8,6 +8,7 @@ import { Storage as _Storage } from './Storage.js';
 import { Selector } from './Selector.js';
 import signals from './libs/signals.min.js';
 import { addDefaultModelLighting } from './SceneLighting.mjs';
+import { insertChildren, removeChildren } from './DrawingSceneBatch.mjs';
 
 var _DEFAULT_CAMERA = new THREE.PerspectiveCamera(50, 1, 0.01, 1000);
 _DEFAULT_CAMERA.name = 'Camera';
@@ -277,6 +278,91 @@ Editor.prototype = {
 
 		this.signals.objectRemoved.dispatch(object);
 		this.signals.sceneGraphChanged.dispatch();
+
+	},
+
+	// Bulk variant of removeObject. Each parent's child list is rewritten once
+	// (Object3D.remove is an indexOf + splice per object, quadratic for a bulk
+	// erase of siblings). Returns { object, parent, index } records that
+	// addObjects() uses to restore the exact original child order.
+	removeObjects: function (objects) {
+
+		var scope = this;
+		var byParent = new Map();
+
+		for (const object of objects) {
+
+			if (!object || object.parent === null) continue; // avoid deleting the camera or scene
+			let members = byParent.get(object.parent);
+			if (!members) byParent.set(object.parent, members = new Set());
+			members.add(object);
+
+		}
+
+		var records = [];
+
+		for (const [parent, members] of byParent) {
+
+			for (const object of members) {
+
+				object.traverse(function (child) {
+
+					scope.removeCamera(child);
+					scope.removeHelper(child);
+					if (child.odaMergedRecord?.setVisible) child.odaMergedRecord.setVisible(false);
+					if (child.material !== undefined) scope.removeMaterial(child.material);
+
+				});
+
+			}
+
+			for (const entry of removeChildren(parent, members)) records.push({ object: entry.object, parent, index: entry.index });
+
+		}
+
+		for (const record of records) this.signals.objectRemoved.dispatch(record.object);
+		if (records.length) this.signals.sceneGraphChanged.dispatch();
+		return records;
+
+	},
+
+	// Bulk variant of addObject(object, parent, index) for removeObjects() records.
+	addObjects: function (records) {
+
+		var scope = this;
+		var byParent = new Map();
+
+		for (const record of records) {
+
+			const parent = record.parent || this.scene;
+			let entries = byParent.get(parent);
+			if (!entries) byParent.set(parent, entries = []);
+			entries.push({ object: record.object, index: Number.isInteger(record.index) ? record.index : parent.children.length });
+
+		}
+
+		for (const [parent, entries] of byParent) {
+
+			for (const { object } of entries) {
+
+				object.traverse(function (child) {
+
+					if (child.geometry !== undefined) scope.addGeometry(child.geometry);
+					if (child.material !== undefined) scope.addMaterial(child.material);
+					if (child.odaMergedRecord?.visible === false) child.odaMergedRecord.setVisible(true);
+					scope.addCamera(child);
+					scope.addHelper(child);
+
+				});
+
+			}
+
+			insertChildren(parent, entries);
+
+		}
+
+		for (const record of records) this.signals.objectAdded.dispatch(record.object);
+		if (records.length) this.signals.sceneGraphChanged.dispatch();
 
 	},
 

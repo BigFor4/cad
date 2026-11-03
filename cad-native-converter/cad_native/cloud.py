@@ -139,6 +139,8 @@ class CloudStore(FileVersions):
         self.checkpoint_sweep_due=0.
         self.init_files()
         self.stopping = threading.Event()
+        # Queued jobs wake the in-process worker instead of waiting for its idle poll.
+        self.wake = threading.Event()
         self.dummy_hash = password_hash(secrets.token_urlsafe(24))
         self.thread = threading.Thread(target=self.work, daemon=True)
         if start:
@@ -146,6 +148,7 @@ class CloudStore(FileVersions):
 
     def close(self):
         self.stopping.set()
+        self.wake.set()
         if self.thread.is_alive():
             self.thread.join(timeout=15)
         if self.client:
@@ -465,6 +468,7 @@ class CloudStore(FileVersions):
     def notify_job(self,identifier):
         record=self.db.jobs.find_one({'id':identifier})
         if record:
+            if record['status']=='queued':self.wake.set()
             self.events.publish(record['ownerId'],{'type':'job.updated','jobId':record['id'],
                 'sourceVersionId':record['sourceVersionId'],'status':record['status'],
                 'generation':record.get('generation',0),'revision':record.get('revision',0),
@@ -492,6 +496,7 @@ class CloudStore(FileVersions):
         from .cloud_checkpoints import WorkerInterrupted,sweep
         while not self.stopping.is_set():
             try:
+                self.wake.clear()
                 self.reconcile()
                 sweep(self)
                 attempt = uuid.uuid4().hex
@@ -532,7 +537,7 @@ class CloudStore(FileVersions):
                         lease_stop.set()
                         lease_thread.join(timeout=2)
                 else:
-                    self.stopping.wait(1)
+                    self.wake.wait(1)
             except Exception:
                 logging.exception('Cloud queue unavailable')
                 self.stopping.wait(3)
@@ -626,7 +631,10 @@ class CloudStore(FileVersions):
                                 last_activity=activity;deadline=time.monotonic()+self.timeout
                                 checkpoint.progress(progress)
                         sweep(self)
-                        if self.stopping.wait(.25) or time.monotonic() > min(deadline,hard_deadline):
+                        # Return as soon as the CLI exits; still re-check stop/progress every 250 ms.
+                        try:child.wait(.25)
+                        except subprocess.TimeoutExpired:pass
+                        if self.stopping.is_set() or time.monotonic() > min(deadline,hard_deadline):
                             raise WorkerInterrupted('Worker stopped or exceeded progress budget')
                         if time.monotonic() >= heartbeat:
                             renewed = self.db.jobs.update_one({'id': record['id'], 'attempt': record['attempt'], 'status': 'running'}, {'$set': {'leaseUntil': utc()+timedelta(seconds=60)}})

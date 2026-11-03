@@ -695,7 +695,13 @@ kbd {
     display: block;
   }
   #info {
-    display: none;
+    display: block;
+    pointer-events: none;
+    z-index: 12;
+    padding: 6px 8px;
+    border-radius: 4px;
+    background: rgba(15, 23, 30, .78);
+    font-variant-numeric: tabular-nums;
   }
   #viewHelper {
     bottom: 23px;
@@ -725,7 +731,7 @@ kbd {
 }
 .navigation-hint {
   position: absolute;
-  bottom: 17px;
+  bottom: 145px;
   right: 20px;
   pointer-events: none;
   font-size: 9px;

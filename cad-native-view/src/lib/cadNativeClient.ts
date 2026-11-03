@@ -116,6 +116,35 @@ export class CadNativeClient {
     }
   }
 
+  // Concurrent waiters for one job (upload flow, library row, notifications)
+  // share a single in-flight GET instead of issuing identical snapshots.
+  private inflight = new Map<string, Promise<unknown>>();
+
+  private shared<T>(path: string, signal?: AbortSignal): Promise<T> {
+    aborted(signal);
+    let pending = this.inflight.get(path) as Promise<T> | undefined;
+    if (!pending) {
+      pending = this.json<T>(path).finally(() => this.inflight.delete(path));
+      this.inflight.set(path, pending);
+    }
+    const request = pending;
+    return new Promise<T>((resolve, reject) => {
+      const abort = () =>
+        reject(signal?.reason ?? new DOMException('Operation cancelled', 'AbortError'));
+      signal?.addEventListener('abort', abort, { once: true });
+      request.then(
+        (value) => {
+          signal?.removeEventListener('abort', abort);
+          resolve(structuredClone(value));
+        },
+        (error) => {
+          signal?.removeEventListener('abort', abort);
+          reject(error);
+        },
+      );
+    });
+  }
+
   private jobPath(id: string): string {
     if (!JOB_ID.test(id)) throw new CadNativeError('INVALID_JOB_ID', 'Invalid converter job ID.');
     return `/v1/jobs/${id}`;
@@ -239,7 +268,7 @@ export class CadNativeClient {
         }
         pending = true;
         try {
-          const job = await this.json<NativeJob>(path, { signal });
+          const job = await this.shared<NativeJob>(path, signal);
           const generation = job.generation ?? 0;
           if (
             generation < knownGeneration ||
@@ -407,13 +436,9 @@ export class CadNativeClient {
       targetOptions: { ...TARGET_PROFILES[target], ...targetOptions },
     };
     onProgress?.({ stage: 'preflight', message: i18n.t('progress.preflight') });
-    const preflight = await this.preflight(request, signal);
-    if (!preflight.ready) {
-      throw new CadNativeError(
-        'PREFLIGHT_FAILED',
-        'The converter is not ready for this format pair.',
-      );
-    }
+    // POST /v1/conversions runs the same server-side preflight and source
+    // checks with the same error codes; a separate preflight round trip only
+    // delayed queueing.
     const queued = await this.submitConversion(request, signal);
     const job = await this.waitForJob(queued, options);
     onProgress?.({ stage: 'downloading', message: i18n.t('progress.downloading'), job });
@@ -498,7 +523,7 @@ export class CadNativeClient {
   }
 
   async ensureDrawingConversion(
-    drawing: StoredDrawing,
+    drawing: Pick<StoredDrawing, 'id' | 'sourceVersionId'>,
     options: NativeOperationOptions = {},
   ): Promise<NativeJob> {
     return this.json<NativeJob>(
@@ -526,19 +551,30 @@ export class CadNativeClient {
     );
     if (!drawing.currentJobId && !['uploaded', 'queued', 'converting'].includes(drawing.status))
       throw new CadNativeError('NOT_READY', i18n.t('account.sourceNotReady'));
-    const source = await this.json<NativeDocument>(
+    // Independent requests overlap: source metadata with the job wait, and
+    // the report with the viewer packet download.
+    const sourceRequest = this.json<NativeDocument>(
       `/v1/documents/${drawing.sourceVersionId || id}`,
       { signal },
     );
+    sourceRequest.catch(() => {});
     const resumed = ['uploaded', 'queued', 'converting'].includes(drawing.status)
       ? await this.ensureDrawingConversion(drawing, options)
       : null;
     const activeJob = resumed?.id || drawing.currentJobId;
     if (!activeJob) throw new CadNativeError('NOT_READY', i18n.t('account.sourceNotReady'));
-    const job = await this.waitForJob(activeJob, options);
+    let job: NativeJob;
+    if (!resumed && drawing.status === 'ready') {
+      // A published drawing needs one snapshot, not the event-socket handshake.
+      const snapshot = await this.shared<NativeJob>(this.jobPath(activeJob), signal);
+      job = snapshot.status === 'succeeded' ? snapshot : await this.waitForJob(snapshot, options);
+    } else job = await this.waitForJob(activeJob, options);
     onProgress?.({ stage: 'downloading', message: i18n.t('account.downloading'), job });
-    const report = await this.artifactJson<NativeFidelityReport>(job, 'report.json', signal);
-    const buffer = await (await this.downloadArtifact(job, 'view.cadview', signal)).arrayBuffer();
+    const [source, report, buffer] = await Promise.all([
+      sourceRequest,
+      this.artifactJson<NativeFidelityReport>(job, 'report.json', signal),
+      this.downloadArtifact(job, 'view.cadview', signal).then((blob) => blob.arrayBuffer()),
+    ]);
     return { source, job, report, metrics: report.metrics, filename: drawing.filename, buffer };
   }
 }

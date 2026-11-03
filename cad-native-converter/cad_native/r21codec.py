@@ -3,6 +3,8 @@
 No decoder source or lookup table is imported from another project.
 """
 
+from array import array
+import sys
 from .binary import DwgError
 
 MASK64 = (1 << 64)-1
@@ -61,71 +63,75 @@ def literal_order(data):
 def decompress_r21(data, expected, limit=256*1024*1024):
     if not 0<=expected<=limit or not data:
         raise DwgError('Invalid R21 decompression size')
-    position=0;output=bytearray()
-
-    def byte():
-        nonlocal position
-        if position>=len(data):
-            raise DwgError('Truncated R21 bytecode')
-        value=data[position];position+=1
-        return value
-
-    def literal(n):
-        nonlocal position
-        if position+n>len(data) or len(output)+n>expected:
-            raise DwgError('R21 literal exceeds stream bounds')
-        end=position+n
-        while end-position>=32:
-            output.extend(literal_order(data[position:position+32]));position+=32
-        if end>position:
-            output.extend(literal_order(data[position:end]));position=end
-
-    token=byte();length=0
+    # Opcode reads are inlined and matches are copied as slices; a short
+    # distance repeats its period exactly like the byte-at-a-time LZ copy.
+    size=len(data);output=bytearray();token=data[0];position=1;length=0
     if token>>4==2:
-        byte();byte();length=byte()&7
+        if position+3>size:raise DwgError('Truncated R21 bytecode')
+        length=data[position+2]&7;position+=3
     while len(output)<expected:
         if not length:
             if token>=16:
                 raise DwgError('Invalid R21 literal opcode')
             length=token+8
             if token==15:
-                more=byte();length+=more
+                if position>=size:raise DwgError('Truncated R21 bytecode')
+                more=data[position];position+=1;length+=more
                 if more==255:
                     while True:
-                        more=byte() | (byte()<<8);length+=more
+                        if position+2>size:raise DwgError('Truncated R21 bytecode')
+                        more=data[position]|(data[position+1]<<8);position+=2;length+=more
                         if more!=65535:break
                         if length>expected:raise DwgError('R21 literal expansion limit')
-        literal(length)
+        end=position+length
+        if end>size or len(output)+length>expected:
+            raise DwgError('R21 literal exceeds stream bounds')
+        while end-position>=32:
+            output+=literal_order(data[position:position+32]);position+=32
+        if end>position:
+            output+=literal_order(data[position:end]);position=end
         if len(output)==expected:
             break
-        token=byte()
+        if position>=size:raise DwgError('Truncated R21 bytecode')
+        token=data[position];position+=1
         while True:
             family=token>>4
-            if family in (0,1):
-                n=(token&15)+(19 if family==0 else 3)
-                low=byte();carrier=byte()
+            if family<2:
+                if position+2>size:raise DwgError('Truncated R21 bytecode')
+                low=data[position];carrier=data[position+1];position+=2
                 if family==0:
-                    n+=(carrier>>3)&16
+                    n=(token&15)+19+((carrier>>3)&16)
                     distance=((carrier&0x78)<<5)+low+1
                 else:
+                    n=(token&15)+3
                     distance=((carrier&0xF8)<<5)+low+1
             elif family==2:
-                distance=byte() | (byte()<<8)
-                n=token&7
                 if token&8:
-                    distance+=1;n+=byte()<<3;carrier=byte();n+=((carrier&0xF8)<<8)+256
+                    if position+4>size:raise DwgError('Truncated R21 bytecode')
+                    carrier=data[position+3]
+                    distance=(data[position]|(data[position+1]<<8))+1
+                    n=(token&7)+(data[position+2]<<3)+((carrier&0xF8)<<8)+256;position+=4
                 else:
-                    carrier=byte();n+=carrier&0xF8
+                    if position+3>size:raise DwgError('Truncated R21 bytecode')
+                    carrier=data[position+2]
+                    distance=data[position]|(data[position+1]<<8)
+                    n=(token&7)+(carrier&0xF8);position+=3
             else:
-                n=family;low=token&15;carrier=byte()
-                distance=((carrier&0xF8)<<1)+low+1
-            if distance<1 or distance>len(output) or n<1 or len(output)+n>expected:
-                raise DwgError(f'Invalid R21 match offset={distance}, count={n}, output={len(output)}')
-            for _ in range(n):output.append(output[-distance])
+                if position>=size:raise DwgError('Truncated R21 bytecode')
+                carrier=data[position];position+=1
+                n=family;distance=((carrier&0xF8)<<1)+(token&15)+1
+            current=len(output)
+            if distance<1 or distance>current or n<1 or current+n>expected:
+                raise DwgError(f'Invalid R21 match offset={distance}, count={n}, output={current}')
+            start=current-distance
+            if n<=distance:output+=output[start:start+n]
+            else:
+                period=output[start:];output+=period*(n//distance)+period[:n%distance]
             length=carrier&7
-            if length or len(output)==expected:
+            if length or current+n==expected:
                 break
-            token=byte()
+            if position>=size:raise DwgError('Truncated R21 bytecode')
+            token=data[position];position+=1
             if token<16:
                 break
             if token>>4==15:
@@ -160,9 +166,31 @@ NORMAL=_table(0x42F0E1EBA9EA3693,False)
 MIRRORED=_table(0x95AC9329AC4BC9B5,True)
 
 
+_MIRRORED_PAIRS=None
+
+
+def _mirrored_pairs():
+    """State after two zero bytes for every 16-bit state; CRC64 is linear."""
+    global _MIRRORED_PAIRS
+    if _MIRRORED_PAIRS is None:
+        t=MIRRORED
+        _MIRRORED_PAIRS=[t[(t[lo]^hi)&255]^((t[lo]^hi)>>8) for hi in range(256) for lo in range(256)]
+    return _MIRRORED_PAIRS
+
+
 def crc64(data,seed,mirrored=True):
     """DWG CRC64 uses a byte permutation in addition to the CRC polynomial."""
     crc=seed
+    if mirrored and len(data)>=4096 and sys.byteorder=='little':
+        # Same CRC, two bytes per step: complete 8-byte blocks are permuted as
+        # little-endian words 3,2,1,0; the short tail keeps the generic path.
+        complete=len(data)//8*8
+        words=array('H');words.frombytes(data[:complete])
+        permuted=array('H',words)
+        for target,source in enumerate((3,2,1,0)):permuted[target::4]=words[source::4]
+        table=_mirrored_pairs()
+        for word in permuted:crc=table[(crc^word)&65535]^(crc>>16)
+        data=data[complete:]
     for start in range(0,len(data),8):
         block=data[start:start+8]
         if len(block)==8:

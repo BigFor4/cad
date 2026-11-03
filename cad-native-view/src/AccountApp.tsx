@@ -5,11 +5,26 @@ import { PasswordField } from './components/PasswordField';
 import { FileLibrary } from './components/FileLibrary';
 import { ConversionNotifications } from './components/ConversionNotifications';
 import { accountRequest, navigate, postAccount, type Account } from './lib/accountClient';
-import { cadNativeClient } from './lib/cadNativeClient';
+import { CadNativeError, cadNativeClient } from './lib/cadNativeClient';
 import type { NativeProgress } from './types/converter';
 import './styles/account.scss';
 
 const App = lazy(() => import('./App'));
+const UPLOAD_CONCURRENCY = 3;
+const QUEUE_RETRY_MS = 2000;
+
+/** The source is already stored; a full per-account queue only delays its conversion. */
+async function enqueueConversion(id: string, signal: AbortSignal) {
+  for (;;) {
+    try {
+      return await cadNativeClient.ensureDrawingConversion({ id }, { signal });
+    } catch (cause) {
+      if (signal.aborted || !(cause instanceof CadNativeError && cause.code === 'QUEUE_FULL'))
+        throw cause;
+      await new Promise((resolve) => setTimeout(resolve, QUEUE_RETRY_MS));
+    }
+  }
+}
 
 export default function AccountApp() {
   const { t } = useTranslation();
@@ -20,9 +35,9 @@ export default function AccountApp() {
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
   const [pending, setPending] = useState(false);
-  const [transfer, setTransfer] = useState<
-    (NativeProgress & { filename: string; bytes: number }) | undefined
-  >();
+  const [transfers, setTransfers] = useState<
+    Record<string, NativeProgress & { filename: string; bytes: number }>
+  >({});
   const uploadRef = useRef<HTMLInputElement>(null);
   const uploadOperation = useRef<AbortController | null>(null);
   useEffect(() => {
@@ -131,30 +146,59 @@ export default function AccountApp() {
       setError(cause instanceof Error ? cause.message : t('account.genericError'));
     }
   }
-  async function upload(file: File) {
+  async function upload(files: File[]) {
     const controller = new AbortController();
     uploadOperation.current?.abort();
     uploadOperation.current = controller;
     setPending(true);
     setError('');
+    const keys = files.map((file, index) => `${index}:${file.name}`);
+    setTransfers(
+      Object.fromEntries(
+        files.map((file, index) => [
+          keys[index],
+          { stage: 'uploading', message: file.name, filename: file.name, bytes: file.size },
+        ]),
+      ),
+    );
+    // Each upload is PUT + verify + enqueue; the worker converts in the
+    // background, so a small pool overlaps network and verification latency.
+    let next = 0;
+    const worker = async () => {
+      while (next < files.length && !controller.signal.aborted) {
+        const index = next++,
+          file = files[index],
+          key = keys[index];
+        try {
+          const source = await cadNativeClient.uploadDrawing(file, {
+            signal: controller.signal,
+            onProgress: (progress) =>
+              setTransfers((previous) => ({
+                ...previous,
+                [key]: { ...previous[key], ...progress, filename: file.name, bytes: file.size },
+              })),
+          });
+          await enqueueConversion(source.sourceVersionId, controller.signal);
+        } catch (cause) {
+          if (!controller.signal.aborted)
+            setError(cause instanceof Error ? cause.message : t('account.uploadError'));
+        } finally {
+          setTransfers((previous) => {
+            const rest = { ...previous };
+            delete rest[key];
+            return rest;
+          });
+        }
+      }
+    };
     try {
-      const result = await cadNativeClient.openDrawing(file, {
-        signal: controller.signal,
-        onProgress: (progress) =>
-          setTransfer((previous) => ({
-            ...previous,
-            ...progress,
-            filename: file.name,
-            bytes: file.size,
-          })),
-      });
-      if (!controller.signal.aborted) navigate(`/viewer/${result.source.sourceVersionId}`);
-    } catch (cause) {
-      if (!controller.signal.aborted)
-        setError(cause instanceof Error ? cause.message : t('account.uploadError'));
+      await Promise.all(Array.from({ length: Math.min(UPLOAD_CONCURRENCY, files.length) }, worker));
     } finally {
-      setPending(false);
-      setTransfer(undefined);
+      if (uploadOperation.current === controller) {
+        uploadOperation.current = null;
+        setPending(false);
+        setTransfers({});
+      }
     }
   }
   if (checking)
@@ -237,14 +281,15 @@ export default function AccountApp() {
                 type="file"
                 className="visually-hidden"
                 accept=".dwg,.dxf,.cadview,.json,.svg,.pdf,.dwf,.dwfx"
+                multiple
                 onChange={(e) => {
-                  const file = e.target.files?.[0];
+                  const files = Array.from(e.target.files ?? []);
                   e.target.value = '';
-                  if (file && !pending) void upload(file);
+                  if (files.length && !pending) void upload(files);
                 }}
               />
               <FileLibrary
-                transfer={transfer}
+                transfers={Object.values(transfers)}
                 onUpload={() => {
                   if (!pending) uploadRef.current?.click();
                 }}

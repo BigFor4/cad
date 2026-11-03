@@ -16,7 +16,7 @@ export function createWorkspaceState(editor, THREE) {
   if(o===editor.scene||ignored(o))return;const k=key(o),base=baseline.get(k);present.add(k);const current=state(o);
   if(base){const changedGeometry=geometryKey(o.geometry)!==base.geometry;if(JSON.stringify(current)!==base.state||changedGeometry)changes.push({key:k,...current,...(authored(o)?{visual:serializeVisual(o)}:{}),...(changedGeometry&&o.geometry?{geometry:new THREE.BufferGeometry().copy(o.geometry).toJSON()}: {})});}
   else {const children=o.children;if(!authored(o))o.children=[];try{const json=authored(o)?serializeVisual(o):o.toJSON();added.push({key:k,...current,json,sources:o.odaImportedTextEdit?.sources?.map(key).filter(Boolean)});}finally{o.children=children;}}
- });return {schemaVersion:'cad-workspace-v1',changes,added,removed:[...baseline.keys()].filter(k=>!present.has(k)&&!ignored(objects.get(k))),largeSuppressedKeys:copy(editor.scene.userData.cadLargeSuppressedKeys||[]),camera:{position:editor.camera.position.toArray(),quaternion:editor.camera.quaternion.toArray(),up:editor.camera.up.toArray(),zoom:editor.camera.zoom},layerVisibility:copy(editor.scene.userData.cadNodeVisibility||{})};}
+ });return {schemaVersion:'cad-workspace-v1',changes,added,removed:[...baseline.keys()].filter(k=>!present.has(k)&&!ignored(objects.get(k))),largeSuppressedKeys:copy(editor.scene.userData.cadLargeSuppressedKeys||[]),explodedBlockPaths:copy(editor.scene.userData.cadExplodedBlockPaths||[]),camera:{position:editor.camera.position.toArray(),quaternion:editor.camera.quaternion.toArray(),up:editor.camera.up.toArray(),zoom:editor.camera.zoom},layerVisibility:copy(editor.scene.userData.cadNodeVisibility||{})};}
  async function restore(doc){if(doc?.schemaVersion!=='cad-workspace-v1'||!Array.isArray(doc.changes)||!Array.isArray(doc.added)||!Array.isArray(doc.removed))throw Error('Invalid saved drawing.');
   const map=new Map(objects);map.set('scene',editor.scene);const loader=new THREE.ObjectLoader();
   for(const entry of doc.added){if(typeof entry.key!=='string'||map.has(entry.key))throw Error('Duplicate saved object.');const object=await loader.parseAsync(entry.json);object.userData.workspaceKey=entry.key;map.set(entry.key,object);}
@@ -31,6 +31,7 @@ export function createWorkspaceState(editor, THREE) {
   }
   for(const k of doc.removed)map.get(k)?.removeFromParent();
   editor.scene.userData.cadNodeVisibility=doc.layerVisibility||{};
+  editor.scene.userData.cadExplodedBlockPaths=Array.isArray(doc.explodedBlockPaths)?doc.explodedBlockPaths.filter(k=>typeof k==='string'):[];
   editor.scene.userData.cadLargeSuppressedKeys=Array.isArray(doc.largeSuppressedKeys)?doc.largeSuppressedKeys.filter(k=>typeof k==='string'):[];
   editor.scene.userData.cadLargeSourceIdentities=doc.largeSourceIdentities||{};
   if(doc.camera){editor.camera.position.fromArray(doc.camera.position);editor.camera.quaternion.fromArray(doc.camera.quaternion);editor.camera.up.fromArray(doc.camera.up);editor.camera.zoom=doc.camera.zoom;editor.camera.updateProjectionMatrix();editor.camera.updateMatrixWorld(true);}

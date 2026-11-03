@@ -1,5 +1,5 @@
 import { ColorPicker } from './components/ColorPicker';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useAtom, useSetAtom } from 'jotai';
 import { Icon } from './components/Icon';
 import { LayersPanel } from './components/LayersPanel';
@@ -12,6 +12,7 @@ import { CommandPalette } from './components/CommandPalette';
 import { RibbonTools, type RibbonTab } from './components/RibbonTools';
 import { BlockTextPicker } from './components/BlockTextPicker';
 import { DrawingToolsMenu } from './components/DrawingToolsMenu';
+import { activeEditorCommand } from './lib/editorActivity';
 import { DraftingStatusControls } from './components/DraftingStatusControls';
 import { FileLibrary } from './components/FileLibrary';
 import { localizedError, navigate, postAccount, accountRequest } from './lib/accountClient';
@@ -136,6 +137,13 @@ export default function App() {
     setSnapContext(null);
   }, []);
   const limits = panelLimits();
+  // Remount the inspector when the selection changes. Build the (possibly very
+  // long) id key once per snapshot rather than on every App render.
+  const inspectorKey = useMemo(
+    () =>
+      `${snapshot.selection.map((object) => object.id).join(',')}:${JSON.stringify(snapshot.nativeGeometry.geometry)}`,
+    [snapshot.selection, snapshot.nativeGeometry.geometry],
+  );
   const changePanelWidth = (key: string, setter: (width: number) => void, value: number) => {
     const next = Math.max(limits.min, Math.min(limits.max, Math.round(value)));
     setter(next);
@@ -767,6 +775,7 @@ export default function App() {
             <div className="toolbar-group">
               <DrawingToolsMenu
                 editor={editor}
+                activeCommand={activeEditorCommand(snapshot)}
                 disabled={!document || busy}
                 onCommand={runCommand}
               />
@@ -829,14 +838,26 @@ export default function App() {
                 ERASER
               </button>
               <button
-                className={`modify-tool-button ${snapshot.mode === 'select' ? 'active' : ''}`}
+                className={`modify-tool-button ${activeEditorCommand(snapshot) === 'SELECT' ? 'active' : ''}`}
                 type="button"
-                aria-pressed={snapshot.mode === 'select'}
+                aria-pressed={activeEditorCommand(snapshot) === 'SELECT'}
                 disabled={!document || busy}
                 onClick={() => runCommand('ESC')}
               >
                 SELECT
               </button>
+              {(['MOVE', 'ROTATE', 'SCALE'] as const).map(command => (
+                <button
+                  key={command}
+                  className={`modify-tool-button ${activeEditorCommand(snapshot) === command ? 'active' : ''}`}
+                  type="button"
+                  aria-pressed={activeEditorCommand(snapshot) === command}
+                  disabled={!document || busy}
+                  onClick={() => runCommand(command)}
+                >
+                  {command}
+                </button>
+              ))}
             </div>
             <div className="toolbar-group">
               <button
@@ -1012,7 +1033,7 @@ export default function App() {
           )}
         </section>
         <InspectorPanel
-          key={`${snapshot.selection.map((object) => object.id).join(',')}:${JSON.stringify(snapshot.nativeGeometry.geometry)}`}
+          key={inspectorKey}
           snapshot={snapshot}
           document={document}
           editor={editor}

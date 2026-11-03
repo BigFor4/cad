@@ -158,7 +158,8 @@ def frame_path(frame,tolerance=1.):
     return points
 
 
-def primitive(entity,tolerance=1.,static_snaps=True):
+def primitive(entity,tolerance=1.,static_snaps=False):
+    static_snaps=False  # Snap solving belongs exclusively to the frontend.
     if not math.isfinite(tolerance) or tolerance<=0:raise DwgError('Positive curve tolerance required')
     g=entity.get('geometry');m=entity.get('matrix',IDENTITY)
     result={'paths':[],'fills':[],'frames':[],'snapPoints':[],'segments':[],
@@ -191,14 +192,6 @@ def primitive(entity,tolerance=1.,static_snaps=True):
         result.update(length=math.dist(a,b),method='analytic',error=0.)
     elif kind in ('ARC','CIRCLE','ELLIPSE'):
         frame=circular_frame(g,m);result['frames']=[frame];result['paths']=[frame_path(frame,tolerance)]
-        snap(frame['center'],'center','center')
-        if kind=='ARC' or abs(frame['sweep'])<2*math.pi-1e-12:
-            snap(frame_point(frame,frame['start']),'endpoint','start');snap(frame_point(frame,frame['start']+frame['sweep']),'endpoint','end')
-            snap(frame_point(frame,frame['start']+frame['sweep']/2),'midpoint','parameter-mid')
-        for index in range(4):
-            angle=index*math.pi/2
-            if abs(frame['sweep'])>=2*math.pi-1e-12 or (angle-frame['start'])%(2*math.pi)<=frame['sweep']:
-                snap(frame_point(frame,angle),'quadrant',f'quadrant:{index}')
         length,method,error=frame_length(frame);result.update(length=length,method=method,error=error)
     elif kind in ('LWPOLYLINE','POLYLINE_2D'):
         if kind=='POLYLINE_2D' and (g.get('geometryAssemblyStatus')!='complete' or g.get('curveType') or g.get('flags',0)&6):return result
@@ -209,8 +202,6 @@ def primitive(entity,tolerance=1.,static_snaps=True):
                 frame=bulge_frame(a,b,bulge,m);result['frames'].append(frame);part=frame_path(frame,tolerance)
                 value,mode,eps=frame_length(frame);length+=value;error+=eps
                 if mode=='numerical':method=mode
-                snap(part[0],'endpoint',f'{i}:a');snap(part[-1],'endpoint',f'{i}:b')
-                snap(frame_point(frame,frame['start']+frame['sweep']/2),'midpoint',f'{i}:mid');snap(frame['center'],'center',f'{i}:center')
             else:
                 part=[transform(m,a),transform(m,b)];length+=math.dist(*part);segment(*part,str(i))
             path.extend(part if not path else part[1:])
@@ -228,7 +219,6 @@ def primitive(entity,tolerance=1.,static_snaps=True):
         try:path,length,error,chord=sample(g,m,tolerance)
         except DwgError as failure:result['reason']=str(failure);return result
         result['paths']=[path];result.update(length=length,method='numerical-nurbs',error=error,sampledChordError=chord)
-        snap(path[0],'endpoint','start');snap(path[-1],'endpoint','end')
     elif kind in ('SOLID','TRACE'):
         result['fills']=[[transform(m,g['vertices'][i]) for i in (0,1,3,2)]]
     elif kind=='MESH':
@@ -258,7 +248,7 @@ def primitive(entity,tolerance=1.,static_snaps=True):
                 return result
     elif kind in ('DIMENSION_LINEAR','DIMENSION_ALIGNED') and entity.get('dimensionBlockExpanded'):
         pass
-    elif kind=='POINT':snap(transform(m,g['point']),'node','point')
+    elif kind=='POINT':pass
     elif kind in ('INSERT','MINSERT'):
         if entity.get('worldInsertion'):snap(entity['worldInsertion'],'insertion','insertion')
     elif kind in ('TEXT','MTEXT','ATTRIB','ATTDEF'):result['text']=g
@@ -336,7 +326,8 @@ class PrimitiveCache:
         return result
 
 
-def analyze(scene,tolerance=1.,static_snaps=True,primitive_cache=None,retain_compiled=True):
+def analyze(scene,tolerance=1.,static_snaps=False,primitive_cache=None,retain_compiled=True):
+    static_snaps=False
     layers={v['id']:{'layerId':v['id'],'name':v.get('name',''),'totalLength3d':0.,'measuredOccurrences':0,
                      'unsupportedOccurrences':0,'numericalErrorBound':0.,'bounds':None} for v in scene['layers']}
     compiled=[];snap_entities=[];omitted={};renderable=0

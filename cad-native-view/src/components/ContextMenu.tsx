@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import { useTranslation } from '../i18n';
 import type { EditorPoint, EditorSnapshot, SnapMode, ThreeEditorHandle } from '../types/editor';
 import { Icon } from './Icon';
+import { activeEditorCommand } from '../lib/editorActivity';
 import '../styles/editorControls.scss';
 
 interface ContextMenuProps {
@@ -32,6 +33,7 @@ function OpenContextMenu({
   const [submenu, setSubmenu] = useState<'mirror' | 'isolate' | null>(null);
   const [submenuPosition, setSubmenuPosition] = useState({ left: 8, top: 8 });
   const selected = snapshot.selection.length > 0;
+  const active = activeEditorCommand(snapshot);
   const x = Math.max(8, Math.min(position.x, window.innerWidth - 234));
   const y = Math.max(8, Math.min(position.y, window.innerHeight - (selected ? 420 : 230)));
 
@@ -144,15 +146,15 @@ function OpenContextMenu({
         {selected && (
           <>
             <div role="separator" />
-            <button role="menuitem" onClick={() => action('MOVE')}>
+            <button role="menuitem" className={active === 'MOVE' ? 'active' : ''} aria-current={active === 'MOVE' ? 'true' : undefined} onClick={() => action('MOVE')}>
               <Icon name="move" size={15} />
               <span>{t('menu.move')}</span>
             </button>
-            <button role="menuitem" onClick={() => action('ROTATE')}>
+            <button role="menuitem" className={active === 'ROTATE' ? 'active' : ''} aria-current={active === 'ROTATE' ? 'true' : undefined} onClick={() => action('ROTATE')}>
               <Icon name="rotate" size={15} />
               <span>{t('menu.rotate')}</span>
             </button>
-            <button role="menuitem" onClick={() => action('SCALE')}>
+            <button role="menuitem" className={active === 'SCALE' ? 'active' : ''} aria-current={active === 'SCALE' ? 'true' : undefined} onClick={() => action('SCALE')}>
               <Icon name="fit" size={15} />
               <span>{t('menu.scale')}</span>
             </button>

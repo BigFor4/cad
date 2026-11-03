@@ -114,6 +114,8 @@ def render(g, matrix, tolerance, limit=LIMIT):
                         for dash in dashes:
                             stop=cursor+abs(dash)
                             if dash>0 and min(end,stop)>max(start,cursor):pieces.append((max(start,cursor),min(end,stop)))
+                            # A 0-length dash is a pattern dot: a zero-length stroke plots as a round dot.
+                            elif dash==0 and start<=cursor<=end:pieces.append((cursor,cursor))
                             cursor=stop
                 for a,b in pieces:
                     paths.append([world(origin[0]+a*direction[0],origin[1]+a*direction[1]),world(origin[0]+b*direction[0],origin[1]+b*direction[1])])

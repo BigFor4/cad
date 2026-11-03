@@ -279,3 +279,36 @@ test('MOVE previews a ghost while the source stays in place; second click commit
   });
   after.forEach((v, i) => expect(v).toBeCloseTo(before[i], 6));
 });
+
+test('curve grips start Move, highlight toolbar and context menu, and expose frame timing',async({page},info)=>{
+ await openTextFixture(page);
+ await page.evaluate(async()=>{
+  const [THREE]=await window.__cadNativeRuntime,engine=window.qaRuntime;
+  const make=(kind,sweep)=>{const points=[];for(let i=0;i<=96;i++){const a=sweep*i/96;points.push(new THREE.Vector3(100*Math.cos(a),0,100*Math.sin(a)));}const object=new THREE.Line(new THREE.BufferGeometry().setFromPoints(points),new THREE.LineBasicMaterial({color:0xffffff}));object.userData.entityType=kind;object.userData.handle=kind;engine.addObject(object);return object;};
+  window.qaCurveCircle=make('CIRCLE',Math.PI*2);window.qaCurveArc=make('ARC',Math.PI);window.qaCurveArc.visible=false;
+  engine.select(window.qaCurveCircle);engine.focusTop(window.qaCurveCircle);
+ });
+ await expect(page.locator('.oda-move-source-grip')).toHaveCount(5);
+ await expect(page.locator('.oda-move-source-grip[data-snap-type="center"]')).toHaveCount(1);
+ await expect(page.locator('.oda-move-source-grip[data-snap-type="quadrant"]')).toHaveCount(4);
+ await expect(page.locator('.three-host #info')).toBeVisible();
+ await expect(page.locator('.three-host #info')).toContainText('CPU frame');
+ const box=await page.locator('.oda-move-source-grip[data-snap-type="quadrant"]').first().boundingBox();
+ await page.mouse.click(box!.x+box!.width/2,box!.y+box!.height/2);
+ await expect(page.getByRole('button',{name:'MOVE',exact:true})).toHaveAttribute('aria-pressed','true');
+ await expect(page.getByRole('button',{name:'SELECT',exact:true})).toHaveAttribute('aria-pressed','false');
+ await page.mouse.click(600,400,{button:'right'});
+ await expect(page.getByRole('menuitem',{name:'Move',exact:true})).toHaveAttribute('aria-current','true');
+ await page.screenshot({path:info.outputPath('curve-move-active-stats.png')});
+ await page.keyboard.press('Escape');
+ await page.evaluate(()=>{window.qaCurveCircle.visible=false;window.qaCurveArc.visible=true;window.qaRuntime.signals.sceneGraphChanged.dispatch();window.qaRuntime.select(window.qaCurveArc);});
+ await expect(page.locator('.oda-move-source-grip')).toHaveCount(3);
+ await expect(page.locator('.oda-move-source-grip[data-snap-type="endpoint"]')).toHaveCount(2);
+ await expect(page.locator('.oda-move-source-grip[data-snap-type="midpoint"]')).toHaveCount(1);
+ await page.evaluate(async()=>{const [T]=await window.__cadNativeRuntime;window.qaCurveArc.userData.drawType='arc';window.qaCurveArc.userData.editData={type:'arc',points:[new T.Vector3(100,0,0),new T.Vector3(80,0,60),new T.Vector3(-100,0,0)]};window.qaRuntime.signals.sceneGraphChanged.dispatch();});
+ await expect(page.locator('.oda-move-source-grip')).toHaveCount(3);
+ await page.screenshot({path:info.outputPath('curve-three-points.png')});
+ const midpoint=await page.locator('.oda-move-source-grip[data-snap-type="midpoint"]').boundingBox();
+ await page.mouse.click(midpoint!.x+midpoint!.width/2,midpoint!.y+midpoint!.height/2);
+ await expect(page.getByRole('button',{name:'MOVE',exact:true})).toHaveAttribute('aria-pressed','true');
+});

@@ -8,73 +8,91 @@ from .binary import DwgError, unpack
 
 def decompress(data, limit=64 * 1024 * 1024):
     """Decode the DWG R2004 LZ bytecode with bounded overlapping backreferences."""
+    # Opcode bytes are read inline; a backreference is copied as one slice, or
+    # as its repeated period when it overlaps the bytes it produces.
+    size = len(data)
     cursor = 0
     output = bytearray()
 
-    def byte():
-        nonlocal cursor
-        if cursor >= len(data):
-            raise DwgError("Truncated compressed stream")
-        value = data[cursor]
-        cursor += 1
-        return value
-
-    def extended():
+    def extended(cursor):
         total = 0
         while True:
-            value = byte()
+            if cursor >= size:
+                raise DwgError("Truncated compressed stream")
+            value = data[cursor]
+            cursor += 1
             total += value or 255
             if total > limit:
                 raise DwgError("Compressed length exceeds resource limit")
             if value:
-                return total
+                return total, cursor
 
-    def literals(count):
-        nonlocal cursor
-        if cursor + count > len(data) or len(output) + count > limit:
-            raise DwgError("Invalid literal length or decompression limit exceeded")
-        output.extend(data[cursor:cursor + count])
-        cursor += count
-
-    def literal_run():
-        nonlocal cursor
-        token = byte()
-        if token >= 16:
-            cursor -= 1
-            return
-        literals(token + 3 if token else 18 + extended())
-
-    literal_run()
+    run = True
     while True:
-        token = byte()
+        if run:
+            if cursor >= size:
+                raise DwgError("Truncated compressed stream")
+            token = data[cursor]
+            if token < 16:
+                cursor += 1
+                if token:
+                    count = token + 3
+                else:
+                    count, cursor = extended(cursor)
+                    count += 18
+                if cursor + count > size or len(output) + count > limit:
+                    raise DwgError("Invalid literal length or decompression limit exceeded")
+                output += data[cursor:cursor + count]
+                cursor += count
+        if cursor >= size:
+            raise DwgError("Truncated compressed stream")
+        token = data[cursor]
+        cursor += 1
         if token == 0x11:
             return bytes(output)
         if token >= 0x40:
+            if cursor >= size:
+                raise DwgError("Truncated compressed stream")
             count = (token >> 4) - 1
-            distance = ((token >> 2) & 3) + (byte() << 2) + 1
+            distance = ((token >> 2) & 3) + (data[cursor] << 2) + 1
+            cursor += 1
             trailing = token & 3
         elif token >= 0x10:
             if token == 0x10:
-                count = extended() + 9
+                count, cursor = extended(cursor)
+                count += 9
             elif token == 0x20:
-                count = extended() + 33
+                count, cursor = extended(cursor)
+                count += 33
             else:
                 count = token - 30 if token >= 0x21 else (token & 15) + 2
-            low, high = byte(), byte()
+            if cursor + 2 > size:
+                raise DwgError("Truncated compressed stream")
+            low, high = data[cursor], data[cursor + 1]
+            cursor += 2
             distance = (low >> 2) + (high << 6) + 1
             if token < 0x20:
                 distance += 0x3FFF
             trailing = low & 3
         else:
             raise DwgError(f"Reserved compression opcode {token:#x}")
-        if distance > len(output) or len(output) + count > limit:
-            raise DwgError(f"Invalid backreference: distance={distance}, output={len(output)}, count={count}")
-        for _ in range(count):
-            output.append(output[-distance])
-        if trailing:
-            literals(trailing)
+        current = len(output)
+        if distance > current or current + count > limit:
+            raise DwgError(f"Invalid backreference: distance={distance}, output={current}, count={count}")
+        start = current - distance
+        if count <= distance:
+            output += output[start:start + count]
         else:
-            literal_run()
+            period = output[start:]
+            output += period * (count // distance) + period[:count % distance]
+        if trailing:
+            if cursor + trailing > size or len(output) + trailing > limit:
+                raise DwgError("Invalid literal length or decompression limit exceeded")
+            output += data[cursor:cursor + trailing]
+            cursor += trailing
+            run = False
+        else:
+            run = True
 
 
 class Container:

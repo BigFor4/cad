@@ -115,8 +115,11 @@ class Database:
         for name,target in entries:s.tu(name);h.handle(target,code=3)
         if default is not None:h.handle(default,code=5)
         self.store(500 if default is not None else 42,handle,(r,s,h))
-    def layer(self,handle,control,name,color,linetype,flags=0):
-        r,s,h=self.object(51,handle,control);s.tu(name);r.bs(0);r.bs(16|flags|(29<<5))
+    def layer(self,handle,control,name,color,linetype,flags=0,lineweight=31,plot=True):
+        # Layer lineweight is a 0..23 table index or 31 (Default); 29/30 are
+        # entity-only ByLayer/ByBlock codes and AutoCAD shows them as -0.01 mm.
+        if type(lineweight)!=int or not (0<=lineweight<=23 or lineweight==31):lineweight=31
+        r,s,h=self.object(51,handle,control);s.tu(name);r.bs(0);r.bs(16*bool(plot)|flags|(lineweight<<5))
         if isinstance(color,dict):
             method=color.get('colorMethod',194 if 'rgb' in color else 195)
             value=color.get('rgb',color.get('aci',7))

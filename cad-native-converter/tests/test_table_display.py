@@ -42,6 +42,6 @@ class TableDisplayTests(unittest.TestCase):
   self.assertIn('lines',item['layout']);self.assertIn('lines',result['texts'][1]['layout'])
  def test_static_snaps_can_be_skipped_without_changing_native_display(self):
   e={'id':'line','geometry':{'kind':'LINE','start':[0,0,0],'end':[4,3,0]},'matrix':[1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1],'decodeStatus':'decoded','nativeType':'LINE','style':{}}
-  full=primitive(e);lean=primitive(e,static_snaps=False)
-  self.assertEqual(full['paths'],lean['paths']);self.assertEqual(full['fills'],lean['fills']);self.assertTrue(full['snapPoints']);self.assertEqual(lean['snapPoints'],[]);self.assertEqual(lean['segments'],[])
+  full=primitive(e,static_snaps=True);lean=primitive(e,static_snaps=False)
+  self.assertEqual(full['paths'],lean['paths']);self.assertEqual(full['fills'],lean['fills']);self.assertEqual(full['snapPoints'],[]);self.assertEqual(lean['snapPoints'],[]);self.assertEqual(lean['segments'],[])
 if __name__=='__main__':unittest.main()

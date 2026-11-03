@@ -332,7 +332,13 @@ export function ManageVersions({
         file.id,
       );
       changed();
-      await cadNativeClient.convertSource(source, 'THREEJSVIEW', { signal: controller.signal });
+      // Queue the viewer build and wait for it; the report/packet are fetched
+      // only when the version is opened.
+      const job = await cadNativeClient.ensureDrawingConversion(
+        { id: source.sourceVersionId },
+        { signal: controller.signal },
+      );
+      await cadNativeClient.waitForJob(job, { signal: controller.signal });
       changed();
     } catch (cause) {
       if (!controller.signal.aborted)

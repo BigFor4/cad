@@ -17,8 +17,14 @@ export function createDrawingSelectionBatch(overlays,material) {
  batch.name='Batched selection outlines';batch.renderOrder=1000;batch.frustumCulled=false;batch.userData.disposeGeometry=true
  batch.odaSyncSelectionBatch=()=>{
   let changed=false
+  // Runs before every frame: refresh each shared parent chain once, then only
+  // the sources themselves (per-source updateWorldMatrix(true) recomputed the
+  // whole ancestor chain thousands of times per frame).
+  const parents=new Set()
   for(const entry of entries){
-   entry.source.updateWorldMatrix(true,false)
+   const parent=entry.source.parent
+   if(parent&&!parents.has(parent)){parent.updateWorldMatrix(true,false);parents.add(parent)}
+   entry.source.updateWorldMatrix(false,false)
    if(entry.matrix?.equals(entry.source.matrixWorld))continue
    entry.matrix ||= new Matrix4();entry.matrix.copy(entry.source.matrixWorld)
    for(let i=0;i<entry.start.count;i++){

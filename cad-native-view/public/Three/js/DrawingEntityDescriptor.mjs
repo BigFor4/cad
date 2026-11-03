@@ -58,12 +58,12 @@ export function nativeGeometrySnapData (object) {
   }
   if (g.kind==='circle' || g.kind==='arc') {
     // A top projection cannot supply quadrant/radius picks for a tilted conic.
-    add(g.center,'center','center')
+    if(g.kind==='circle')add(g.center,'center','center')
     if(Math.abs(g.normal[0])+Math.abs(g.normal[1])<1e-9) {
       const radius=g.radius ?? Math.hypot(g.start.x-g.center.x,g.start.y-g.center.y)
       const start=g.kind==='arc'?Math.atan2(g.start.y-g.center.y,g.start.x-g.center.x):0
       const inArc=angle=>g.kind==='circle' || ((angle-start+Math.PI*4)%(Math.PI*2))<=g.sweep+1e-12
-      for(let i=0;i<4;i++){const a=i*Math.PI/2;if(inArc(a))add({x:g.center.x+radius*Math.cos(a),y:g.center.y+radius*Math.sin(a),z:g.center.z},'quadrant',`quadrant:${i}`)}
+      for(let i=0;g.kind==='circle'&&i<4;i++){const a=i*Math.PI/2;if(inArc(a))add({x:g.center.x+radius*Math.cos(a),y:g.center.y+radius*Math.sin(a),z:g.center.z},'quadrant',`quadrant:${i}`)}
       if(g.kind==='arc') for(const [key,a] of [['start',start],['end',start+g.sweep],['mid',start+g.sweep/2]])add({x:g.center.x+radius*Math.cos(a),y:g.center.y+radius*Math.sin(a),z:g.center.z},key==='mid'?'midpoint':'endpoint',key)
     }
   }

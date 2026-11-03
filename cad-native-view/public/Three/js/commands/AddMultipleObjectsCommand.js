@@ -34,7 +34,9 @@ class AddMultipleObjectsCommand extends Command {
 	undo() {
 
 		this.updateScene( () => {
-			for ( const object of this.objects ) this.editor.removeObject( object );
+			// One child-list rewrite per parent instead of an indexOf+splice per copy.
+			if ( this.editor.removeObjects ) this.editor.removeObjects( this.objects );
+			else for ( const object of this.objects ) this.editor.removeObject( object );
 		} );
 
 	}

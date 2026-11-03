@@ -44,10 +44,13 @@ def read(path):
         return value
     def point(r,base=10):return [num(r,base),num(r,base+10),num(r,base+20)]
     def string(value):return re.sub(r'\\U\+([0-9a-fA-F]{4})',lambda m:chr(int(m.group(1),16)),value or '')
+    from .stroke import index as lineweight_index,enumerated,DEFAULT_MM
+    def layer_weight(value):
+        return {'lineweightCode':lineweight_index(value),'lineweightMm':DEFAULT_MM if value<0 else enumerated(value/100)/100}
     layers={};styles={};issues=[];entities=[]
     for r in records:
         if r['section']=='TABLES' and r['type']=='LAYER':
-            name=string(get(r,2,'0'));layers[name]={'id':name,'name':name,'flags':int(num(r,70)),'color':{'aci':int(num(r,62,7))},'lineweightMm':max(0.,num(r,370,25))/100}
+            name=string(get(r,2,'0'));layers[name]={'id':name,'name':name,'flags':int(num(r,70)),'color':{'aci':int(num(r,62,7))},**layer_weight(int(num(r,370,-3)))}
         if r['section']=='TABLES' and r['type']=='STYLE':styles[get(r,2,'STANDARD')]={'fontName':get(r,3,'Arial'),'widthFactor':num(r,41,1.)}
     layers.setdefault('0',{'id':'0','name':'0'})
     allowed={'LINE','ARC','CIRCLE','ELLIPSE','SPLINE','POINT','TEXT','MTEXT','LWPOLYLINE','SOLID','TRACE','3DFACE'}
@@ -93,88 +96,190 @@ def read(path):
             'decodeStatus':'decoded','nativeType':kind,'origin':'dxf-subset'})
         style=entities[-1]['style'];aci=abs(int(num(r,62,256)))
         style['aci']=aci;style['resolvedAci']=abs(layers[layer].get('color',{}).get('aci',7)) if aci==256 else aci
-        weight=num(r,370,-1);style['lineweightMm']=weight/100 if weight>=0 else layers[layer].get('lineweightMm',.25)
+        # 370: -1 ByLayer, -2 ByBlock (no block here: default), -3 Default (LWDEFAULT), else 1/100 mm.
+        weight=int(num(r,370,-1));style['lineweightCode']=lineweight_index(weight)
+        style['lineweightMm']=layers[layer].get('lineweightMm',DEFAULT_MM) if weight==-1 else DEFAULT_MM if weight<0 else enumerated(weight/100)/100
     return {'schemaVersion':'cad-scene-0.2','source':{'format':'DXF','version':version},'units':{'unit':next((k for k,v in UNITS.items() if v==unit),'drawing-unit'),'status':'header'},
         'layers':list(layers.values()),'entities':entities,'issues':issues,'complete':False,'autocadComparisonVerified':False}
 
 
+def _similarity(m):
+    """Uniform in-plane scale and plane normal of an entity matrix, or None when arcs/widths would distort."""
+    ex,ey=transform(m,[1,0,0],True),transform(m,[0,1,0],True);sx,sy=math.hypot(*ex),math.hypot(*ey)
+    if sx<1e-12 or abs(sx-sy)>1e-9*max(sx,sy) or abs(dot(ex,ey))>1e-9*sx*sy:return None
+    return sx,normalize(cross(ex,ey))
+
+
+def _ocs(point,normal):
+    basis=ocs(normal);return [sum(basis[r*4+c]*point[r] for r in range(3)) for c in range(3)]
+
+
+def _planar(points):
+    return bool(points) and all(abs(p[2]-points[0][2])<=1e-9*max(1.,abs(points[0][2])) for p in points)
+
+
 def write(scene,path,tolerance=1.):
-    compiled,metrics,_=analyze(scene,tolerance);pairs=[];issues=[{'code':'DXF_SUBSET_UNVERIFIED_INDEPENDENT_CAD',
-        'detail':'Expanded geometry only; original blocks, draw order, linetypes, plot lineweights and complete text styling are not preserved.'}];handles=iter(range(0x100,0x7FFFFFFF))
+    from .stroke import dxf_code,layer_code,paper_points
+    compiled,metrics,_=analyze(scene,tolerance);body=[];issues=[{'code':'DXF_SUBSET_UNVERIFIED_INDEPENDENT_CAD',
+        'detail':'Expanded model-space geometry: blocks, draw order, linetypes and complete text styling are not preserved; ByBlock lineweights and colours are resolved.'}]
+    counter=iter(range(0x20,0x7FFFFFFF))
+    def handle():return format(next(counter),'X')
+    pairs=body
     def put(*items):
         for code,value in items:
             if isinstance(value,float):value=format(value,'.16g')
             pairs.extend([str(code),str(value)])
     def pt(base,value):put(*[(base+i*10,v) for i,v in enumerate(value)])
-    active_style={};active_visible=True
-    def start(kind,layer,subclass):
-        put((0,kind),(5,format(next(handles),'X')),(100,'AcDbEntity'),(8,layer))
-        if not active_visible:put((60,1))
-        if 'resolvedRgb' in active_style or 'rgb' in active_style:put((420,int(active_style.get('resolvedRgb',active_style.get('rgb')))&0xFFFFFF))
-        else:put((62,int(active_style.get('resolvedAci',active_style.get('aci',7)))))
-        from .stroke import millimetres
-        put((370,round(millimetres(active_style)*100)))
-        put((100,subclass))
-    layer_names={};used=set()
+    layers={l['id']:l for l in scene['layers']};layer_names={};used=set()
     for layer in scene['layers']:
-        name=re.sub(r'[<>/\\":;?*=]', '_',layer.get('name','Layer'))[:200] or 'Layer'
-        if name in used:name+='_'+str(len(used))
-        used.add(name);layer_names[layer['id']]=name
-    put((0,'SECTION'),(2,'HEADER'),(9,'$ACADVER'),(1,'AC1024'),(9,'$INSUNITS'),(70,UNITS.get(scene['units'].get('unit'),0)),(0,'ENDSEC'))
-    put((0,'SECTION'),(2,'TABLES'),(0,'TABLE'),(2,'LAYER'),(70,len(layer_names)))
-    for layer in scene['layers']:
-        put((0,'LAYER'),(5,format(next(handles),'X')),(100,'AcDbSymbolTableRecord'),(100,'AcDbLayerTableRecord'),(2,layer_names[layer['id']]),(70,0),(62,7),(6,'CONTINUOUS'))
-    put((0,'ENDTAB'),(0,'TABLE'),(2,'STYLE'),(70,1),(0,'STYLE'),(5,format(next(handles),'X')),(100,'AcDbSymbolTableRecord'),(100,'AcDbTextStyleTableRecord'),(2,'STANDARD'),(70,0),(40,0),(41,1),(50,0),(71,0),(42,1),(3,'arial.ttf'),(4,''),(0,'ENDTAB'),(0,'ENDSEC'))
-    put((0,'SECTION'),(2,'BLOCKS'),(0,'ENDSEC'),(0,'SECTION'),(2,'ENTITIES'))
+        name=re.sub(r'[<>/\\":;?*=|,`]','_',str(layer.get('name','Layer')))[:255].strip() or 'Layer'
+        if name.casefold() in used:name+='_'+str(len(used))
+        used.add(name.casefold());layer_names[layer['id']]=name
+    ms,ps=handle(),handle();active={'style':{},'visible':True,'layer':None}
+    def aci_of(style):
+        value=style.get('resolvedAci',style.get('aci',7))
+        value=abs(int(value)) if type(value) in (int,float) and math.isfinite(value) else 7
+        return value if 0<value<256 else 7
+    def start(kind,subclass):
+        put((0,kind),(5,handle()),(330,ms),(100,'AcDbEntity'),(8,layer_names[active['layer']]))
+        if not active['visible']:put((60,1))
+        style=active['style'];value=style.get('resolvedRgb',style.get('rgb'));put((62,aci_of(style)))
+        if value is not None:put((420,int(value)&0xFFFFFF))
+        put((370,dxf_code(style,layers.get(active['layer']))),(100,subclass))
+    def solid(points):
+        # SOLID is filled in AutoCAD; 3DFACE only shows edges, so it is kept for non-planar faces.
+        if not _planar(points):
+            start('3DFACE','AcDbFace')
+            for k,v in enumerate((points+[points[-1]]*4)[:4]):pt(10+k,v)
+            return
+        corners=[points[0],points[1],points[3],points[2]] if len(points)==4 else [points[0],points[1],points[2],points[2]]
+        start('SOLID','AcDbTrace')
+        for k,v in enumerate(corners):pt(10+k,v)
+        put((210,0.),(220,0.),(230,1.))
+    def fill(polygon):
+        if len(polygon) in (3,4):solid(polygon);return
+        for i in range(1,len(polygon)-1):solid([polygon[0],polygon[i],polygon[i+1]])
+    def lwpolyline(vertices,closed,bulges=(),widths=(),constant=0.,normal=(0.,0.,1.)):
+        local=[_ocs(v,normal) for v in vertices];variable=any(w[0]!=w[1] or w!=widths[0] for w in widths)
+        start('LWPOLYLINE','AcDbPolyline');put((90,len(local)),(70,1 if closed else 0))
+        if not variable:put((43,float(widths[0][0]) if widths else float(constant)))
+        put((38,local[0][2]))
+        for i,v in enumerate(local):
+            put((10,v[0]),(20,v[1]))
+            if variable:put((40,float(widths[i][0])),(41,float(widths[i][1])))
+            if i<len(bulges) and bulges[i]:put((42,float(bulges[i])))
+        put((210,normal[0]),(220,normal[1]),(230,normal[2]))
     for entity,p in compiled:
-        layer=layer_names[entity['layerId']]
-        active_style=entity.get('style',{});active_visible=entity.get('visible',True)
+        active.update(style=entity.get('style',{}),visible=entity.get('visible',True),layer=entity['layerId'])
         if p['status']=='unsupported':issues.append({'code':'DXF_ENTITY_OMITTED','id':entity['id'],'type':entity.get('nativeType')});continue
-        g=entity.get('geometry') or {}
+        g=entity.get('geometry') or {};m=entity.get('matrix',IDENTITY);style=active['style']
+        if g.get('kind')=='WIPEOUT':issues.append({'code':'DXF_WIPEOUT_MASK_NOT_WRITTEN','id':entity['id']})
+        if g.get('kind') in ('LWPOLYLINE','POLYLINE_2D') and len(g.get('vertices',[]))>1 and (g.get('constantWidth') or any(any(w) for w in g.get('widths') or [])):
+            similar=_similarity(m)
+            if similar:
+                # Polyline widths are drawing units: keep them native (filled), scaled with the INSERT.
+                s,normal=similar;n=len(g['vertices']);own=g.get('widths') or []
+                widths=[[w*s for w in (own[i] if i<len(own) else [g.get('constantWidth',0.)]*2)] for i in range(n)]
+                lwpolyline([transform(m,v) for v in g['vertices']],bool(g.get('closed')),g.get('bulges') or [],widths,normal=normal);continue
+        geometric='strokeWidth' in style and paper_points(style,1.,m)>0 and not any(k in style for k in ('lineweightCode','lineweightMm','resolvedLineweightMm'))
+        if geometric and p['paths'] and all(_planar(path) for path in p['paths']):
+            # PDF/SVG stroke widths are geometry, not plot lineweights.
+            runs=[]
+            for path in p['paths']:
+                if runs and runs[-1][-1]==path[0]:runs[-1].extend(path[1:])
+                else:runs.append(list(path))
+            for run in runs:
+                closed=len(run)>3 and run[0]==run[-1]
+                lwpolyline(run[:-1] if closed else run,closed,constant=paper_points(style,1.,m))
+            for polygon in p['fills']:fill(polygon)
+            continue
         if g.get('kind')=='SPLINE' and g.get('controlPoints'):
-            m=entity.get('matrix',IDENTITY);weights=g.get('weights',[1.]*len(g['controlPoints']))
+            weights=g.get('weights',[1.]*len(g['controlPoints']))
             rational=bool(g.get('rational') or any(abs(w-1)>1e-12 for w in weights))
-            start('SPLINE',layer,'AcDbSpline');put((70,int(bool(g.get('closed')))|2*int(bool(g.get('periodic')))|4*int(rational)),(71,g['degree']),(72,len(g['knots'])),(73,len(g['controlPoints'])),(74,0))
+            start('SPLINE','AcDbSpline');put((70,int(bool(g.get('closed')))|2*int(bool(g.get('periodic')))|4*int(rational)),(71,g['degree']),(72,len(g['knots'])),(73,len(g['controlPoints'])),(74,0))
             for knot in g['knots']:put((40,knot))
             if rational:
                 for w in weights:put((41,w))
             for control in g['controlPoints']:pt(10,transform(m,control))
-        for segment in p['segments']:
-            start('LINE',layer,'AcDbLine');pt(10,segment['start']);pt(11,segment['end'])
-        if (entity.get('geometry') or {}).get('kind') in ('LINE_SEGMENTS','HATCH','LEADER'):
+        # Export native edges directly; snap segments are no longer produced.
+        if g.get('kind')=='LINE':
+            start('LINE','AcDbLine');pt(10,transform(m,g['start']));pt(11,transform(m,g['end']))
+        elif g.get('kind') in ('LWPOLYLINE','POLYLINE_2D'):
+            vertices=g.get('vertices',[]);bulges=g.get('bulges',[])
+            for i in range(len(vertices) if g.get('closed') else max(0,len(vertices)-1)):
+                if i<len(bulges) and bulges[i]:continue
+                start('LINE','AcDbLine');pt(10,transform(m,vertices[i]));pt(11,transform(m,vertices[(i+1)%len(vertices)]))
+        if g.get('kind') in ('LINE_SEGMENTS','HATCH','LEADER','WIPEOUT'):
             for points in p['paths']:
                 for a,b in zip(points,points[1:]):
-                    start('LINE',layer,'AcDbLine');pt(10,a);pt(11,b)
+                    start('LINE','AcDbLine');pt(10,a);pt(11,b)
         for frame in p['frames']:
             x,y=frame['axisX'],frame['axisY'];theta=.5*math.atan2(2*dot(x,y),dot(x,x)-dot(y,y))
             major=add(scale(x,math.cos(theta)),scale(y,math.sin(theta)))
             minor=add(scale(x,-math.sin(theta)),scale(y,math.cos(theta)))
             if math.hypot(*major)<1e-12 or math.hypot(*minor)<1e-12:issues.append({'code':'DEGENERATE_ELLIPSE_OMITTED','id':entity['id']});continue
+            if math.hypot(*minor)>math.hypot(*major):major,minor,theta=minor,scale(major,-1),theta+math.pi/2
             a=frame['start']-theta;b=a+frame['sweep']
             if b<a:a,b=b,a
-            start('ELLIPSE',layer,'AcDbEllipse');pt(10,frame['center']);pt(11,major);pt(210,normalize(cross(major,minor)))
+            start('ELLIPSE','AcDbEllipse');pt(10,frame['center']);pt(11,major);pt(210,normalize(cross(major,minor)))
             full=math.isclose(b-a,2*math.pi,rel_tol=0,abs_tol=1e-12)
             put((40,math.hypot(*minor)/math.hypot(*major)),(41,0. if full else a%(2*math.pi)),(42,2*math.pi if full else b%(2*math.pi)))
-        for fill in p['fills']:
-            for i in range(1,len(fill)-1):
-                start('3DFACE',layer,'AcDbFace')
-                for k,v in enumerate([fill[0],fill[i],fill[i+1],fill[i+1]]):pt(10+k,v)
+        for polygon in p['fills']:fill(polygon)
         if p.get('displayMesh'):
             mesh=p['displayMesh'];vertices=mesh['vertices'];indices=mesh['indices']
-            for i in range(0,len(indices),3):
-                start('3DFACE',layer,'AcDbFace')
-                for k,j in enumerate([indices[i],indices[i+1],indices[i+2],indices[i+2]]):pt(10+k,vertices[j])
+            for i in range(0,len(indices),3):fill([vertices[indices[i+k]] for k in range(3)])
         if p.get('text'):
-            g=p['text'];m=entity['matrix'];normal=normalize(transform(m,g.get('normal',[0,0,1]),True));axis=transform(m,g.get('xAxis',[math.cos(g.get('rotation',0.)),math.sin(g.get('rotation',0.)),0.]),True)
-            start('MTEXT',layer,'AcDbMText');pt(10,transform(m,g['insertion']));pt(11,normalize(axis));pt(210,normal)
+            g=p['text'];normal=normalize(transform(m,g.get('normal',[0,0,1]),True));axis=transform(m,g.get('xAxis',[math.cos(g.get('rotation',0.)),math.sin(g.get('rotation',0.)),0.]),True)
+            start('MTEXT','AcDbMText');pt(10,transform(m,g['insertion']))
             height_scale=math.hypot(*transform(m,[0,1,0],True));width_scale=math.hypot(*axis)
-            put((40,g['height']*height_scale),(41,g.get('rectangleWidth',0)*width_scale),(71,g.get('attachment',1)),(7,'STANDARD'),(73,g.get('lineSpacingStyle',1)),(44,g.get('lineSpacingFactor',1)))
+            put((40,g['height']*height_scale),(41,g.get('rectangleWidth',0)*width_scale),(71,g.get('attachment',1)))
             text=g['text'].replace('\n','\\P')
-            while len(text)>200:put((3,text[:200]));text=text[200:]
-            put((1,text))
+            while len(text)>250:put((3,text[:250]));text=text[250:]
+            put((1,text),(7,'Standard'));pt(210,normal);pt(11,normalize(axis));put((73,g.get('lineSpacingStyle',1)),(44,g.get('lineSpacingFactor',1)))
+            flags=int(g.get('backgroundFlags') or 0)&3
+            if flags:
+                # Background mask: 2 = drawing background colour, 1 = its own fill colour.
+                color=g.get('backgroundColor') or {};put((90,flags|1))  # DXF requires the fill bit with the window-colour bit
+                put((63,(int(color.get('rgb',7))&255 if color.get('colorMethod')==195 else abs(int(color.get('aci') or 7))) or 7))
+                if color.get('colorMethod')==194:put((421,int(color.get('rgb',0))&0xFFFFFF))
+                put((45,float(g.get('backgroundScale') or 1.5)),(441,0))
             issues.append({'code':'TEXT_STYLE_TRANSFORM_SUBSET','id':entity['id']})
-        if (entity.get('geometry') or {}).get('kind')=='POINT':start('POINT',layer,'AcDbPoint');pt(10,transform(entity['matrix'],entity['geometry']['point']))
-    put((0,'ENDSEC'),(0,'EOF'))
-    Path(path).write_text('\n'.join(pairs)+'\n',encoding='utf-8')
+        if g.get('kind')=='POINT':start('POINT','AcDbPoint');pt(10,transform(m,g['point']))
+    # AC1024 structure AutoCAD requires: owned tables, model/paper block records, root dictionary.
+    pairs=[];root,group,plot_styles,normal=handle(),handle(),handle(),handle()
+    put((0,'SECTION'),(2,'CLASSES'),(0,'ENDSEC'),(0,'SECTION'),(2,'TABLES'))
+    def table(name,records,extra=()):
+        owner=handle();put((0,'TABLE'),(2,name),(5,owner),(330,0),(100,'AcDbSymbolTable'),(70,len(records)),*extra)
+        for subclass,fields in records:put((0,name),(105 if name=='DIMSTYLE' else 5,handle()),(330,owner),(100,'AcDbSymbolTableRecord'),(100,subclass),*fields)
+        put((0,'ENDTAB'))
+    table('VPORT',[]);table('LTYPE',[('AcDbLinetypeTableRecord',[(2,n),(70,0),(3,d),(72,65),(73,0),(40,0.)]) for n,d in (('ByBlock',''),('ByLayer',''),('Continuous','Solid line'))])
+    records=[] if '0' in used else [('AcDbLayerTableRecord',[(2,'0'),(70,0),(62,7),(6,'Continuous'),(370,-3),(390,normal)])]
+    for layer in scene['layers']:
+        color=layer.get('color') if isinstance(layer.get('color'),dict) else {};flags=layer.get('flags') if isinstance(layer.get('flags'),dict) else {}
+        raw=color.get('rgb',7)&255 if color.get('colorMethod')==195 else color.get('aci',7)
+        raw=int(raw) if type(raw) in (int,float) else 7;aci=abs(raw) if 0<abs(raw)<256 else 7
+        fields=[(2,layer_names[layer['id']]),(70,int(bool(flags.get('frozen')))|4*int(bool(flags.get('locked')))),(62,-aci if flags.get('off') or raw<0 else aci)]
+        if color.get('colorMethod')==194:fields.append((420,int(color.get('rgb',0))&0xFFFFFF))
+        records.append(('AcDbLayerTableRecord',fields+[(6,'Continuous'),(290,int(layer_names[layer['id']].casefold()!='defpoints')),(370,layer_code(layer)),(390,normal)]))
+    table('LAYER',records)
+    table('STYLE',[('AcDbTextStyleTableRecord',[(2,'Standard'),(70,0),(40,0.),(41,1.),(50,0.),(71,0),(42,2.5),(3,'arial.ttf'),(4,'')])])
+    table('VIEW',[]);table('UCS',[]);table('APPID',[('AcDbRegAppTableRecord',[(2,'ACAD'),(70,0)])])
+    table('DIMSTYLE',[('AcDbDimStyleTableRecord',[(2,'Standard'),(70,0)])],((100,'AcDbDimStyleTable'),(71,0)))
+    owner=handle();put((0,'TABLE'),(2,'BLOCK_RECORD'),(5,owner),(330,0),(100,'AcDbSymbolTable'),(70,2))
+    for record,name in ((ms,'*Model_Space'),(ps,'*Paper_Space')):put((0,'BLOCK_RECORD'),(5,record),(330,owner),(100,'AcDbSymbolTableRecord'),(100,'AcDbBlockTableRecord'),(2,name),(70,0),(280,1),(281,0))
+    put((0,'ENDTAB'),(0,'ENDSEC'),(0,'SECTION'),(2,'BLOCKS'))
+    for record,name in ((ms,'*Model_Space'),(ps,'*Paper_Space')):
+        paper=((67,1),) if record==ps else ()
+        put((0,'BLOCK'),(5,handle()),(330,record),(100,'AcDbEntity'),*paper,(8,'0'),(100,'AcDbBlockBegin'),(2,name),(70,0),(10,0.),(20,0.),(30,0.),(3,name),(1,''))
+        put((0,'ENDBLK'),(5,handle()),(330,record),(100,'AcDbEntity'),*paper,(8,'0'),(100,'AcDbBlockEnd'))
+    put((0,'ENDSEC'),(0,'SECTION'),(2,'ENTITIES'));pairs.extend(body)
+    put((0,'ENDSEC'),(0,'SECTION'),(2,'OBJECTS'),(0,'DICTIONARY'),(5,root),(330,0),(100,'AcDbDictionary'),(281,1),(3,'ACAD_GROUP'),(350,group),(3,'ACAD_PLOTSTYLENAME'),(350,plot_styles),
+        (0,'DICTIONARY'),(5,group),(330,root),(100,'AcDbDictionary'),(281,1),
+        (0,'ACDBDICTIONARYWDFLT'),(5,plot_styles),(330,root),(100,'AcDbDictionary'),(281,1),(3,'Normal'),(350,normal),(100,'AcDbDictionaryWithDefault'),(340,normal),
+        (0,'ACDBPLACEHOLDER'),(5,normal),(330,plot_styles),(0,'ENDSEC'),(0,'EOF'))
+    tables=pairs;pairs=[]
+    put((0,'SECTION'),(2,'HEADER'),(9,'$ACADVER'),(1,'AC1024'),(9,'$HANDSEED'),(5,handle()),(9,'$INSUNITS'),(70,UNITS.get(scene['units'].get('unit'),0)),(0,'ENDSEC'))
+    Path(path).write_text('\n'.join(pairs+tables)+'\n',encoding='utf-8')
     return {'profile':'ascii-ac1024-geometry-subset','complete':False,'autocadComparisonVerified':False,
-            'issues':issues,'layerNameMap':layer_names,'metrics':metrics}
+            'issues':issues,'layerNameMap':layer_names,'metrics':metrics,
+            'lineweights':'370 keeps ByLayer (-1)/Default (-3) when they reproduce the source, ByBlock is resolved (blocks are expanded); LAYER 370 from source; polyline/stroke widths stay drawing-unit widths'}

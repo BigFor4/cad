@@ -1,0 +1,47 @@
+import {expect,it} from 'vitest';
+import {OrthographicCamera} from '../../public/Three/build/three.module.js';
+import {buildSnapBoundsTree,querySnapBoundsTree} from '../../public/Three/js/DrawingSnapBoundsTree.mjs';
+import {resolveDrawingFontStyle} from '../../public/Three/js/TextFontFamilies.mjs';
+
+it('bounds tree preserves nearby sources while rejecting distant branches',()=>{
+ const boxes=new Float64Array(6000),sources=Array.from({length:1000},(_,i)=>({id:i}));
+ for(let i=0;i<1000;i++)boxes.set([i*10,0,-1,i*10+1,1,1],i*6);
+ const tree=buildSnapBoundsTree(boxes),camera=new OrthographicCamera(-100,100,100,-100,.1,1000);
+ camera.position.set(0,100,0);camera.up.set(0,0,-1);camera.lookAt(0,0,0);camera.updateMatrixWorld(true);
+ const view={camera,viewportRectCss:{left:0,top:0,width:1000,height:1000}};
+ const hits=querySnapBoundsTree(tree,sources,{x:500,y:500},view,13);
+ expect(hits.map(v=>v.id)).toContain(0);
+ expect(hits.length).toBeLessThan(32);
+ expect(hits.map(v=>v.id)).toEqual([...hits.map(v=>v.id)].sort((a,b)=>a-b));
+ expect(querySnapBoundsTree(buildSnapBoundsTree(new Float64Array()),[],{x:500,y:500},view,13)).toEqual([]);
+});
+
+it('imported font names retain weight and the appropriate fallback family',()=>{
+ expect(resolveDrawingFontStyle('C:\\fonts\\timesbi.ttf')).toEqual({fontFamily:'Times New Roman',fontWeight:'bold',fontStyle:'italic'});
+ expect(resolveDrawingFontStyle('TAHOMABD.TTF')).toEqual({fontFamily:'Noto Sans',fontWeight:'bold',fontStyle:'normal'});
+ expect(resolveDrawingFontStyle('Cambria')).toEqual({fontFamily:'Times New Roman',fontWeight:'normal',fontStyle:'normal'});
+ expect(resolveDrawingFontStyle('uv-abc.shx')).toBe(null);
+});
+import {displayedCurveSnaps} from '../../public/Three/js/DrawingDisplayedCurveSnaps.mjs';
+import {BufferGeometry,Float32BufferAttribute,Line,LineBasicMaterial,Matrix4} from '../../public/Three/build/three.module.js';
+import {nativeGeometrySnapData} from '../../public/Three/js/DrawingEntityDescriptor.mjs';
+import {activeEditorCommand} from './editorActivity';
+
+it('legacy circle and arc vertices produce five and three grip points',()=>{
+ const curve=(kind,sweep)=>{const values=[];for(let i=0;i<=96;i++){const a=sweep*i/96;values.push(10+20*Math.cos(a),30+20*Math.sin(a),0);}const source=new Line(new BufferGeometry().setAttribute('position',new Float32BufferAttribute(values,3)),new LineBasicMaterial());source.userData.entityType=kind;return source;};
+ const circle=displayedCurveSnaps(curve('CIRCLE',Math.PI*2));
+ expect(circle.points.map(p=>p.type)).toEqual(['center','quadrant','quadrant','quadrant','quadrant']);
+ expect(circle.points[0].localPoint.x).toBeCloseTo(10,4);expect(circle.points[0].localPoint.y).toBeCloseTo(30,4);
+ const arc=displayedCurveSnaps(curve('ARC',Math.PI));expect(arc.points.map(p=>p.type)).toEqual(['endpoint','midpoint','endpoint']);
+ expect(arc.points[1].localPoint.x).toBeCloseTo(10,4);expect(arc.points[1].localPoint.y).toBeCloseTo(50,4);
+});
+
+it('native arcs have only start, midpoint and end while circles have five points',()=>{
+ const source=new Line(new BufferGeometry(),new LineBasicMaterial());
+ source.userData.drawingDescriptor={source:{handle:'A',instancePath:[]},sceneToLocal:new Matrix4().toArray(),geometry:{kind:'arc',center:{x:0,y:0,z:0},start:{x:10,y:0,z:0},sweep:Math.PI,normal:[0,0,1]}};
+ expect(nativeGeometrySnapData(source).points.map(p=>p.type)).toEqual(['endpoint','endpoint','midpoint']);
+ source.userData.drawingDescriptor.geometry={kind:'circle',center:{x:0,y:0,z:0},radius:10,normal:[0,0,1]};
+ expect(nativeGeometrySnapData(source).points.map(p=>p.type)).toEqual(['center','quadrant','quadrant','quadrant','quadrant']);
+ expect(activeEditorCommand({activeCommand:'MOVE',pendingCommand:'',mode:'select'})).toBe('MOVE');
+ expect(activeEditorCommand({pendingCommand:'',mode:'polyline'})).toBe('PLINE');
+});

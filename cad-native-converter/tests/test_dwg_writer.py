@@ -120,10 +120,34 @@ class WriterRecords(unittest.TestCase):
         self.assertEqual(g['startParameter'],0.)
         self.assertEqual(g['endParameter'],2*math.pi)
 
-    def test_unsupported_snapshot_fails_before_returning_partial_records(self):
-        entity={'id':'fill','layerId':'0','geometry':{'kind':'UNSUPPORTED_CUSTOM_ENTITY'}}
-        with self.assertRaisesRegex(DwgError,'UNSUPPORTED_CUSTOM_ENTITY'):
-            prepare_scene_records({'entities':[entity]},16,{'0':32},{})
+    def test_records_without_display_are_reported_not_written(self):
+        entities=[{'id':'custom','layerId':'0','nativeType':'CUSTOM','geometry':{'kind':'UNSUPPORTED_CUSTOM_ENTITY'}},
+                  {'id':'insert','layerId':'0','nativeType':'INSERT','geometry':{'kind':'INSERT','insertion':[0,0,0]}},
+                  {'id':'partial','layerId':'0','nativeType':'MULTILEADER','decodeStatus':'partial','geometry':None},
+                  {'id':'line','layerId':'0','geometry':{'kind':'LINE','start':[0,0,0],'end':[1,0,0]}}]
+        plan=prepare_scene_records({'entities':entities},16,{'0':32},{})
+        self.assertEqual([m['entityId'] for m in plan['entityMap']],['line'])
+        issues={i['code']:i for i in plan['report']['issues']}
+        self.assertEqual(issues['DWG_CONTAINER_EXPANDED']['counts'],{'INSERT':1})
+        self.assertEqual(issues['DWG_ENTITY_OMITTED_NO_DISPLAY']['counts'],{'CUSTOM':1,'MULTILEADER':1})
+
+    def test_bylayer_ink_and_byblock_weight_survive_block_expansion(self):
+        layers=[{'id':'L','name':'L','color':{'aci':0,'rgb':12,'colorMethod':195}}]
+        style={'aci':256,'resolvedAci':12,'lineweightCode':30,'resolvedLineweightMm':.35}
+        entity={'id':'member','layerId':'L','style':style,'geometry':{'kind':'LINE','start':[0,0,0],'end':[1,0,0]}}
+        recolored={**entity,'id':'other','style':{**style,'resolvedAci':3}}
+        plan=prepare_scene_records({'layers':layers,'entities':[entity,recolored]},16,{'L':32},{})
+        first,second=[decode(ObjectFrame(data,0,handle,{})) for handle,data in plan['records']]
+        self.assertEqual(first['style']['aci'],256)
+        self.assertEqual(first['style']['lineweightCode'],9)
+        self.assertEqual(second['style']['aci'],3)
+
+    def test_layer_keeps_source_lineweight_and_plot_flag(self):
+        from cad_native.dwg_database import Database
+        db=Database();db.layer(5,2,'Pen',{'aci':7},3,0,lineweight=9,plot=False);db.layer(6,2,'Bad',{'aci':7},3,0,lineweight=29)
+        for handle,expected in ((5,{'plot':False,'lineweightCode':9}),(6,{'plot':True,'lineweightCode':31})):
+            flags=decode(ObjectFrame(db.records[handle],0,handle,{}))['flags']
+            self.assertEqual({k:flags[k] for k in expected},expected)
 
     def test_standalone_database_contains_edited_model_space(self):
         import tempfile

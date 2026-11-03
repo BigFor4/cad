@@ -289,3 +289,9 @@
   .oda-selection-cursor, .oda-eraser-cursor, .oda-osnap-marker,
   .oda-selection-snap-grips, .oda-selection-center { display: none !important; }
 }
+.cad-context-menu button.active,
+.drawing-tools-popup button[aria-current='true'] {
+  background: #344c3b;
+  color: #c7f394;
+  box-shadow: inset 3px 0 #b3eb79;
+}

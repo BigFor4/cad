@@ -1,3 +1,5 @@
+import {displayedCurveSnaps} from './DrawingDisplayedCurveSnaps.mjs';
+import {buildSnapBoundsTree,querySnapBoundsTree} from './DrawingSnapBoundsTree.mjs';
 import { textSelectionMaterial } from './DrawingTextSelection.mjs';
 import {createDrawingSnapGripOverlay} from './DrawingSnapGripOverlay.mjs';
 import {selectionGripCandidates} from './DrawingSelectionGrips.mjs';
@@ -41,7 +43,7 @@ import { getTextBoxResizeEndpointIfResized, resizeTextBoxBounds, textFrameAnchor
 import { hasOpaqueTextPixel } from './DrawingTextPick.mjs';
 import { createDrawingViewContext, projectDrawingWorld } from './DrawingViewportCoordinates.mjs';
 import { resolveDrawingPoint } from './DrawingPointResolver.mjs';
-import { createDrawingSnapIndex, createDrawingSnapIndexProgressive, drawingSegmentWorldFraction, separateTessellatedCircles } from './DrawingSnapIndex.mjs';
+import { createDrawingSnapIndex, drawingSegmentWorldFraction, separateTessellatedCircles } from './DrawingSnapIndex.mjs';
 import { parseDrawingWorldCoordinate, drawingCadAngle } from './DrawingCoordinate.mjs';
 import { getClipboardPasteOffset } from './DrawingClipboard.mjs';
 import { detachDrawingClipboardVisuals } from './DrawingClipboardVisuals.mjs';
@@ -67,12 +69,14 @@ import { getNearestSegmentSide, offsetCircleRadius, offsetPolyline } from './Dra
 import { getMeshBoundarySegments, getMeshGroupBoundarySegments } from './DrawingSelectionGeometry.mjs';
 import { getDrawingLinePositions } from './DrawingLineGeometry.mjs';
 import { createDrawingRenderScheduler } from './DrawingRenderScheduler.mjs';
-import { scheduleDrawingTask, yieldDrawingTask } from './DrawingYield.mjs';
+import { clearChildren, removeChildren } from './DrawingSceneBatch.mjs';
+import { scheduleDrawingTask } from './DrawingYield.mjs';
 
 import { dispatchDrawingEditChanges, isBulkDrawingEditSnapshot, shouldCloneDrawingEditGeometry, rebaseDrawingTransformSnapshot } from './DrawingEditSnapshot.mjs';
 import { AddObjectCommand } from './commands/AddObjectCommand.js';
 import { AddMultipleObjectsCommand } from './commands/AddMultipleObjectsCommand.js';
 import { RemoveObjectCommand } from './commands/RemoveObjectCommand.js';
+import { RemoveObjectsCommand } from './commands/RemoveObjectsCommand.js';
 import { MultiCmdsCommand } from './commands/MultiCmdsCommand.js';
 
 import { RoomEnvironment } from '../examples/jsm/environments/RoomEnvironment.js';
@@ -164,7 +168,7 @@ function Viewport( editor ) {
 	const selectionSnapGripOverlay = createDrawingSnapGripOverlay( selectionSnapGripLayer );
 	const selectionSnapGripMarkers = new Map();
 	let selectionSnapGripSources = [], selectionSnapGripLastCandidates = null, selectionSnapGripMatrices = new Map();
-	let selectionSnapGripCandidateKey = '', selectionSnapGripCandidates = [], selectionSnapGripViewKey = '';
+	let selectionSnapGripCandidateKey = '', selectionSnapGripCandidates = [], selectionSnapGripViewKey = '', selectionSnapGripFastKey = null;
 	const transformBaseMarker = document.createElement( 'div' );
 	transformBaseMarker.className = 'oda-transform-base';
 	transformBaseMarker.setAttribute( 'aria-label', 'Transform base point' );
@@ -380,7 +384,7 @@ function Viewport( editor ) {
 	let objectSnapOverlayDirty = false, skipNextSceneGraphSnapInvalidation = false;
 	let objectSnapBuildPending = false, snapBuildController = null, viewportDisposed = false;
 	const snapReadyWaiters=[];
-	editor.whenSnapReady = () => { if(viewportDisposed)return Promise.resolve(false);if(editor.objectSnapIndexReady)return Promise.resolve(true);scheduleObjectSnapRebuild();return new Promise(resolve=>snapReadyWaiters.push(resolve)); };
+	editor.whenSnapReady = () => Promise.resolve(!viewportDisposed);
 	let preparedSnapDataCache = null;
 	editor.invalidatePreparedSnapsFor = objects => {
 		if(preparedSnapDataCache)preparedSnapDataCache=preparedSnapDataCache.filter(record=>!objects.some(root=>{for(let o=record.sourceObject;o;o=o.parent)if(o===root)return true;return false;}));
@@ -711,14 +715,24 @@ function Viewport( editor ) {
 		if ( ! nativeGeometrySession ) return hadGrip;
 		nativeGeometrySession.cancel(); nativeGeometrySession = null; nativeGeometrySources = []; return true;
 	};
+	// Called on every rendered frame; the per-selection scan is memoized until the
+	// selection or the scene revision changes.
+	let nativeCapabilitySelection = null;
 	editor.getNativeGeometryCapabilities = () => {
 		const sources = selectedObjects.length ? selectedObjects : editor.selected ? [ editor.selected ] : [];
 		const first = sources[ 0 ], descriptor = first?.userData?.drawingDescriptor;
-		const handles = new Set( sources.map( o => o.userData?.drawingDescriptor?.source?.handle || o.userData?.drawingEntityId || o.uuid ) );
-		let locked = false;
-		for ( const source of sources ) for ( let p = source; p && p !== scene; p = p.parent ) if ( p.userData?.locked || p.userData?.layerLocked ) locked = true;
+		let memo = nativeCapabilitySelection;
+		if ( ! memo || memo.selection !== selectedObjects || memo.selected !== editor.selected || memo.revision !== geometryRevision ) {
+			const handles = new Set( sources.map( o => o.userData?.drawingDescriptor?.source?.handle || o.userData?.drawingEntityId || o.uuid ) );
+			let locked = false;
+			for ( const source of sources ) {
+				for ( let p = source; p && p !== scene; p = p.parent ) if ( p.userData?.locked || p.userData?.layerLocked ) { locked = true; break; }
+				if ( locked ) break;
+			}
+			memo = nativeCapabilitySelection = { selection: selectedObjects, selected: editor.selected, revision: geometryRevision, multiSelect: handles.size !== 1, locked };
+		}
 		const scale = first?.getWorldScale( new THREE.Vector3() );
-		return resolveEditCapabilities( { descriptor, locked, multiSelect: handles.size !== 1, nonUniform: scale && Math.abs( Math.abs( scale.x ) - Math.abs( scale.z ) ) > 1e-9 } );
+		return resolveEditCapabilities( { descriptor, locked: memo.locked, multiSelect: memo.multiSelect, nonUniform: scale && Math.abs( Math.abs( scale.x ) - Math.abs( scale.z ) ) > 1e-9 } );
 	};
 	editor.previewNativeGeometryChange = change => {
 		const capability = editor.getNativeGeometryCapabilities();
@@ -845,7 +859,18 @@ function Viewport( editor ) {
 	}
 
 	const transformPrompt = message => signals.modifyPromptChanged.dispatch( message );
+	// Overlay sync calls this on every frame. Visibility and lock changes always
+	// dispatch scene signals that bump geometryRevision, so reuse the filtered
+	// array until the selection or the revision changes (callers never mutate it).
+	let transformTargetsCache = null;
 	const transformTargets = () => {
+		const cache = transformTargetsCache;
+		if ( cache && cache.selection === selectedObjects && cache.selected === editor.selected && cache.revision === geometryRevision ) return cache.targets;
+		const targets = computeTransformTargets();
+		transformTargetsCache = { selection: selectedObjects, selected: editor.selected, revision: geometryRevision, targets };
+		return targets;
+	};
+	const computeTransformTargets = () => {
 		const targets = selectedObjects.length ? selectedObjects : editor.selected ? [ editor.selected ] : [];
 		return targets.filter( object => {
 			if ( ! isSelectionSourceVisible( object ) ) return false;
@@ -859,9 +884,21 @@ function Viewport( editor ) {
 		for ( let current = object; current && current !== scene; current = current.parent ) if ( current === target ) return true;
 		return false;
 	};
+	// Snap filtering runs per candidate on every pointer move. With thousands of
+	// transform targets a per-target ancestor scan was O(candidates × targets).
+	const targetSetCache = new WeakMap();
+	const targetSetFor = targets => {
+		let set = targetSetCache.get( targets );
+		if ( ! set ) { set = new Set( targets ); targetSetCache.set( targets, set ); }
+		return set;
+	};
+	const isDescendantOfAnyTarget = ( object, targetSet ) => {
+		for ( let current = object; current && current !== scene; current = current.parent ) if ( targetSet.has( current ) ) return true;
+		return false;
+	};
 	const isExcludedSnapSource = object => {
-		const isTransformSource = cadTransform?.phase === 'value' &&
-			cadTransform.session?.targets.some( target => isDescendantOfTarget( object, target ) );
+		const isTransformSource = cadTransform?.phase === 'value' && Boolean( cadTransform.session?.targets ) &&
+			isDescendantOfAnyTarget( object, targetSetFor( cadTransform.session.targets ) );
 		const activeSourceId = activeEdit?.object && snapSourceIdForObject( activeEdit.object );
 		const isBeingEdited = activeEdit?.object && (
 			isDescendantOfTarget( object, activeEdit.object ) ||
@@ -875,29 +912,23 @@ function Viewport( editor ) {
 		return handle === undefined ? null : drawingSnapSourceId( handle, source?.instancePath ?? object?.userData?.instancePath ?? [] );
 	};
 	const isMoveSourceSnap = candidate => [ 'endpoint', 'midpoint', 'center', 'geometricCenter', 'quadrant' ].includes( candidate?.type );
+    let lockedSnapTargetsCache=null;
 	function selectedSourceSnapCandidates( targets = transformTargets() ) {
-		if(!targets.length){
-			const passive=selectedObjects.filter(object=>object.userData?.cadSelectionOnly||object.userData?.cadAllowAnalyticSnaps).slice(0,512);
-			if(passive.length){
-				const key=`passive:${geometryRevision}:${passive.map(object=>object.uuid).join(',')}`;
-				if(key===selectionSnapGripCandidateKey)return selectionSnapGripCandidates;
-				const candidates=[];
-				for(const object of passive){
-					const native=nativeGeometrySnapData(object);
-					if(native){for(const item of native.points)candidates.push({...item,sourceObject:object,readOnly:true});continue;}
-					object.geometry?.computeBoundingBox();const box=object.geometry?.boundingBox;
-					if(box)for(const [x,y] of [[box.min.x,box.min.y],[box.max.x,box.min.y],[box.max.x,box.max.y],[box.min.x,box.max.y]]){
-						const localPoint=new THREE.Vector3(x,y,box.min.z);
-						candidates.push({id:`${object.uuid}:${x}:${y}`,type:'endpoint',point:object.localToWorld(localPoint.clone()),localPoint,sourceObject:object,readOnly:true});
-					}
-				}
-				selectionSnapGripCandidateKey=key;selectionSnapGripCandidates=candidates;return candidates;
-			}
-		}
-		if ( targets.length && targets.every( isEditableTextDrawingObject ) ) return [];
+        if(!targets.length){
+            if(!lockedSnapTargetsCache || lockedSnapTargetsCache.selection!==selectedObjects || lockedSnapTargetsCache.revision!==geometryRevision)
+                lockedSnapTargetsCache={selection:selectedObjects,revision:geometryRevision,targets:selectedObjects.filter(isSelectionSourceVisible)};
+            targets=lockedSnapTargetsCache.targets;
+        }
+		const ready = true;
+		// Same targets array (memoized above) and revision: skip rebuilding the
+		// uuid key, which joins every selected uuid on each rendered frame.
+		const fast = selectionSnapGripFastKey;
+		if ( fast && fast.targets === targets && fast.revision === geometryRevision && fast.ready === ready ) return fast.result;
+		if ( targets.length && targets.every( isEditableTextDrawingObject ) ) { selectionSnapGripFastKey = { targets, revision: geometryRevision, ready, result: [] }; return []; }
 		if ( ! targets.length ) return [];
-		const key = `${ geometryRevision }:${ editor.objectSnapIndexReady && !objectSnapPointsDirty }:${ targets.map( object => object.uuid ).join( ',' ) }`;
-		if ( key === selectionSnapGripCandidateKey ) return selectionSnapGripCandidates;
+		const key = `${ geometryRevision }:${ ready }:${ targets.map( object => object.uuid ).join( ',' ) }`;
+		if ( key === selectionSnapGripCandidateKey ) { selectionSnapGripFastKey = { targets, revision: geometryRevision, ready, result: selectionSnapGripCandidates }; return selectionSnapGripCandidates; }
+		prepareLocalSnaps(targets);
 		const targetSet = new Set( targets );
 		const belongsToSelection = object => {
 			for ( let current = object; current && current !== scene; current = current.parent ) if ( targetSet.has( current ) ) return true;
@@ -909,18 +940,23 @@ function Viewport( editor ) {
 			const id = snapSourceIdForObject( target ); if ( id ) sourceIds.add( id );
 		}
 		const candidates = [];
-		const nativeSources=new Set();
-		for(const target of targets)target.traverse?.(object=>{
-			const native=nativeGeometrySnapData(object);if(!native?.points.length)return;
-			nativeSources.add(snapSourceIdForObject(object));object.updateWorldMatrix(true,false);
-			for(const candidate of native.points)candidates.push({...candidate,sourceObject:object,localPoint:object.worldToLocal(candidate.point.clone())});
-		});
 		for ( const sourceId of sourceIds ) for ( const candidate of snapPointsForSource( sourceId ) ) {
-			if ( !nativeSources.has(sourceId) && isMoveSourceSnap( candidate ) && candidate.sourceObject && belongsToSelection( candidate.sourceObject ) ) candidates.push( candidate );
+			if ( isMoveSourceSnap( candidate ) && candidate.sourceObject && belongsToSelection( candidate.sourceObject ) ) candidates.push( candidate );
 		}
 		selectionSnapGripCandidateKey = key;
 		selectionSnapGripCandidates = candidates;
+		selectionSnapGripFastKey = { targets, revision: geometryRevision, ready, result: candidates };
 		return selectionSnapGripCandidates;
+	}
+	// Brings each source's world matrix up to date, refreshing every distinct
+	// parent chain once rather than once per source (a per-frame hot path).
+	function updateSourceWorldMatrices( sources ) {
+		const parents = new Set();
+		for ( const source of sources ) {
+			const parent = source.parent;
+			if ( parent && ! parents.has( parent ) ) { parent.updateWorldMatrix( true, false ); parents.add( parent ); }
+			source.updateWorldMatrix( false, false );
+		}
 	}
 	function syncSelectionSnapGrips() {
 		const nativeEditGrips = drawingEditMode && editor.getNativeGeometryCapabilities?.().operations?.length;
@@ -934,7 +970,7 @@ function Viewport( editor ) {
 		// points through the live matrices; never rebuild the drawing index per move.
 		if ( candidates !== selectionSnapGripLastCandidates ) selectionSnapGripSources = [ ...new Set( candidates.map( candidate => candidate.sourceObject ).filter( Boolean ) ) ];
 		const sources = selectionSnapGripSources;
-		for ( const source of sources ) source.updateWorldMatrix( true, false );
+		updateSourceWorldMatrices( sources );
 		let matricesChanged = selectionSnapGripMatrices.size !== sources.length;
 		for ( const source of sources ) {
 			const previous = selectionSnapGripMatrices.get( source );
@@ -984,27 +1020,30 @@ function Viewport( editor ) {
 		if ( dense ) selectionSnapGripOverlay.end();
 	}
 	function getSelectedSourceSnapGripHit( event ) {
-		if ( drawingMode !== 'select' || cadTransform || clipboardPreview || selectionGesture || ! selectedObjects.length || objectSnapPointsDirty || ! objectSnapPointIndex ) return null;
-		const targets = transformTargets();
+		if ( drawingMode !== 'select' || cadTransform || clipboardPreview || selectionGesture || ! selectedObjects.length ) return null;
+		const targets = selectedObjects.filter(object => isSelectionSourceVisible(object) && !object.userData?.layerLocked);
 		if ( ! targets.length ) return null;
+		const targetSet = new Set( targets );
 		const cursor = { x: event.clientX, y: event.clientY };
 		const view = drawingView();
 		const aperture = Number( editor.objectSnapTolerance ) || 13;
 		let nearest = null;
 
-		for ( const candidate of queryObjectSnapIndex( objectSnapPointIndex, objectSnapOverlayPointIndex, cursor, view, aperture ) ) {
-			if ( ! isMoveSourceSnap( candidate ) || ! candidate.sourceObject || ! targets.some( target => isDescendantOfTarget( candidate.sourceObject, target ) ) ) continue;
-			const projected = projectDrawingWorld( candidate.point, view );
+		for ( const candidate of selectionGripCandidates(selectedSourceSnapCandidates()) ) {
+			if ( ! isMoveSourceSnap( candidate ) || ! candidate.sourceObject || ! isDescendantOfAnyTarget( candidate.sourceObject, targetSet ) ) continue;
+			const point = candidate.localPoint ? candidate.localPoint.clone().applyMatrix4(candidate.sourceObject.matrixWorld) : candidate.point;
+			const projected = projectDrawingWorld( point, view );
 			if ( ! projected ) continue;
 			const distance = Math.hypot( cursor.x - projected.x, cursor.y - projected.y );
 			if ( distance > aperture ) continue;
-			if ( ! nearest || distance < nearest.distance || distance === nearest.distance && String( candidate.type ).localeCompare( nearest.candidate.type ) < 0 ) nearest = { candidate, distance };
+			if ( ! nearest || distance < nearest.distance || distance === nearest.distance && String( candidate.type ).localeCompare( nearest.candidate.type ) < 0 ) nearest = { candidate, distance, point };
 		}
-		return nearest ? nearest.candidate.point.clone() : null;
+		return nearest ? nearest.point.clone() : null;
 	}
 	function startSelectionGripMove( point ) {
-		if ( ! point || ! transformTargets().length ) return false;
+		if ( ! point ) return false;
 		editor.startCadTransform( 'move' );
+        if (!transformTargets().length) { editor.cancelCadTransform(); return false; }
 		cadTransform.grip = true;
 		transformPoint( point );
 		render();
@@ -1024,7 +1063,12 @@ function Viewport( editor ) {
 				const change = { type: 'RigidTransformRestore' };
 				signals.objectsChanged.dispatch( objects, change ); signals.objectChanged.dispatch( objects[ 0 ], change );
 			}
-			if ( ! preview ) for ( const object of objects ) updateSelectionHighlightGeometry( object );
+			if ( ! preview ) {
+				// A batched outline is rebuilt once for the whole selection; repeating
+				// the per-root pass afterwards only re-measured every root's bounds.
+				if ( selectionHighlight.children.some( child => child.odaSyncSelectionBatch ) ) updateSelectionHighlight();
+				else for ( const object of objects ) updateSelectionHighlightGeometry( object );
+			}
 		}
 		syncSelectionOverlayTransforms();
 		render();
@@ -1228,7 +1272,6 @@ function Viewport( editor ) {
 
 	function getDrawingPoint( event, freehand = false ) {
 		if(!event)return null;
-		if(!freehand && (editor.objectSnapMode||oneShotSnap) && !editor.objectSnapIndexReady && ['mousedown','mouseup','pointerdown'].includes(event.type)){scheduleObjectSnapRebuild();transformPrompt('Preparing snap data · choose the point when ready');return null;}
 		updateAspectRatio();
 		const view = drawingView();
 		const accepted = resolveDrawingPoint( { x: event.clientX, y: event.clientY }, {
@@ -1245,7 +1288,8 @@ function Viewport( editor ) {
 		return accepted?.world || null;
 	}
 
-	function * rebuildObjectSnapPoints() {
+	const localSnapRecordCache = new WeakMap();
+	function * rebuildObjectSnapPoints( scopedSources = [] ) {
 		objectSnapOverlayBySource = new Map();
 		objectSnapOverlayPoints = []; objectSnapOverlaySegments = []; objectSnapOverlayCircles = [];
 		objectSnapOverlayPointIndex = null; objectSnapOverlaySegmentIndex = null; objectSnapOverlayCircleIndex = null; objectSnapOverlayExtensionIndex = null;
@@ -1277,11 +1321,11 @@ function Viewport( editor ) {
 		const addSegment = ( start, end, sourceId = currentSnapSourceId, sourceObject = currentSnapSourceObject ) => {
 			objectSnapSegments.push( { start, end, localStart: toSourceLocal( start, sourceObject ), localEnd: toSourceLocal( end, sourceObject ), sourceId, sourceObject } );
 		};
-		const addSegments = ( points, lineSegments = false ) => {
+		const addSegments = ( points, lineSegments = false, snapMidpoints = true ) => {
 			for ( let index = 0; index + 1 < points.length; index += lineSegments ? 2 : 1 ) {
 				const start = points[ index ]; const end = points[ index + 1 ];
 				addSegment( start, end );
-				addPoint( start.clone().lerp( end, 0.5 ), 'midpoint' );
+				if (snapMidpoints) addPoint( start.clone().lerp( end, 0.5 ), 'midpoint' );
 			}
 		};
 		const addCircleData = ( center, radiusX, radiusZ, axisX, axisZ, start, sweep, sourceId = currentSnapSourceId, sourceObject = currentSnapSourceObject ) => {
@@ -1320,7 +1364,7 @@ function Viewport( editor ) {
 			}
 		}
 		{
-		const sources=[];scene.traverse(object=>sources.push(object));
+		const sources = scopedSources;
 		for(const object of sources) {
 			yield;
 			const source = object.userData?.drawingDescriptor?.source;
@@ -1329,9 +1373,19 @@ function Viewport( editor ) {
 			currentSnapSourceId = drawingSnapSourceId(handle, instancePath);
 			if ( preparedSourceIds.has( currentSnapSourceId ) ) continue;
 			currentSnapSourceObject = object;
+            object.updateWorldMatrix(true,false);
+            const cached=localSnapRecordCache.get(object);
+            if(cached && cached.revision===geometryRevision && cached.matrix.equals(object.matrixWorld)){
+                for(const point of cached.points){objectSnapPoints.push(point);if(!objectSnapPointsBySource.has(point.sourceId))objectSnapPointsBySource.set(point.sourceId,[]);objectSnapPointsBySource.get(point.sourceId).push(point);}
+                for(const segment of cached.segments)objectSnapSegments.push(segment);
+                for(const circle of cached.circles)objectSnapCircles.push(circle);
+                continue;
+            }
+            const pointStart=objectSnapPoints.length,segmentStart=objectSnapSegments.length,circleStart=objectSnapCircles.length;
+            try {
 			// Display-only tiles and helpers have no editable native snap identity.
 			// Scanning their tessellation expands millions of GPU vertices into JS objects.
-			if ( object.userData?.cadRole === 'helper' || object.userData?.cadDisplayOnly && !object.userData?.cadAllowAnalyticSnaps ) continue;
+			if ( object.userData?.cadRole === 'helper' && !object.userData?.cadAllowAnalyticSnaps ) continue;
 			if ( object.userData?.cadAllowAnalyticSnaps ) {
 				const bounds=getProjectedBounds(object);
 				if(!bounds||bounds.maxX<0||bounds.minX>1||bounds.maxY<0||bounds.minY>1)continue;
@@ -1345,7 +1399,7 @@ function Viewport( editor ) {
 				for ( const circle of nativeCircularSnapData( object ) ) addCircleData( circle.center, circle.radiusX, circle.radiusZ, circle.axisX, circle.axisZ, circle.start, circle.sweep );
 				continue;
 			}
-			if ( object.userData?.cadDisplayOnly ) continue;
+
 			if ( isEditableTextDrawingObject(object) && !object.userData.editData?.points?.length ) {
 				const bounds = getTextEditBoundsPoints(object);
 				if(bounds){const corners=drawingBoxCorners(...bounds).map(point=>object.localToWorld(point));corners.forEach(point=>addPoint(point,'endpoint'));addPoint(corners[0].clone().lerp(corners[2],0.5),'geometricCenter');addSegments([...corners,corners[0]]);}
@@ -1355,6 +1409,14 @@ function Viewport( editor ) {
 			if ( editData?.points?.length ) {
 				object.updateWorldMatrix( true, false );
 				const points = editData.points.map( point => object.localToWorld( point.clone() ) );
+				if (['arc','spline'].includes(editData.type)) {
+					const curve=displayedCurveSnaps(object),position=object.geometry?.getAttribute('position');
+					if(curve && position){
+						for(const point of curve.points)addPoint(object.localToWorld(point.localPoint.clone()),point.type);
+						for(let i=1;i<position.count;i++)addSegment(object.localToWorld(new THREE.Vector3().fromBufferAttribute(position,i-1)),object.localToWorld(new THREE.Vector3().fromBufferAttribute(position,i)));
+						continue;
+					}
+				}
 				if ( editData.type === 'circle' && points.length >= 2 ) {
 					const center = points[ 0 ];
 					const radius = editData.points[ 0 ].distanceTo( editData.points[ 1 ] );
@@ -1395,6 +1457,17 @@ function Viewport( editor ) {
 				object.updateWorldMatrix( true, false );
 				const indices=object.geometry.index;
 				const points = Array.from( { length: indices?.count ?? attribute.count }, ( _, index ) => object.localToWorld( new THREE.Vector3().fromBufferAttribute( attribute, indices ? indices.getX(index) : index ) ) );
+                const sparse=!object.userData?.editData && displayedCurveSnaps(object);
+                if(sparse){
+                    for(const candidate of sparse.points)addPoint(object.localToWorld(candidate.localPoint.clone()),candidate.type);
+                    if(sparse.circle){
+                        const circle=sparse.circle,center=object.localToWorld(circle.center.clone());
+                        const axisX=object.localToWorld(circle.center.clone().add(circle.axisX)).sub(center),axisZ=object.localToWorld(circle.center.clone().add(circle.axisY)).sub(center);
+                        addCircleData(center,axisX.length(),axisZ.length(),axisX,axisZ,0,Math.PI*2);
+                    }
+                    addSegments(object.isLineLoop?[...points,points[0]]:points,object.isLineSegments,false);
+                    continue;
+                }
 				if ( object.isLineSegments || object.isLineLoop && points.length >= 16 ) {
 					let circleSegments = points;
 					if ( object.isLineLoop ) {
@@ -1426,10 +1499,14 @@ function Viewport( editor ) {
 				}
 				if ( object.isPoints ) points.forEach( point => addPoint( point, 'node' ) );
 				addSegments( object.isLineLoop && points.length ? [ ...points, points[ 0 ] ] : points, object.isLineSegments );
+                if (object.isLineLoop && points.length > 2) { const center=getPolygonCentroid(points); if(center)addPoint(new THREE.Vector3(center.x,points[0].y,center.z),'geometricCenter'); }
 				// Tessellation and type labels alone do not provide native circle parameters.
 				const insertion = object.userData?.insertionPoint;
 				if ( insertion ) addPoint( object.localToWorld( new THREE.Vector3( insertion.x || 0, insertion.y || 0, insertion.z || 0 ) ), 'insertion' );
 			}
+            } finally {
+                localSnapRecordCache.set(object,{revision:geometryRevision,matrix:object.matrixWorld.clone(),points:objectSnapPoints.slice(pointStart),segments:objectSnapSegments.slice(segmentStart),circles:objectSnapCircles.slice(circleStart)});
+            }
 		}
 		}
 		objectSnapCircleIndexEntries = [];
@@ -1697,97 +1774,89 @@ function Viewport( editor ) {
 		return objectSnapSegments.concat( objectSnapOverlaySegments ).filter( segment => ! segment.sourceObject || isSelectionSourceVisible( segment.sourceObject ) );
 	}
 
+	// Reuse the geometry solver only for the selection and sources near the cursor.
+	let localSnapSources = new Set();
 	function scheduleObjectSnapRebuild() {
-		if ( objectSnapBuildPending || !objectSnapPointsDirty || viewportDisposed ) return;
-		objectSnapBuildPending = true;
-		editor.objectSnapIndexReady = false;
-		const revision = geometryRevision, controller = new AbortController();
-		snapBuildController = controller;
-		const stats = { revision, phase: 'preparing', slices: 0, maxSliceMs: 0, startedAt: performance.now() };
-		editor.snapPreparation = stats;
-		signals.snapPreparationChanged.dispatch( 'preparing' );
-		const observe = ms => { stats.slices ++; stats.maxSliceMs = Math.max( stats.maxSliceMs, ms ); };
-		const cancelled = () => viewportDisposed || controller.signal.aborted || revision !== geometryRevision;
-		const rebuild = async () => {
-			const iterator = rebuildObjectSnapPoints();
-			let input;
-			try {
-				for ( ;; ) {
-					if ( cancelled() ) return;
-					const started = performance.now();
-					let result;
-					do { result = iterator.next( input ); input = undefined; }
-					while ( !result.done && !result.value && performance.now() - started < 5 );
-					observe( performance.now() - started );
-					if ( result.done ) {
-						stats.phase = 'ready'; stats.durationMs = performance.now() - stats.startedAt;
-						return;
-					}
-					if ( result.value ) input = await createDrawingSnapIndexProgressive( result.value.entries, { signal: controller.signal, onSlice: observe } );
-					await yieldDrawingTask();
-				}
-			} catch ( error ) {
-				if ( error.name !== 'AbortError' ) {
-					stats.phase = 'failed'; stats.error = error.message;
-					transformPrompt( 'Snap preparation failed; retry by reopening the drawing.' );
-				}
-			} finally {
-				iterator.return(); objectSnapBuildPending = false;
-				if ( snapBuildController === controller ) snapBuildController = null;
-				if ( cancelled() && !viewportDisposed ) {
-					objectSnapPointsDirty = true; stats.phase = 'cancelled'; scheduleObjectSnapRebuild();
-				} else if ( stats.phase === 'ready' || stats.phase === 'failed' ) {
-					signals.snapPreparationChanged.dispatch( stats.phase );
-					for ( const resolve of snapReadyWaiters.splice( 0 ) ) resolve( stats.phase === 'ready' );
-					if ( stats.phase === 'ready' ) { refreshPointerForView(); render(); }
-				}
-			}
-		};
-		window.setTimeout( rebuild, 0 );
-	}
-
-	editor.setPreparedSnapData = ( drawingScene, snapData ) => {
-		snapBuildController?.abort();geometryRevision++;
-		preparedSnapDataCache = null;
-		if ( snapData?.format !== 'native-snap-v1' || ! Array.isArray( snapData.entities ) || ! snapData.entities.length ) return false;
-		const objectsBySource = new Map();
-		drawingScene.traverse( object => {
-			const source = object.userData?.drawingDescriptor?.source;
-			if ( source?.handle && object.geometry ) {
-				const sourceId = drawingSnapSourceId( source.handle, source.instancePath );
-				if ( ! objectsBySource.has( sourceId ) ) objectsBySource.set( sourceId, object );
-			}
+        editor.objectSnapIndexReady = true;
+        const token=++snapSourceBoundsToken;
+        snapSourceBoundsWorker?.terminate();snapSourceBoundsWorker=null;snapSourceBoundsTree=null;
+        scheduleDrawingTask(()=>rebuildSnapSourceBounds(token));
+    }
+    let snapSourceBoundsToken=0,snapSourceBoundsTree=null,snapSourceBoundsObjects=[],snapSourceBoundsWorker=null;
+    function rebuildSnapSourceBounds(token){
+        if(viewportDisposed || token!==snapSourceBoundsToken)return;
+        const objects=new Set();
+        scene.traverse(object=>{
+            if(object.userData?.odaMergedRender){for(const source of object.odaMergeSources||[])objects.add(source);}
+            else if(object.geometry)objects.add(object);
+        });
+        const pending=[...objects],sources=[],bounds=[];let index=0;
+        if(pending.length<=512)snapSourceBoundsObjects=pending;
+        const collect=()=>{
+            if(viewportDisposed || token!==snapSourceBoundsToken)return;
+            const start=performance.now();
+            while(index<pending.length && performance.now()-start<5){
+                const object=pending[index++];
+                if(!object.geometry || object.userData?.cadRole==='helper' && !object.userData?.cadAllowAnalyticSnaps || !isSelectionSourceVisible(object))continue;
+                if(!object.geometry.boundingBox)object.geometry.computeBoundingBox();
+                object.updateWorldMatrix(true,false);
+                const box=object.geometry.boundingBox?.clone().applyMatrix4(object.matrixWorld);
+                if(!box || box.isEmpty())continue;
+                sources.push(object);bounds.push(box.min.x,box.min.y,box.min.z,box.max.x,box.max.y,box.max.z);
+            }
+            if(index<pending.length){scheduleDrawingTask(collect);return;}
+            const packed=new Float64Array(bounds);
+            const ready=tree=>{
+                if(viewportDisposed || token!==snapSourceBoundsToken)return;
+                snapSourceBoundsObjects=sources;snapSourceBoundsTree=tree;
+                if(lastSnapCursor)getDrawingPoint({clientX:lastSnapCursor.x,clientY:lastSnapCursor.y});
+                if(cadTransform?.session)scheduleTransformPreview();
+            };
+            if(typeof Worker==='undefined'){ready(buildSnapBoundsTree(packed));return;}
+            const worker=new Worker('/Three/js/DrawingSnapBoundsWorker.mjs',{type:'module'});snapSourceBoundsWorker=worker;
+            worker.onmessage=({data})=>{if(!data.error)ready(data);worker.terminate();if(snapSourceBoundsWorker===worker)snapSourceBoundsWorker=null;};
+            worker.onerror=()=>{worker.terminate();if(snapSourceBoundsWorker===worker)snapSourceBoundsWorker=null;};
+            worker.postMessage(packed,[packed.buffer]);
+        };
+        collect();
+    }
+	editor.setPreparedSnapData = () => false;
+	function prepareLocalSnaps( sources ) {
+		const next = new Set();
+		for ( const root of sources ) root?.traverse?.( object => {
+			next.add(object);
 		} );
-		const records = snapData.entities.map( entity => {
-			const sourceObject = objectsBySource.get( entity.sourceId );
-			if ( ! sourceObject ) return null;
-			sourceObject.updateWorldMatrix( true, false );
-			const inverse = sourceObject.matrixWorld.clone().invert();
-			const toLocal = values => new THREE.Vector3( ...values ).applyMatrix4( inverse ).toArray();
-			return {
-				...entity,
-				sourceObject,
-				points: entity.points.map( candidate => ( { ...candidate, point: toLocal( candidate.point ) } ) ),
-				segments: entity.segments.map( segment => ( { ...segment, start: toLocal( segment.start ), end: toLocal( segment.end ) } ) ),
-				circles: entity.circles.map( circle => {
-					const centerLocal = new THREE.Vector3( ...circle.center ).applyMatrix4( inverse );
-					const axisLocal = axis => new THREE.Vector3( ...axis ).add( new THREE.Vector3( ...circle.center ) ).applyMatrix4( inverse ).sub( centerLocal ).toArray();
-					return { ...circle, center: centerLocal.toArray(), axisX: axisLocal( circle.axisX ), axisZ: axisLocal( circle.axisZ ) };
-				} )
-			};
-		} ).filter( Boolean );
-		if ( ! records.length ) return false;
-		preparedSnapDataCache = records;
-		objectSnapPointsDirty = true;
-		editor.objectSnapIndexReady = false;
-		scheduleObjectSnapRebuild();
-		return true;
-	};
+		if ( !objectSnapPointsDirty && next.size === localSnapSources.size && [...next].every(object => localSnapSources.has(object)) ) return;
+		localSnapSources = next;
+		preparedSnapDataCache = null;
+		objectSnapOverlayBySource.clear(); objectSnapOverlayDirty = true;
+		const iterator = rebuildObjectSnapPoints([...next]);
+		let result = iterator.next();
+		while ( !result.done ) result = iterator.next(result.value ? createDrawingSnapIndex(result.value.entries) : undefined);
+	}
+	function preparePointerSnaps( event, rect ) {
+		const aperture = Math.max(36, (Number(editor.objectSnapTolerance) || 13) * 2);
+		const x = (event.clientX-rect.left)/rect.width, y = (event.clientY-rect.top)/rect.height;
+		const dx = aperture/rect.width, dy = aperture/rect.height;
+		const sources = new Set();
+		const consider = object => {
+			if ( !object?.geometry || !isSelectionSourceVisible(object) || object.userData?.odaMergedRender ) return;
+			const bounds = getProjectedBounds(object);
+			if ( bounds && bounds.maxX >= x-dx && bounds.minX <= x+dx && bounds.maxY >= y-dy && bounds.minY <= y+dy ) sources.add(object);
+		};
+		for ( const source of editor.getCadDisplayPickCandidates?.({minX:x-dx,minY:y-dy,maxX:x+dx,maxY:y+dy},camera,true) || [] ) consider(source);
+        for(const source of querySnapBoundsTree(snapSourceBoundsTree,snapSourceBoundsObjects,{x:event.clientX,y:event.clientY},drawingView(),aperture))consider(source);
+        if(!snapSourceBoundsTree){
+            if(snapSourceBoundsObjects.length<=512)for(const source of snapSourceBoundsObjects)consider(source);
+            for(const source of selectedObjects)source.traverse?.(consider);
+        }
+		prepareLocalSnaps(sources);
+	}
 
 	function renderPassiveSnapPreview( sourceId, view, rect, cursor, activeCandidateId ) {
 		if(drawingMode==='select'&&!cadTransform&&selectedObjects.some(object=>snapSourceIdForObject(object)===sourceId)) {clearPassiveSnapPreview();return;}
 		const candidates = snapPointsForSource( sourceId )
-			.filter( candidate => [ 'endpoint', 'midpoint', 'center', 'quadrant' ].includes( candidate.type ) );
+			.filter( candidate => [ 'endpoint', 'midpoint', 'center', 'geometricCenter', 'quadrant' ].includes( candidate.type ) );
 		const circleEntries = queryObjectSnapIndex( objectSnapCircleIndex, objectSnapOverlayCircleIndex, cursor, view, Math.max( 36, ( Number( editor.objectSnapTolerance ) || 13 ) * 2 ) )
 			.map( entry => entry.circle || entry )
 			.filter( circle => circle.sourceId === sourceId );
@@ -1800,7 +1869,7 @@ function Viewport( editor ) {
 			const ringDistance = Math.abs( Math.hypot( cursor.x - center.x, cursor.y - center.y ) - radius );
 			if ( ringDistance < nearestRingDistance ) { nearestRingDistance = ringDistance; nearestCircle = circle; }
 		}
-		if ( nearestCircle && nearestRingDistance <= Math.max( 36, ( Number( editor.objectSnapTolerance ) || 13 ) * 2 ) ) {
+		if ( editor.objectSnapModes?.division === true && nearestCircle && nearestRingDistance <= Math.max( 36, ( Number( editor.objectSnapTolerance ) || 13 ) * 2 ) ) {
 			candidates.push( ...adaptiveCircleDivisionCandidates( nearestCircle, view, cursor, Math.max( 36, ( Number( editor.objectSnapTolerance ) || 13 ) * 2 ) ) );
 		}
 		const previews = candidates
@@ -1832,11 +1901,8 @@ function Viewport( editor ) {
 	}
 
 	function getObjectSnapPoint( event, rect, cursorWorldPoint ) {
-		if ( objectSnapPointsDirty ) {
-			scheduleObjectSnapRebuild();
-			clearSnapPreview();
-			return null;
-		}
+        const queryStarted=performance.now();
+		preparePointerSnaps(event, rect);
 		let nearest = null;
 		let nearestDistance = Infinity;
 		let nearestCandidate = null;
@@ -2021,6 +2087,7 @@ function Viewport( editor ) {
 		}
 		if ( hoveredTargetSourceId ) renderPassiveSnapPreview( hoveredTargetSourceId, view, rect, cursor, nearestCandidate?.id );
 		else clearPassiveSnapPreview();
+        editor.lastSnapQueryMs=performance.now()-queryStarted;
 		return nearest;
 	}
 
@@ -3344,12 +3411,34 @@ function Viewport( editor ) {
 		return ! measure && ( typeof object.userData?.text === 'string' || Boolean( object.userData?.handle || object.userData?.dwgNativeSourceHandle || object.userData?.drawingDescriptor?.source?.handle ) );
 	}
 
+	// Text fragments of one native entity share a handle. Index the current
+	// selection once instead of filtering every selected object per text (the
+	// snap rebuild calls this for each text: O(texts × selection) before).
+	let selectedTextIndex = null;
+	function selectedTextSources( object, handle ) {
+		if ( selectedTextIndex?.selection !== selectedObjects || selectedTextIndex.revision !== geometryRevision ) {
+			const members = new Set( selectedObjects ), byHandle = new Map(), texts = new Set();
+			for ( const source of selectedObjects ) {
+				if ( ! isTextDrawingObject( source ) ) continue;
+				texts.add( source );
+				const key = source.userData.drawingDescriptor?.source?.handle || source.userData.handle;
+				if ( ! key ) continue;
+				let list = byHandle.get( key );
+				if ( ! list ) byHandle.set( key, list = [] );
+				list.push( source );
+			}
+			selectedTextIndex = { selection: selectedObjects, revision: geometryRevision, members, byHandle, texts };
+		}
+		if ( ! selectedTextIndex.members.has( object ) ) return null;
+		if ( handle ) return selectedTextIndex.byHandle.get( handle )?.slice() || [];
+		return selectedTextIndex.texts.has( object ) ? [ object ] : [];
+	}
 	function getTextEditBoundsPoints( object ) {
 		const points = object.userData.editData?.points;
 		if ( points?.length >= 2 && ( object.userData.odaEditorCreated || object.userData.nativeTextFrame || object.userData.nativeTextWrapping || ! object.userData.handle ) ) return points;
 		if ( object.isSprite ) { const height=object.scale.y/Math.max(Math.abs(object.scale.z),1e-9);return [new THREE.Vector3(-object.center.x,0,-object.center.y*height),new THREE.Vector3(1-object.center.x,0,(1-object.center.y)*height)]; }
 		const handle = object.userData.drawingDescriptor?.source?.handle || object.userData.handle;
-		const sources = selectedObjects.includes(object) ? selectedObjects.filter(source=>isTextDrawingObject(source) && (source===object || handle && (source.userData.drawingDescriptor?.source?.handle || source.userData.handle)===handle)) : [object];
+		const sources = selectedTextSources( object, handle ) || [ object ];
 		return drawingLocalBounds(object,sources);
 	}
 
@@ -5136,8 +5225,38 @@ function Viewport( editor ) {
 		return object;
 	}
 
+	let nativeBlockSelectionGroups = null, nativeBlockSelectionRevision = -1;
+    const nativeBlockKeyCache=new WeakMap();
+	editor.getCadBlockSelectionKey = object => {
+        const data=object?.userData || {}, entity=data.cadSourceEntity || {};
+        const path=data.cadInstancePath || data.drawingDescriptor?.source?.instancePath || [];
+        if(!path.length)return null;
+        const paths=scene.userData.cadExplodedBlockPaths;
+        const cached=nativeBlockKeyCache.get(object);
+        if(cached && cached.paths===paths && cached.path===path && cached.source===entity.sourceId)return cached.key;
+        const exploded=new Set(paths || []);
+        for(let depth=1;depth<=path.length;depth++) {
+            const key=JSON.stringify([entity.sourceId || '',path.slice(0,depth)]);
+            if(!exploded.has(key)){nativeBlockKeyCache.set(object,{paths,path,source:entity.sourceId,key});return key;}
+        }
+        return null;
+    };
 	function getSelectionObjects( object ) {
 		if ( ! object ) return [];
+        const blockKey=editor.getCadBlockSelectionKey(object);
+        if(blockKey){
+            if(nativeBlockSelectionRevision!==geometryRevision){
+                nativeBlockSelectionGroups=new Map();nativeBlockSelectionRevision=geometryRevision;
+                scene.traverse(candidate=>{
+                    if(!candidate.geometry || candidate.userData?.odaMergedRender)return;
+                    const key=editor.getCadBlockSelectionKey(candidate);if(!key)return;
+                    if(!nativeBlockSelectionGroups.has(key))nativeBlockSelectionGroups.set(key,[]);
+                    nativeBlockSelectionGroups.get(key).push(candidate);
+                });
+            }
+            const members=(nativeBlockSelectionGroups?.get(blockKey)||[]).filter(isSelectionSourceVisible);
+            if(members.length)return members;
+        }
 		if ( object.userData?.cadDisplayOnly ) return [ object ];
 		if ( object.userData?.odaEditorCreated || object.userData?.nativeTextSourceHandle ) return [ object ];
 		if ( isBlockTextFragment( object.userData ) ) return [ object ];
@@ -5225,8 +5344,7 @@ function Viewport( editor ) {
 				}
 			} );
 		}
-		for ( const overlay of selectionHighlight.children.slice() ) {
-			selectionHighlight.remove( overlay );
+		for ( const overlay of clearChildren( selectionHighlight ) ) {
 			if ( overlay.userData.disposeGeometry ) overlay.geometry?.dispose();
 			if ( overlay.userData.disposeMaterial ) overlay.material?.dispose();
 		}
@@ -5284,7 +5402,7 @@ function Viewport( editor ) {
 				if ( batchable.length > 32 ) {
 					const batch = createDrawingSelectionBatch( batchable, selectionLineMaterial );
 					if ( batch ) {
-						for ( const overlay of batchable ) selectionHighlight.remove( overlay );
+						removeChildren( selectionHighlight, batchable );
 						selectionHighlight.add( batch );
 					}
 				}
@@ -6788,7 +6906,7 @@ function Viewport( editor ) {
 	editor.cancelGizmoPreview = cancelGizmoPreview;
 	const cancelPointerInteraction = () => { consumeSnapOverride(); cancelSelectionGesture(); cancelGizmoPreview(); editor.cancelCadTransform(); editor.cancelNativeGeometryEdit(); clearClipboardPreview(); updateSelectionHighlight( selectedObjects ); };
 	window.addEventListener( 'blur', cancelPointerInteraction );
-	editor.disposeViewportInteractions = () => { viewportDisposed = true; snapBuildController?.abort(); for(const resolve of snapReadyWaiters.splice(0))resolve(false); window.removeEventListener( 'blur', cancelPointerInteraction ); cancelSelectionGesture(); cancelGizmoPreview(); editor.cancelCadTransform(); editor.cancelNativeGeometryEdit(); clearClipboardPreview(); };
+	editor.disposeViewportInteractions = () => { viewportDisposed = true; ++snapSourceBoundsToken; snapSourceBoundsWorker?.terminate(); snapBuildController?.abort(); for(const resolve of snapReadyWaiters.splice(0))resolve(false); window.removeEventListener( 'blur', cancelPointerInteraction ); cancelSelectionGesture(); cancelGizmoPreview(); editor.cancelCadTransform(); editor.cancelNativeGeometryEdit(); clearClipboardPreview(); };
 	function cancelGizmoPreview() {
 		if ( ! multiTransformSnapshot ) return false;
 		const snapshots = multiTransformSnapshot.targets;
@@ -7224,7 +7342,7 @@ function Viewport( editor ) {
 		const targets = getEditTargets().filter( object => { for ( let p = object; p && p !== scene; p = p.parent ) if ( p.userData?.locked || p.userData?.layerLocked ) return false; return isSelectionSourceVisible( object ); } );
 		if ( ! targets.length ) return;
 		copySelectionToClipboard( targets );
-		editor.execute( new MultiCmdsCommand( editor, targets.map( object => new RemoveObjectCommand( editor, object ) ) ), 'Cut' );
+		editor.execute( new RemoveObjectsCommand( editor, targets ), 'Cut' );
 		signals.selectionSetRequested.dispatch( [] );
 	}
 
@@ -7693,11 +7811,14 @@ function Viewport( editor ) {
 	};
 	const invalidateObjectSnapPoints = function ( object, command ) {
 		if ( textSnapBatchDepth ) return;
+		// Appearance-only edits (color, opacity) leave every snap point unchanged.
+		// Rebuilding the drawing-wide index after a bulk recolor cost seconds.
+		if ( command?.snapNeutral ) return;
 		if ( command?.type === 'SetDrawingTextCommand' && updateEditorCreatedSnapOverlay( object ) ) { clearSnapPreview(); return; }
 		if ( [ 'SetDrawingTransformCommand', 'RigidTransformRestore' ].includes( command?.type ) && refreshObjectSnapWorldCoordinates() ) {
 			objectSnapPointsDirty = false;
 			editor.objectSnapIndexReady = true;
-			geometryRevision ++; snapCycleIndex = 0;
+			geometryRevision ++; snapCycleIndex = 0; scheduleObjectSnapRebuild();
 			refreshSelectionCenter(); render();
 			return;
 		}
@@ -8634,6 +8755,7 @@ function Viewport( editor ) {
 
 	function renderNow() {
 		if ( disposed || ! renderer ) return;
+		const frameStarted=performance.now();
 		positionSelectionCenter();
 		syncEditHandles();
 		syncTextWidthGrip();
@@ -8657,7 +8779,7 @@ function Viewport( editor ) {
 		}
 
 		endTime = performance.now();
-		editor.signals.sceneRendered.dispatch( endTime - startTime );
+		editor.signals.sceneRendered.dispatch( endTime - startTime, { frameMs:endTime-frameStarted, overlayMs:startTime-frameStarted, drawMs:endTime-startTime } );
 
 	}
 

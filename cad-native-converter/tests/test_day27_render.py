@@ -147,8 +147,11 @@ class RenderFixes(unittest.TestCase):
             previous=c
         model={'source':{},'units':{'unit':'mm'},'layers':[{'id':'L','name':'L'}],'entities':[entity],'issues':[]}
         with tempfile.TemporaryDirectory() as tmp:
-            output=Path(tmp)/'curve.svg';svg(model,output,tolerance=.01)
-            data=output.read_text(encoding='utf8');self.assertIn(' C',data);self.assertIn('stroke-width="2.645',data)
+            output=Path(tmp)/'curve.svg';details=svg(model,output,tolerance=.01)
+            data=output.read_text(encoding='utf8');self.assertIn(' C',data)
+            # 0.7 mm paper lineweight in user units of the shared plot frame (same as the PDF).
+            width=float(data.split('stroke-width="')[1].split('"')[0])
+            self.assertAlmostEqual(width*details['plot']['pointsPerDrawingUnit'],.7*72/25.4,places=9)
             pdf(model,Path(tmp)/'curve.pdf',tolerance=.01)
             recovered=read_pdf(Path(tmp)/'curve.pdf')
             self.assertTrue(recovered['entities'])

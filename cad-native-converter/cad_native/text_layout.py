@@ -85,6 +85,34 @@ class TrueType:
 
 @lru_cache(maxsize=64)
 def font(family='Arial', bold=False, italic=False):
+    # Resolve the requested installed face before choosing a substitute. CAD
+    # style names often contain a filename, spaces or a Windows path.
+    requested=str(family).replace('\\','/').rsplit('/',1)[-1]
+    stem_requested=Path(requested).stem
+    aliases={'arial narrow':'arialn','courier new':'cour','times new roman':'times'}
+    exact_stem=aliases.get(stem_requested.lower(),stem_requested)
+    suffix_requested='bi' if bold and italic else 'bd' if bold else 'i' if italic else ''
+    directories=[]
+    if os.environ.get('CAD_FONT_DIR'):directories.append(Path(os.environ['CAD_FONT_DIR']))
+    directories += [Path(os.environ.get('WINDIR','C:/Windows'))/'Fonts',Path(__file__).resolve().parents[2]/'cad-native-view'/'public'/'cad-fonts',Path('/usr/share/fonts/truetype/liberation2')]
+    for directory in directories:
+        if not directory.is_dir():continue
+        files={p.name.casefold():p for p in directory.glob('*') if p.suffix.lower()=='.ttf'}
+        names=[exact_stem+'.ttf',exact_stem+'-Regular.ttf'] if not suffix_requested else [exact_stem+suffix_requested+'.ttf',exact_stem+'-'+('BoldItalic' if bold and italic else 'Bold' if bold else 'Italic')+'.ttf']
+        for filename in names:
+            path=files.get(filename.casefold())
+            if path:
+                try:return TrueType(path),path.stem,False
+                except (ValueError,KeyError,struct.error):continue
+    # Match the frontend's named replacements when the original face is absent.
+    # These remain reported as substitutions; SHX/VNI cannot be reconstructed.
+    key=stem_requested.casefold().replace(' ','')
+    bold=bold or key in ('arialbd','arialnb','timesbd','courbd','tahomabd','segoeuib','cambriab','cambriaz','arialbi','arialnbi','timesbi','courbi','segoeuiz')
+    italic=italic or key in ('ariali','arialbi','arialni','arialnbi','timesi','timesbi','couri','courbi','segoeuii','segoeuiz','cambriai','cambriaz')
+    replacement='NotoSans' if key.startswith(('tahoma','segoeui','arialn')) else 'LiberationSerif' if key.startswith('cambria') else None
+    if replacement:
+        resolved,actual,_=font(replacement,bold,italic)
+        if resolved:return resolved,actual,True
     name=family.lower().replace('.ttf','').replace(' ','')
     fixed=any(v in name for v in ('courier','monospace','consolas'))
     serif=any(v in name for v in ('times','serif')) and 'sans' not in name

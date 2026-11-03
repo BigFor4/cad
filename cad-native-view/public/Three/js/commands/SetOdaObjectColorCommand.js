@@ -12,6 +12,8 @@ class SetOdaObjectColorCommand extends Command {
 		this.oldColors = this.objects.map((object, index) => (Array.isArray(oldColor) ? oldColor[index] : oldColor) || getDrawingObjectColor(object));
 		this.oldColor = this.oldColors[0];
 		this.newColor = color;
+		// Color never moves geometry: listeners may keep their snap indexes.
+		this.snapNeutral = true;
         this.appearance=[];
         for(const root of this.objects)root.traverse(object=>this.appearance.push({object,material:object.material,fields:Object.fromEntries(['color','lineColor','textColor','opacity','textOpacity','richText'].map(k=>[k,object.userData[k]]))}));
 	}
@@ -19,7 +21,7 @@ class SetOdaObjectColorCommand extends Command {
 	apply(color) {
 		this.objects.forEach((object, index) => {
 			setDrawingObjectColor(object, Array.isArray(color) ? color[index] : color);
-			this.editor.signals.objectChanged.dispatch(object);
+			this.editor.signals.objectChanged.dispatch(object, this);
 		});
 	}
 
@@ -27,7 +29,7 @@ class SetOdaObjectColorCommand extends Command {
 
 	undo() {
         if(!this.appearance)return this.apply(this.oldColors);
-        for(const state of this.appearance){state.object.material=state.material;for(const [key,value] of Object.entries(state.fields)){if(value===undefined)delete state.object.userData[key];else state.object.userData[key]=value;}this.editor.signals.objectChanged.dispatch(state.object);}
+        for(const state of this.appearance){state.object.material=state.material;for(const [key,value] of Object.entries(state.fields)){if(value===undefined)delete state.object.userData[key];else state.object.userData[key]=value;}this.editor.signals.objectChanged.dispatch(state.object, this);}
     }
 
 	toJSON() {

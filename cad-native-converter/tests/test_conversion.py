@@ -33,8 +33,9 @@ class ConversionTests(unittest.TestCase):
     def test_native_arc_midpoint_and_nonuniform_measure(self):
         e={'id':'arc','geometry':{'kind':'ARC','center':[0,0,0],'radius':2,'startAngle':0.,'endAngle':math.pi},'matrix':list(IDENTITY)}
         p=primitive(e,.01)
-        midpoint=next(v['point'] for v in p['snapPoints'] if v['type']=='midpoint')
-        self.assertAlmostEqual(midpoint[0],0.);self.assertAlmostEqual(midpoint[1],2.)
+        self.assertEqual(p['snapPoints'],[])
+        self.assertEqual(p['segments'],[])
+        self.assertEqual(len(p['frames']),1)  # Curve parameters remain necessary for DXF export.
         self.assertAlmostEqual(p['length'],2*math.pi)
         e['matrix'][0]=2
         p=primitive(e,.01)
@@ -82,7 +83,7 @@ class ConversionTests(unittest.TestCase):
             self.assertEqual(set(p.name for p in out.iterdir()),{'output.dxf','metrics.json','report.json'})
             self.assertFalse(report['complete'])
             decoded=dxf.read(out/'output.dxf');self.assertEqual(len(decoded['layers']),3)
-            self.assertAlmostEqual(analyze(decoded)[1]['layers'][0]['totalMeasuredLength3d'],5)
+            self.assertAlmostEqual(next(layer for layer in analyze(decoded)[1]['layers'] if layer['name']=='Measured')['totalMeasuredLength3d'],5)
             request['formatForm']='DWG'
             with self.assertRaises(ConversionError):convert(source,request,directory/'invalid')
 

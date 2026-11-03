@@ -23,7 +23,11 @@ def inverse(matrix):
 
 
 def transform(matrix, point, vector=False):
-    return [sum(matrix[row*4+k]*point[k] for k in range(3)) + (0. if vector else matrix[row*4+3]) for row in range(3)]
+    # Hot path: same per-row sum() as the generator form, without its overhead.
+    x,y,z=point[0],point[1],point[2]
+    if vector:
+        return [sum((matrix[0]*x,matrix[1]*y,matrix[2]*z))+0.,sum((matrix[4]*x,matrix[5]*y,matrix[6]*z))+0.,sum((matrix[8]*x,matrix[9]*y,matrix[10]*z))+0.]
+    return [sum((matrix[0]*x,matrix[1]*y,matrix[2]*z))+matrix[3],sum((matrix[4]*x,matrix[5]*y,matrix[6]*z))+matrix[7],sum((matrix[8]*x,matrix[9]*y,matrix[10]*z))+matrix[11]]
 
 
 def translate(point):

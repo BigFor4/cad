@@ -14,6 +14,7 @@ from .view import read_snapshot,write_view,strict_json
 FORMATS=('DWG','DXF','DWF','DWFx','SVG','PDF','THREEJSVIEW')
 READERS=('DWG','DXF','THREEJSVIEW','SVG','PDF','DWF')
 WRITERS=('SVG','DXF','THREEJSVIEW','PDF','DWG')
+TILED_OCCURRENCES=120000
 
 
 def request_signature(request):
@@ -157,7 +158,7 @@ def convert(path,request,out,expected_sha256=None,progress=None,checkpoint=None,
     native=None
     if progress:progress('reading',0,0)
     from .checkpoint import large_input_threshold
-    if actual=='DWG' and request['formatTo']=='THREEJSVIEW' and Path(path).stat().st_size>large_input_threshold():
+    def tiled_view():
         from .large_view import write_large
         setting=request.get('targetOptions',{}).get('curveTolerance',{'value':1.,'unit':'drawing-unit'})
         destination=Path(out);view=write_large(path,destination,progress=progress,tolerance=setting['value'],tolerance_unit=setting['unit'],checkpoint=checkpoint)
@@ -170,6 +171,8 @@ def convert(path,request,out,expected_sha256=None,progress=None,checkpoint=None,
         for name,value in [('report.json',report),('metrics.json',view['metrics'])]:
             (destination/name).write_text(json.dumps(value,ensure_ascii=False,allow_nan=False)+'\n',encoding='utf8')
         return report
+    tiled_target=actual=='DWG' and request['formatTo']=='THREEJSVIEW'
+    if tiled_target and Path(path).stat().st_size>large_input_threshold():return tiled_view()
     cached_scene=checkpoint.root/'work/scene.json.gz' if checkpoint else None
     if cached_scene and checkpoint.has(cached_scene):
         import gzip
@@ -192,6 +195,10 @@ def convert(path,request,out,expected_sha256=None,progress=None,checkpoint=None,
             from .large_edits import read as read_large_edits
             scene=read_large_edits(path,base_drawing,progress)
         else:scene=read_snapshot(path)
+    # Small files can expand to hundreds of thousands of block occurrences. The
+    # single view packet then exceeds its budget only after minutes of work, so
+    # choose the tiled display by expanded size, not only by input bytes.
+    if tiled_target and len(scene['entities'])>TILED_OCCURRENCES:return tiled_view()
     scene['source']={k:v for k,v in scene['source'].items() if k!='path'}
     scene['source'].update(sha256=digest,format=actual)
     large_edit=base_drawing is not None and actual=='THREEJSVIEW'
@@ -207,7 +214,7 @@ def convert(path,request,out,expected_sha256=None,progress=None,checkpoint=None,
     if setting['unit'] not in ('drawing-unit',scene['units'].get('unit')):raise ConversionError('UNIT_MISMATCH','Tolerance unit must match validated drawing units; calibration is not yet implemented')
     destination=Path(out);destination.mkdir(parents=True,exist_ok=True)
     if progress:progress('analysis',0,len(scene['entities']))
-    compiled,metrics,_=analyze(scene,tolerance,static_snaps=not large_edit,retain_compiled=not large_edit)
+    compiled,metrics,snaps=analyze(scene,tolerance,static_snaps=False,retain_compiled=not large_edit)
     if progress:progress('analysis',len(scene['entities']),len(scene['entities']))
     if not (metrics.get('renderableOccurrences',0) if large_edit else any(e.get('visible',True) and (p['paths'] or p['fills'] or p.get('text') or p.get('displayMesh')) for e,p in compiled)):
         raise ConversionError('NO_RENDERABLE_GEOMETRY','No supported display geometry; unsupported entity types: '+str(metrics['unsupportedTypes']))
@@ -224,7 +231,11 @@ def convert(path,request,out,expected_sha256=None,progress=None,checkpoint=None,
         from .dwg_writer import write as write_dwg
         filename='output.dwg';details=write_dwg(scene,destination/filename,tolerance,metrics=metrics)
     else:
-        filename='view.cadview';view=write_view(scene,destination/filename,tolerance,compressed=True)
+        filename='view.cadview'
+        try:view=write_view(scene,destination/filename,tolerance,compressed=True,static_snaps=False,analysis=(compiled,metrics,snaps))
+        except DwgError as error:
+            if not tiled_target or 'budget' not in str(error) and 'expansion' not in str(error):raise
+            (destination/filename).unlink(missing_ok=True);return tiled_view()
         details={'profile':view['profile'],'renderObjects':len(view['objects']),'snapEntities':len(view['snapData']['entities']),
             'embeddedFonts':len(view.get('fonts',[])),'fontResourceOmissions':view.get('fontResourceOmissions',{}),
             'issues':sorted({issue for text in view['texts'] for issue in text['layout']['issues']})}

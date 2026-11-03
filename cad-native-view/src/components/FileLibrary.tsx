@@ -17,9 +17,9 @@ export function FileLibrary({
   picker = false,
   onOpen,
   onUpload,
-  transfer,
+  transfers = [],
 }: {
-  transfer?: NativeProgress & { filename: string; bytes: number };
+  transfers?: (NativeProgress & { filename: string; bytes: number })[];
   picker?: boolean;
   onOpen?: (drawing: StoredDrawing, version?: string) => void;
   onUpload: () => void;
@@ -50,7 +50,16 @@ export function FileLibrary({
   useEffect(() => {
     const controller = new AbortController();
     const connected = new Set<string>();
+    // Event bursts (library.updated + job.updated) coalesce into one listing
+    // request in flight plus at most one follow-up snapshot.
+    let loading = false,
+      again = false;
     const load = async () => {
+      if (loading) {
+        again = true;
+        return;
+      }
+      loading = true;
       try {
         const result = await accountRequest<{
           items: StoredDrawing[];
@@ -100,6 +109,12 @@ export function FileLibrary({
       } catch (cause) {
         if (!controller.signal.aborted)
           setError(cause instanceof Error ? cause.message : t('account.genericError'));
+      } finally {
+        loading = false;
+        if (again && !controller.signal.aborted) {
+          again = false;
+          void load();
+        }
       }
     };
     const debounce = setTimeout(() => void load(), 200);
@@ -138,10 +153,13 @@ export function FileLibrary({
       setPending('');
     }
   }
-  const matchesTransfer = (file: StoredDrawing) =>
-    Boolean(transfer?.drawingId && [file.id, file.sourceVersionId].includes(transfer.drawingId));
+  const transferFor = (file: StoredDrawing) =>
+    transfers.find(
+      (transfer) =>
+        transfer.drawingId && [file.id, file.sourceVersionId].includes(transfer.drawingId),
+    );
   const progressFor = (file: StoredDrawing) => {
-    const upload = matchesTransfer(file) ? transfer : undefined,
+    const upload = transferFor(file),
       job = jobs[file.sourceVersionId || file.id];
     const current =
       upload ||
@@ -181,7 +199,11 @@ export function FileLibrary({
         ? { ...file, status: 'ready' }
         : file,
     ) || [];
-  const pendingTransfer = transfer && (!transfer.drawingId || !visibleFiles.some(matchesTransfer));
+  const pendingTransfers = transfers.filter(
+    (transfer) =>
+      !transfer.drawingId ||
+      !visibleFiles.some((file) => [file.id, file.sourceVersionId].includes(transfer.drawingId!)),
+  );
   return (
     <div className={`file-library ${picker ? 'file-picker' : ''}`}>
       <div className="library-tools">
@@ -222,7 +244,7 @@ export function FileLibrary({
       )}
       {!data ? (
         <p role="status">{t('account.loading')}</p>
-      ) : data.items.length === 0 && !transfer ? (
+      ) : data.items.length === 0 && !transfers.length ? (
         <div className="library-empty">
           <strong>{t(picker ? 'account.emptyReady' : 'account.empty')}</strong>
           <p>{t('account.uploadHint')}</p>
@@ -242,8 +264,8 @@ export function FileLibrary({
               </tr>
             </thead>
             <tbody>
-              {pendingTransfer && (
-                <tr className="uploading-row">
+              {pendingTransfers.map((transfer, index) => (
+                <tr key={`${index}:${transfer.filename}`} className="uploading-row">
                   <td>
                     <strong>{transfer.filename}</strong>
                     <div className="row-transfer" role="status">
@@ -267,7 +289,7 @@ export function FileLibrary({
                   <td>—</td>
                   <td>—</td>
                 </tr>
-              )}
+              ))}
               {visibleFiles.map((file) => (
                 <tr key={file.id}>
                   <td>

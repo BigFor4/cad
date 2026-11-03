@@ -19,8 +19,10 @@ export function attachStroke(line,style,THREE){
     vec2 d=(b.xy/b.w-a.xy/a.w)*resolution;vec2 n=length(d)>0.00001?normalize(vec2(-d.y,d.x)):vec2(0.,1.);
     float t=(position.x+1.)*.5;vec4 p=mix(a,b,t);float z=abs(mix(va.z,vb.z,t));float w=worldUnits>.5?thickness*projectionMatrix[1][1]/max(z,.00001)*resolution.y*.5:thickness*pixelRatio;
     p.xy+=n*position.y*w/resolution*p.w;gl_Position=p;}`,
-    fragmentShader:'uniform vec3 ink;uniform float opacity;void main(){gl_FragColor=vec4(ink,opacity);}',transparent:true,depthWrite:false,side:THREE.DoubleSide,toneMapped:false});
-  const overlay=new THREE.Mesh(geometry,material);overlay.userData.cadRole='helper';overlay.userData.cadDisplayOnly=true;overlay.raycast=()=>{};
+    fragmentShader:'uniform vec3 ink;uniform float opacity;void main(){gl_FragColor=vec4(ink,opacity);}',transparent:line.material.opacity<1,depthWrite:false,side:THREE.DoubleSide,toneMapped:false});
+  // Opaque overlays stay in the opaque pass with the line's draw order, so a later
+  // fill or background mask still covers a wide stroke as it does in the plot.
+  const overlay=new THREE.Mesh(geometry,material);overlay.renderOrder=line.renderOrder;overlay.userData.cadRole='helper';overlay.userData.cadDisplayOnly=true;overlay.raycast=()=>{};
   overlay.onBeforeRender=renderer=>{const active=overlay.material;renderer.getDrawingBufferSize(active.uniforms.resolution.value);active.uniforms.pixelRatio.value=renderer.getPixelRatio();active.uniforms.ink.value.copy(line.material.color);active.uniforms.opacity.value=line.material.opacity;};
   line.add(overlay);
 }

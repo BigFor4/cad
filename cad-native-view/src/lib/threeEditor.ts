@@ -27,6 +27,7 @@ interface Signal {
   dispatch: (...args: unknown[]) => void;
 }
 interface LegacyEditor {
+  getCadBlockSelectionKey?: (object: Three.Object3D) => string | null;
   prepareCadEditSelection?: () => DrawingObject[];
   prepareCadEditObjects?: (objects: DrawingObject[]) => DrawingObject[];
   getCadDisplayPickCandidates?: (rect: {minX:number;minY:number;maxX:number;maxY:number}, camera: Three.Camera, exact: boolean) => Three.Object3D[];
@@ -386,6 +387,7 @@ export async function createThreeEditor(
   );
   let loading = false;
   let mode = 'select';
+  let activeTransformCommand = '';
   let selection: DrawingObject[] = [];
   let importedRoot: Three.Group | null = null;
   let layerDefinitions: NativeLayer[] = [];
@@ -413,7 +415,33 @@ export async function createThreeEditor(
     }
     return 'viewport-default';
   }
+  // Task-scoped index of drawing objects by layer. "Show/Hide all" toggles
+  // every layer in one task; each toggle used to re-traverse the whole scene.
+  // Any scene signal and the end of the current task drop the index.
+  let objectIndex: { objects: DrawingObject[]; byLayer: Map<string, DrawingObject[]> } | null =
+    null;
+  const invalidateObjectIndex = () => {
+    objectIndex = null;
+  };
+  function drawingObjectIndex() {
+    if (!objectIndex) {
+      const objects = collectDrawingObjects();
+      const byLayer = new Map<string, DrawingObject[]>();
+      for (const object of objects) {
+        const id = layerId(object);
+        let members = byLayer.get(id);
+        if (!members) byLayer.set(id, (members = []));
+        members.push(object);
+      }
+      objectIndex = { objects, byLayer };
+      queueMicrotask(invalidateObjectIndex);
+    }
+    return objectIndex;
+  }
   function drawingObjects() {
+    return drawingObjectIndex().objects.slice();
+  }
+  function collectDrawingObjects() {
     const objects: DrawingObject[] = [];
     editor.scene.traverse((node: DrawingObject) => {
       if (node.userData.cadRole === 'helper' || node.userData.cadLayerSelectionProxy) return;
@@ -540,13 +568,21 @@ export async function createThreeEditor(
         .padStart(6, '0')
     );
   }
+  // A snapshot asks for the selection roots several times; memoize them for the
+  // current task (hierarchy edits always run in their own command/task).
+  let selectedRoots: { selection: DrawingObject[]; selected: DrawingObject | null; roots: DrawingObject[] } | null = null;
   function selectedObjects() {
+    if (selectedRoots && selectedRoots.selection === selection && selectedRoots.selected === editor.selected)
+      return selectedRoots.roots.slice();
     const objects = selection.length ? selection : editor.selected ? [editor.selected] : [];
     const selected = new Set(objects);
-    return objects.filter(object => {
+    const roots = objects.filter(object => {
       for(let node=object.parent;node;node=node.parent) if(selected.has(node)) return false;
       return true;
     });
+    selectedRoots = { selection, selected: editor.selected, roots };
+    queueMicrotask(() => { selectedRoots = null; });
+    return roots.slice();
   }
   function visibleContext() {
     return {
@@ -581,6 +617,7 @@ export async function createThreeEditor(
       layerVisibility.clear();
       for (const [id, visible] of context.layers) layerVisibility.set(id, visible);
       updateLayerMetadata();
+      invalidateLayerTree();
     }
     scheduleSnapshot();
   };
@@ -879,6 +916,8 @@ export async function createThreeEditor(
     });
   function canExplode() {
     const targets = selectedObjects();
+    const blockKey = targets.length && editor.getCadBlockSelectionKey?.(targets[0]);
+    if (blockKey && targets.every(object => !object.userData.layerLocked && editor.getCadBlockSelectionKey?.(object) === blockKey)) return true;
     return (
       editableSelection() && targets.length === 1 && structure.canExplodeDrawingObject(targets[0])
     );
@@ -910,7 +949,14 @@ export async function createThreeEditor(
     const object = selectedObjects()[0];
     try {
       editor.setTextBoundsEditMode?.(false);
-      if (object.userData.drawType === 'drawing-group')
+      const blockKey = editor.getCadBlockSelectionKey?.(object);
+      if (blockKey) {
+        editor.execute(new commands.SetValueCommand(editor, editor.scene, 'userData', {
+          ...editor.scene.userData,
+          cadExplodedBlockPaths: [...(editor.scene.userData.cadExplodedBlockPaths || []), blockKey],
+        }));
+        editor.selectObjects(selectedObjects());
+      } else if (object.userData.drawType === 'drawing-group')
         editor.execute(new commands.GroupDrawingObjectsCommand(editor, [object], true));
       else {
         const parts = await structure.explodeDrawingText(object);
@@ -978,9 +1024,13 @@ export async function createThreeEditor(
         );
       return '';
     };
+    // Stop at the first differing value: a bulk selection otherwise computed
+    // every target's native position (two matrix inversions each) per snapshot.
     const aggregateProperty = (key: string) => {
-      const values = targets.map((target) => getPropertyValue(target, key));
-      return values.every((value) => value === values[0]) ? values[0] : '*VARIES*';
+      const first = getPropertyValue(targets[0], key);
+      for (let index = 1; index < targets.length; index++)
+        if (getPropertyValue(targets[index], key) !== first) return '*VARIES*';
+      return first;
     };
     const properties: EditorProperty[] = [
       {
@@ -1134,10 +1184,84 @@ export async function createThreeEditor(
       reason: geometry ? null : 'This entity has no editable native geometry parameters.',
     };
   }
+  // Layer toggles in one task (Show/Hide all) notify the scene once. The change
+  // carries preservePreparedSnaps: visibility never moves snap geometry.
+  let layerVisibilityPending = false;
+  function scheduleLayerVisibilityChanged() {
+    if (layerVisibilityPending) return;
+    layerVisibilityPending = true;
+    queueMicrotask(() => {
+      layerVisibilityPending = false;
+      if (!disposed)
+        editor.signals.sceneGraphChanged.dispatch({
+          type: 'SetLayerVisibility',
+          preservePreparedSnaps: true,
+        });
+    });
+  }
+  // The layer tree depends only on the scene, layer definitions and visibility;
+  // selection-only snapshots reuse it instead of re-walking every entity.
+  let layerTree: { layers: Map<string, EditorLayer>; objectCount: number } | null = null;
+  function invalidateLayerTree() {
+    layerTree = null;
+  }
   function emitSnapshot() {
     if (disposed) return;
+    if (!layerTree) layerTree = buildLayerTree();
+    const { layers } = layerTree;
+    const selectedIds = new Set<string>();
+    const selected = selection
+      .filter((object) => {
+        const id = String(object.userData.drawingEntityId || object.uuid);
+        if (!object.parent || selectedIds.has(id)) return false;
+        selectedIds.add(id);
+        return true;
+      })
+      .map<EditorSelection>((object) => ({
+        id: object.uuid,
+        name: object.name || 'Drawing object',
+        type: String(object.userData.entityType || object.userData.drawType || object.type),
+        layer: layers.get(layerId(object))?.name || 'Markup',
+        handle: String(object.userData.handle || object.userData.cadEntityId || ''),
+        visible: isVisible(object),
+      }));
+    const targets = selectedObjects();
+    const editable = editableSelection();
+    options.onSnapshot?.({
+      readOnlyDisplay: false,
+      canSaveWorkspace: Boolean(importedRoot),
+      canExplode: canExplode(),
+      canGroup:
+        editable &&
+        new Set(targets.map((object) => object.userData.drawingEntityId || object.uuid)).size > 1,
+      blockTexts: blockTexts(),
+      layers: [...layers.values()],
+      selection: selected,
+      objectCount: largeDisplay?.sourceEntities || layerTree.objectCount,
+      canUndo: editor.history.undos.length > 0,
+      canRedo: editor.history.redos.length > 0,
+      mode,
+      activeCommand: String((editor.getCadTransformPrompt?.() as {commandId?: string} | null)?.commandId || activeTransformCommand || pendingCommand || mode).toUpperCase(),
+      pendingCommand,
+      drafting: { ...drafting, snapModes: { ...drafting.snapModes } },
+      clipboardReady,
+      canRestoreVisibility: isolationStack.length > 0 || hiddenObjects.length > 0,
+      lastCommand,
+      editing: editor.drawingEditMode,
+      textInputActive,
+      commandPrompt: (editor.getCadTransformPrompt?.() as Record<string, unknown> | null) ?? null,
+      nativeGeometry: {
+        geometry: targets[0]?.userData.drawingDescriptor?.geometry || null,
+        ...(editor.getNativeGeometryCapabilities?.() || { operations: [], reason: null }),
+      },
+      properties: selectionProperties(),
+      text: textCapability(),
+    });
+  }
+  function buildLayerTree() {
     const objects = drawingObjects();
     const layers = new Map<string, EditorLayer>();
+    const definedLayers = new Set(layerDefinitions.map((layer) => layer.id));
     const treeMaps = new Map<string, Map<string, EditorLayerNode>>();
     const seenEntities = new Set<string>();
     for (const layer of layerDefinitions) {
@@ -1175,7 +1299,7 @@ export async function createThreeEditor(
       };
       if (!layerVisibility.has(id)) layer.visible ||= isVisible(object);
       const material = Array.isArray(object.material) ? object.material[0] : object.material;
-      if (!layerDefinitions.some((l) => l.id === id) && material && 'color' in material)
+      if (!definedLayers.has(id) && material && 'color' in material)
         layer.color = `#${(material.color as Three.Color).getHexString()}`;
       layers.set(id, layer);
       const entityId = String(object.userData.drawingEntityId || object.uuid);
@@ -1224,52 +1348,7 @@ export async function createThreeEditor(
         }
     };
     for (const layer of layers.values()) if (layer.children) aggregateNodes(layer.children);
-    const selectedIds = new Set<string>();
-    const selected = selection
-      .filter((object) => {
-        const id = String(object.userData.drawingEntityId || object.uuid);
-        if (!object.parent || selectedIds.has(id)) return false;
-        selectedIds.add(id);
-        return true;
-      })
-      .map<EditorSelection>((object) => ({
-        id: object.uuid,
-        name: object.name || 'Drawing object',
-        type: String(object.userData.entityType || object.userData.drawType || object.type),
-        layer: layers.get(layerId(object))?.name || 'Markup',
-        handle: String(object.userData.handle || object.userData.cadEntityId || ''),
-        visible: isVisible(object),
-      }));
-    options.onSnapshot?.({
-      readOnlyDisplay: false,
-      canSaveWorkspace: Boolean(importedRoot),
-      canExplode: canExplode(),
-      canGroup:
-        editableSelection() &&
-        new Set(selectedObjects().map((object) => object.userData.drawingEntityId || object.uuid))
-          .size > 1,
-      blockTexts: blockTexts(),
-      layers: [...layers.values()],
-      selection: selected,
-      objectCount: largeDisplay?.sourceEntities || objects.length,
-      canUndo: editor.history.undos.length > 0,
-      canRedo: editor.history.redos.length > 0,
-      mode,
-      pendingCommand,
-      drafting: { ...drafting, snapModes: { ...drafting.snapModes } },
-      clipboardReady,
-      canRestoreVisibility: isolationStack.length > 0 || hiddenObjects.length > 0,
-      lastCommand,
-      editing: editor.drawingEditMode,
-      textInputActive,
-      commandPrompt: (editor.getCadTransformPrompt?.() as Record<string, unknown> | null) ?? null,
-      nativeGeometry: {
-        geometry: selectedObjects()[0]?.userData.drawingDescriptor?.geometry || null,
-        ...(editor.getNativeGeometryCapabilities?.() || { operations: [], reason: null }),
-      },
-      properties: selectionProperties(),
-      text: textCapability(),
-    });
+    return { layers, objectCount: objects.length };
   }
   const escapeTextResize = (event: globalThis.KeyboardEvent) => {
     if (event.key !== 'Escape' || !editor.textBoundsEditMode) return;
@@ -1326,7 +1405,10 @@ export async function createThreeEditor(
     scheduleSnapshot();
   });
   subscribe('modifyPromptChanged', (value) => options.onMessage?.(String(value || 'Ready')));
-  subscribe('cadCommandChanged', scheduleSnapshot);
+  subscribe('cadCommandChanged', (value) => {
+    activeTransformCommand = String(value || '').toUpperCase();
+    scheduleSnapshot();
+  });
   subscribe('drawingEditModeChanged', scheduleSnapshot);
   subscribe('clipboardAvailabilityChanged', (value) => {
     clipboardReady = Boolean(value);
@@ -1345,10 +1427,17 @@ export async function createThreeEditor(
   });
   for (const signal of ['sceneGraphChanged', 'objectChanged', 'objectRemoved', 'objectAdded']) {
     subscribe(signal, () => {
+      invalidateObjectIndex();
+      invalidateLayerTree();
       if (signal === 'sceneGraphChanged') { syncPersistentTextLabels(); largeEdits.sync(); }
       scheduleSnapshot();
     });
   }
+  for (const signal of ['objectsChanged', 'historyChanged', 'editorCleared'])
+    subscribe(signal, () => {
+      invalidateObjectIndex();
+      invalidateLayerTree();
+    });
   const resize = new ResizeObserver(() => {
     if (!disposed) editor.signals.windowResize.dispatch();
   });
@@ -1833,35 +1922,20 @@ export async function createThreeEditor(
             if (material && 'color' in material && (material.color as Three.Color).getHex() === 0) {
               (material.color as Three.Color).setHex(0xe1e6eb);
               object.userData.cadOriginalDisplayColor = 0xe1e6eb;
+            } else if (
+              material &&
+              'color' in material &&
+              (object as Three.Mesh).isMesh &&
+              !object.userData.cadTextVector &&
+              (material.color as Three.Color).getHex() === 0xffffff
+            ) {
+              // Paper-white fills are masks on the sheet; show them as workspace, not glare.
+              (material.color as Three.Color).setHex(0x111820);
+              object.userData.cadOriginalDisplayColor = 0x111820;
             }
           });
         editor.addObject(root);
         workspace.reset();
-        if (decoded.manifest.snapData) {
-          const pointToEditor = (point: number[]) =>
-            new THREE.Vector3().fromArray(point).applyMatrix4(cadToEditor).toArray();
-          editor.setPreparedSnapData?.(root, {
-            format: 'native-snap-v1',
-            entities: decoded.manifest.snapData.entities.map((entity) => ({
-              sourceId: `${entity.sourceId}@`,
-              points: entity.points.map((point) => ({
-                ...point,
-                point: pointToEditor(point.point),
-              })),
-              segments: entity.segments.map((segment) => ({
-                start: pointToEditor(segment.start),
-                end: pointToEditor(segment.end),
-              })),
-              circles: (entity.curves || []).map((curve) => ({
-                center: pointToEditor(curve.center),
-                axisX: pointToEditor(curve.axisX),
-                axisZ: pointToEditor(curve.axisY),
-                start: curve.start,
-                sweep: curve.sweep,
-              })),
-            })),
-          });
-        }
         if (largeDisplay) focusLargeDisplay(root);
         else editor.focusTop(root);
         editor.history.clear();
@@ -2092,13 +2166,9 @@ export async function createThreeEditor(
       }
       if (command === 'ERASE') {
         const selected = largeEdits.prepare(selection.length ? selection : editor.selected ? [editor.selected] : []);
-        if (selected.length)
-          editor.execute(
-            new MultiCmdsCommand(
-              editor,
-              selected.map((object) => new RemoveObjectCommand(editor, object)),
-            ),
-          );
+        // One batched command: per-object RemoveObjectCommands cost an
+        // indexOf + splice each, quadratic when erasing thousands of siblings.
+        if (selected.length) editor.execute(new commands.RemoveObjectsCommand(editor, selected));
         editor.signals.selectionSetRequested.dispatch([]);
         return true;
       }
@@ -2277,11 +2347,13 @@ export async function createThreeEditor(
             aci: visible ? Math.abs(layer.color.aci) : -Math.abs(layer.color.aci),
           };
       }
-      for (const object of drawingObjects())
-        if (layerId(object) === id)
-          object.visible =
-            visible && (editor.scene.userData.cadNodeVisibility?.[treeKey(object)] ?? true);
-      editor.signals.sceneGraphChanged.dispatch();
+      const nodeVisibility = editor.scene.userData.cadNodeVisibility as
+        Record<string, boolean> | undefined;
+      const hasNodeVisibility = Boolean(nodeVisibility && Object.keys(nodeVisibility).length);
+      for (const object of drawingObjectIndex().byLayer.get(id) || [])
+        object.visible = visible && (!hasNodeVisibility || (nodeVisibility![treeKey(object)] ?? true));
+      invalidateLayerTree();
+      scheduleLayerVisibilityChanged();
       if (!loading) options.onDirty?.();
       scheduleSnapshot();
       if (largeDisplay)

@@ -97,7 +97,6 @@ describe('CadNativeClient direct converter contract', () => {
         json({ drawing: { id: sourceId }, uploadUrl: 'https://objects.example/upload' }, 201),
       )
       .mockResolvedValueOnce(json(source, 200))
-      .mockResolvedValueOnce(json({ ready: true }))
       .mockResolvedValueOnce(json(job('queued'), 202))
       .mockImplementationOnce(async () => {
         queueMicrotask(() =>
@@ -173,12 +172,14 @@ describe('CadNativeClient direct converter contract', () => {
       mode: 'geometry',
       targetOptions: { profile: 'diagnostic-analytic-0.1' },
     };
-    expect(fetchMock.mock.calls[2][0]).toBe('/cad-api/v1/conversions/preflight');
+    // Submission performs the server preflight; no separate round trip.
+    expect(fetchMock.mock.calls.map(([url]) => url)).not.toContain(
+      '/cad-api/v1/conversions/preflight',
+    );
+    expect(fetchMock.mock.calls[2][0]).toBe('/cad-api/v1/conversions');
     expect(JSON.parse(String(fetchMock.mock.calls[2][1]?.body))).toEqual(request);
-    expect(fetchMock.mock.calls[3][0]).toBe('/cad-api/v1/conversions');
-    expect(JSON.parse(String(fetchMock.mock.calls[3][1]?.body))).toEqual(request);
-    expect(fetchMock.mock.calls[4][0]).toBe(`/cad-api/v1/jobs/${jobId}`);
-    expect(fetchMock.mock.calls[7][0]).toBe(`/cad-api/v1/jobs/${jobId}/artifacts/view.cadview`);
+    expect(fetchMock.mock.calls[3][0]).toBe(`/cad-api/v1/jobs/${jobId}`);
+    expect(fetchMock.mock.calls[6][0]).toBe(`/cad-api/v1/jobs/${jobId}/artifacts/view.cadview`);
     expect(
       progress.mock.calls
         .map(([value]) => value.stage)
@@ -214,7 +215,6 @@ describe('CadNativeClient direct converter contract', () => {
     const fetchMock = vi
       .fn<typeof fetch>()
       .mockResolvedValueOnce(json(snapshotSource, 201))
-      .mockResolvedValueOnce(json({ ready: true }))
       .mockResolvedValueOnce(json(exportedJob, 202))
       .mockResolvedValueOnce(json({ ...report, formatForm: 'THREEJSVIEW', formatTo: 'DXF' }));
     vi.stubGlobal('fetch', fetchMock);
@@ -222,7 +222,7 @@ describe('CadNativeClient direct converter contract', () => {
     const uploaded = await client.uploadDocument(snapshot, 'THREEJSVIEW');
     await client.convertSource(uploaded, 'DXF');
     expect(fetchMock.mock.calls[0][0]).toBe('/cad-api/v1/documents?formatForm=THREEJSVIEW');
-    expect(JSON.parse(String(fetchMock.mock.calls[2][1]?.body))).toEqual({
+    expect(JSON.parse(String(fetchMock.mock.calls[1][1]?.body))).toEqual({
       sourceVersionId: sourceId,
       formatForm: 'THREEJSVIEW',
       formatTo: 'DXF',
@@ -289,6 +289,16 @@ describe('CadNativeClient direct converter contract', () => {
       code: 'ARTIFACT_NOT_FOUND',
     });
     await expect(client.waitForJob('../other')).rejects.toMatchObject({ code: 'INVALID_JOB_ID' });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('shares one in-flight job snapshot between concurrent waiters', async () => {
+    const fetchMock = vi.fn<typeof fetch>().mockImplementation(async () => json(job('succeeded')));
+    vi.stubGlobal('fetch', fetchMock);
+    const client = new CadNativeClient('/cad-api');
+    const [a, b] = await Promise.all([client.waitForJob(jobId), client.waitForJob(jobId)]);
+    expect(a.status).toBe('succeeded');
+    expect(b).not.toBe(a);
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 

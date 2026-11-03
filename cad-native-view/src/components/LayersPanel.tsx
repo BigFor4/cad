@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { useTranslation } from '../i18n';
 import type { EditorLayerNode, EditorSnapshot, ThreeEditorHandle } from '../types/editor';
 import { Icon } from './Icon';
@@ -114,6 +114,12 @@ export function LayersPanel({
       .includes(query.toLocaleLowerCase(i18n.resolvedLanguage)),
   );
   const visibleCount = snapshot.layers.filter((layer) => layer.visible).length;
+  // One pass over the selection instead of scanning it once per layer row
+  // (layers × selected objects on every snapshot of a bulk selection).
+  const selectedLayers = useMemo(
+    () => new Set(snapshot.selection.map((object) => object.layer)),
+    [snapshot.selection],
+  );
 
   return (
     <aside className="layers-panel side-panel" aria-label={t('common.layers')} style={{ width }}>
@@ -185,9 +191,7 @@ export function LayersPanel({
             <div key={layer.id}>
               <div
                 className={`layer-row ${layer.visible ? '' : 'is-hidden'} ${
-                  snapshot.selection.some((object) => object.layer === layer.name)
-                    ? 'is-selected'
-                    : ''
+                  selectedLayers.has(layer.name) ? 'is-selected' : ''
                 }`}
                 key={layer.id}
               >

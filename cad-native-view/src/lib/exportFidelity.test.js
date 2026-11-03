@@ -14,6 +14,15 @@ describe('CAD export and selection fidelity',()=>{
   expect(result.entities[0].matrix).toEqual(source.matrix);expect(result.entities[0].textStyle.fontName).toBe('times.ttf');
   root.position.set(5,6,0);const moved=captureSnapshot(root,THREE).entities[0];expect(moved.matrix[3]).toBe(105);expect(moved.matrix[7]).toBe(206);
  });
+ it('keeps source lineweight on recolour and exports white editor ink as ACI 7',()=>{
+  const root=new THREE.Group(),style={aci:256,resolvedAci:12,lineweightCode:9,resolvedLineweightMm:.35,resolvedLinetypeHandle:'2A'};
+  const line=(color)=>{const object=new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(),new THREE.Vector3(1,0,0)]),new THREE.LineBasicMaterial({color}));object.userData={cadLayerId:'L',cadOriginalDisplayColor:0xcc0000,cadOriginalStyle:style,cadSourceColor:'#cc0000'};root.add(object);return object;};
+  line(0xcc0000);line(0x00ff00);line(0xffffff);
+  const styles=captureSnapshot(root,THREE).objects.map(o=>o.style);
+  expect(styles[0]).toBe(style);
+  expect(styles[1]).toEqual({lineweightCode:9,resolvedLineweightMm:.35,resolvedLinetypeHandle:'2A',rgb:0x00ff00});
+  expect(styles[2]).toMatchObject({aci:7,resolvedAci:7,lineweightCode:9});expect(styles[2].rgb).toBeUndefined();
+ });
  it('shows three arc grips and five circle grips, deduplicated and cached',()=>{
   const source=new THREE.Object3D();source.userData.entityType='ARC';
   const candidates=['center','endpoint','midpoint','endpoint','quadrant'].map((type,i)=>({sourceObject:source,type,point:new THREE.Vector3(i,0,0)}));

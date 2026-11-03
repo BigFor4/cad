@@ -109,6 +109,7 @@ export interface EditorSnapshot {
   canUndo: boolean;
   canRedo: boolean;
   mode: string;
+  activeCommand?: string;
   pendingCommand: string;
   drafting: EditorDraftingSettings;
   clipboardReady: boolean;

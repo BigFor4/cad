@@ -1,33 +1,60 @@
 """Offline partial SVG preview generated from native parameters and world matrices."""
 
-import colorsys
 import html
 import json
 import math
 import re
+from fractions import Fraction
 from .geometry import multiply, ocs, translate, transform, cross, normalize
 from .text_layout import layout
+
+PAPER,MODEL=0xffffff,0x212830  # plot sheet; AutoCAD default 2D model background 33,40,48
 
 
 def number(v):
     return format(v,'.15g')
 
 
+def _aci_palette():
+    """AutoCAD Color Index RGB: 24 hues x (1,.8,.6,.5,.3) value, odd shades half saturation,
+    channels truncated (ACI 12=204,0,0; 82=51,204,0; 136=0,127,127); 250-255 gray ramp."""
+    table=[None,0xff0000,0xffff00,0x00ff00,0x00ffff,0x0000ff,0xff00ff,0xffffff,0x808080,0xc0c0c0]
+    for aci in range(10,250):
+        hue,shade=divmod(aci-10,10);sector,step=divmod(hue,4)
+        high=Fraction(255*(10,10,8,8,6,6,5,5,3,3)[shade],10);low=high/2 if shade%2 else Fraction(0)
+        rise,fall=low+(high-low)*Fraction(step,4),low+(high-low)*Fraction(4-step,4)
+        r,g,b=((high,rise,low),(fall,high,low),(low,high,rise),(low,fall,high),(rise,low,high),(high,low,fall))[sector]
+        table.append(int(r)<<16|int(g)<<8|int(b))
+    return tuple(table+[v*0x10101 for v in (51,91,132,173,214,255)])
+ACI=_aci_palette()
+
+
+def background(paper=False):
+    return PAPER if paper else MODEL
+
+
+def rgb(style,paper=False):
+    """Plotted 24-bit colour. ACI 7 and unresolved ByBlock/ByLayer are foreground ink: black on
+    the paper sheet, white on the model background. On paper an index colour identical to the
+    sheet (ACI 255) is ink too, as plot pen tables map it; explicit true colour is never
+    altered, so white masks and white artwork stay white."""
+    value=style.get('resolvedRgb',style.get('rgb'))
+    if value is not None:
+        return int(value)&0xFFFFFF
+    aci=style.get('resolvedAci',style.get('aci',7))
+    aci=abs(int(aci)) if type(aci) in (int,float) and math.isfinite(aci) else 7
+    if aci==7 or not 0<aci<256 or paper and ACI[aci]==PAPER:
+        return 0 if paper else 0xffffff
+    return ACI[aci]
+
+
+def ink(value,paper=False):
+    """Inline MTEXT colours arrive as RGB with ACI 7/255 already expanded to white."""
+    return (0 if paper else 0xffffff) if value==0xffffff else value
+
+
 def color(style,paper=False):
-    rgb = style.get('resolvedRgb',style.get('rgb'))
-    if rgb is not None:
-        return f'#{rgb & 0xFFFFFF:06x}'
-    aci = style.get('resolvedAci',style.get('aci',7))
-    if paper and aci==7:return '#000000'
-    basic = ['#ffffff','#ff0000','#ffff00','#00ff00','#00ffff','#0000ff','#ff00ff','#ffffff','#808080','#c0c0c0']
-    if 0<=aci<10:
-        return basic[aci]
-    if 10<=aci<250:
-        hue, shade = divmod(aci-10,10)
-        value = [1.,1.,0.65,0.65,0.5,0.5,0.3,0.3,0.15,0.15][shade]
-        values = colorsys.hsv_to_rgb(hue/24,0.5 if shade%2 else 1.,value)
-        return '#'+''.join(f'{round(c*255):02x}' for c in values)
-    return '#c0c0c0'
+    return f'#{rgb(style,paper):06x}'
 
 
 def plain_text(text):
@@ -187,7 +214,7 @@ def preview(report, destination, paper=False, tolerance=1.):
     margin=max(xmax-xmin,ymax-ymin,1.)*.02
     box=[xmin-margin,-ymax-margin,max(xmax-xmin,1.)+2*margin,max(ymax-ymin,1.)+2*margin]
     metadata={'sourceSha256':report['source']['sha256'],'engineBuild':report['engineBuild'],'complete':False,'autocadComparisonVerified':False,'omittedVisibleOccurrences':omitted,'textIssues':text_issues,'limitations':report['limitations']}
-    background='#ffffff' if paper else '#1e1e1e'
-    document=f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="{" ".join(number(v) for v in box)}" width="1600" height="1000"><title>Partial CAD preview — independent parity not verified</title><metadata>{html.escape(json.dumps(metadata))}</metadata><rect x="{number(box[0])}" y="{number(box[1])}" width="{number(box[2])}" height="{number(box[3])}" fill="{background}"/><g transform="scale(1,-1)">'+''.join(fragments)+'</g></svg>'
+    backdrop=f'#{background(paper):06x}'
+    document=f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="{" ".join(number(v) for v in box)}" width="1600" height="1000"><title>Partial CAD preview — independent parity not verified</title><metadata>{html.escape(json.dumps(metadata))}</metadata><rect x="{number(box[0])}" y="{number(box[1])}" width="{number(box[2])}" height="{number(box[3])}" fill="{backdrop}"/><g transform="scale(1,-1)">'+''.join(fragments)+'</g></svg>'
     destination.write_text(document,encoding='utf-8')
     return {'renderedShapes':len(fragments),'omittedVisibleOccurrences':omitted,'textIssues':text_issues,'complete':False,'viewBox':box}

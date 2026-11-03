@@ -125,6 +125,16 @@ export function getDxfTextStyle( family ) {
 export function resolveDrawingFontStyle(value) {
  const file=String(value || '').split(/[\\/]/).pop().replace(/^['"]|['"]$/g,'').trim()
  const aliases={ 'arial.ttf':['Arial','normal','normal'],'arialbd.ttf':['Arial','bold','normal'],'ariali.ttf':['Arial','normal','italic'],'arialbi.ttf':['Arial','bold','italic'],'times.ttf':['Times New Roman','normal','normal'],'cour.ttf':['Courier New','normal','normal'] }
+ Object.assign(aliases,{
+  'timesbd.ttf':['Times New Roman','bold','normal'],'timesi.ttf':['Times New Roman','normal','italic'],'timesbi.ttf':['Times New Roman','bold','italic'],
+  'courbd.ttf':['Courier New','bold','normal'],'couri.ttf':['Courier New','normal','italic'],'courbi.ttf':['Courier New','bold','italic'],
+  'arialn.ttf':['Noto Sans','normal','normal'],'arialnb.ttf':['Noto Sans','bold','normal'],'arialni.ttf':['Noto Sans','normal','italic'],'arialnbi.ttf':['Noto Sans','bold','italic'],
+  'tahoma.ttf':['Noto Sans','normal','normal'],'tahomabd.ttf':['Noto Sans','bold','normal'],
+  'segoeui.ttf':['Noto Sans','normal','normal'],'segoeuib.ttf':['Noto Sans','bold','normal'],'segoeuii.ttf':['Noto Sans','normal','italic'],'segoeuiz.ttf':['Noto Sans','bold','italic'],
+  'cambria.ttf':['Times New Roman','normal','normal'],'cambriab.ttf':['Times New Roman','bold','normal'],'cambriai.ttf':['Times New Roman','normal','italic'],'cambriaz.ttf':['Times New Roman','bold','italic']
+ });
+ const named={'arial narrow':'arialn.ttf','arial narrow bold':'arialnb.ttf','tahoma':'tahoma.ttf','tahoma bold':'tahomabd.ttf','cambria':'cambria.ttf','cambria bold':'cambriab.ttf','segoe ui':'segoeui.ttf'};
+ const alias=named[file.toLowerCase()];if(alias){const [fontFamily,fontWeight,fontStyle]=aliases[alias];return {fontFamily,fontWeight,fontStyle};}
  if(aliases[file.toLowerCase()]){const [fontFamily,fontWeight,fontStyle]=aliases[file.toLowerCase()];return {fontFamily,fontWeight,fontStyle}}
  const plain=file.replace(/\.(ttf|otf)$/i,''),compact=text=>text.toLowerCase().replace(/[^a-z0-9]/g,'')
  const exact=TEXT_FONT_FAMILIES.find(family=>family.toLowerCase()===plain.toLowerCase())

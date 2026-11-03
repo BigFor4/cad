@@ -150,7 +150,10 @@ class Store:
             deadline = time.monotonic()+self.timeout
             failure = None
             while child.poll() is None:
-                if self.stopping.wait(0.25) or time.monotonic() > deadline:
+                try:child.wait(.25)
+                except subprocess.TimeoutExpired:pass
+                if child.poll() is not None:break
+                if self.stopping.is_set() or time.monotonic() > deadline:
                     failure = 'SERVICE_STOPPED' if self.stopping.is_set() else 'JOB_TIMEOUT'
                     child.kill()
                     child.wait()

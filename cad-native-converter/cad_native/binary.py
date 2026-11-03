@@ -15,6 +15,9 @@ def unpack(fmt, data, offset=0):
     return struct.unpack_from(fmt, data, offset)
 
 
+_DOUBLE = struct.Struct('<d').unpack
+
+
 class Bits:
     def __init__(self, data, position=0, end=None):
         self.data = data
@@ -24,26 +27,30 @@ class Bits:
             raise DwgError("Invalid bit stream bounds")
 
     def read(self, count):
-        if count < 0 or self.position + count > self.end:
-            raise DwgError(f"Bit read outside stream at {self.position}, length {count}, end {self.end}")
-        result = 0
-        while count:
-            byte, bit = divmod(self.position, 8)
-            take = min(count, 8 - bit)
-            result = (result << take) | ((self.data[byte] >> (8 - bit - take)) & ((1 << take) - 1))
-            self.position += take
-            count -= take
-        return result
+        position = self.position
+        end = position + count
+        if count < 0 or end > self.end:
+            raise DwgError(f"Bit read outside stream at {position}, length {count}, end {self.end}")
+        self.position = end
+        # MSB-first bits of the covering bytes; most reads stay inside one byte.
+        first = position >> 3
+        shift = ((first + 1) << 3) - end
+        if shift >= 0 and count:
+            return (self.data[first] >> shift) & ((1 << count) - 1)
+        last = (end + 7) >> 3
+        return (int.from_bytes(self.data[first:last], 'big') >> ((last << 3) - end)) & ((1 << count) - 1)
 
     def raw(self, count):
         # A native double/string is a contiguous bit span, even when it starts
         # between bytes. Read it in one bounded operation rather than calling
         # the Python bit reader once for every byte of every entity.
-        end = self.position + count * 8
+        position = self.position
+        end = position + count * 8
         if count < 0 or end > self.end:
-            raise DwgError(f"Bit read outside stream at {self.position}, length {count * 8}, end {self.end}")
+            raise DwgError(f"Bit read outside stream at {position}, length {count * 8}, end {self.end}")
         if not count:return b''
-        first, shift = divmod(self.position, 8)
+        first = position >> 3
+        shift = position & 7
         if not shift:
             result = self.data[first:first + count]
         else:
@@ -53,7 +60,15 @@ class Bits:
         return result
 
     def u8(self):
-        return self.read(8)
+        position = self.position
+        if position + 8 > self.end:
+            raise DwgError(f"Bit read outside stream at {position}, length 8, end {self.end}")
+        self.position = position + 8
+        first = position >> 3
+        shift = position & 7
+        if not shift:
+            return self.data[first]
+        return (((self.data[first] << 8) | self.data[first + 1]) >> (8 - shift)) & 255
 
     def u16(self):
         return int.from_bytes(self.raw(2), 'little')
@@ -62,7 +77,7 @@ class Bits:
         return int.from_bytes(self.raw(4), 'little')
 
     def double(self):
-        value = struct.unpack('<d', self.raw(8))[0]
+        value = _DOUBLE(self.raw(8))[0]
         if not math.isfinite(value):
             raise DwgError("Non-finite geometry number")
         return value
@@ -286,9 +301,13 @@ def encode_dwg_object(type_code,handle,fields,strings=None,handle_stream=None):
     prefix.handle(handle,code=0)
     prefix.append_bits(fields.getvalue(),fields.position)
     if strings is not None and strings.position:
-        if strings.position>32767:raise DwgError('DWG object string stream exceeds initial writer limit')
-        prefix.append_bits(strings.getvalue(),strings.position)
-        prefix.raw(struct.pack('<H',strings.position));prefix.write(1,1)
+        size=strings.position
+        if size>=1<<30:raise DwgError('DWG object string stream exceeds writer limit')
+        prefix.append_bits(strings.getvalue(),size)
+        # Sizes from 32768 bits use a high word before the flagged low word.
+        if size>32767:prefix.raw(struct.pack('<H',size>>15));prefix.raw(struct.pack('<H',(size&32767)|32768))
+        else:prefix.raw(struct.pack('<H',size))
+        prefix.write(1,1)
     else:
         prefix.write(0,1)
     refs=handle_stream or BitWriter()

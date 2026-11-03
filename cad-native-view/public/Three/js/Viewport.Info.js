@@ -19,11 +19,18 @@ function ViewportInfo( editor ) {
 	const verticesText = new UIText( '0' ).setTextAlign( 'right' ).setWidth( '60px' ).setMarginRight( '6px' );
 	const trianglesText = new UIText( '0' ).setTextAlign( 'right' ).setWidth( '60px' ).setMarginRight( '6px' );
 	const frametimeText = new UIText( '0' ).setTextAlign( 'right' ).setWidth( '60px' ).setMarginRight( '6px' );
+	const frameCpuText = new UIText( '0' ).setTextAlign( 'right' ).setWidth( '60px' ).setMarginRight( '6px' );
+	const overlayText = new UIText( '0' ).setTextAlign( 'right' ).setWidth( '60px' ).setMarginRight( '6px' );
+	const snapText = new UIText( '0' ).setTextAlign( 'right' ).setWidth( '60px' ).setMarginRight( '6px' );
 
 	container.add( objectsText, new UIText( strings.getKey( 'viewport/info/objects' ) ), new UIBreak() );
 	container.add( verticesText, new UIText( strings.getKey( 'viewport/info/vertices' ) ), new UIBreak() );
 	container.add( trianglesText, new UIText( strings.getKey( 'viewport/info/triangles' ) ), new UIBreak() );
 	container.add( frametimeText, new UIText( strings.getKey( 'viewport/info/rendertime' ) ), new UIBreak() );
+	container.add( frameCpuText, new UIText( 'CPU frame' ), new UIBreak() );
+	container.add( overlayText, new UIText( 'overlays' ), new UIBreak() );
+	container.add( snapText, new UIText( 'OSNAP' ), new UIBreak() );
+	container.dom.title = 'CPU timings in milliseconds. Render time measures draw submission, not GPU execution. Overlays include selection and grip updates; OSNAP measures the latest pointer query.';
 
 	signals.objectAdded.add( scheduleUpdate );
 	signals.objectRemoved.add( scheduleUpdate );
@@ -83,9 +90,12 @@ function ViewportInfo( editor ) {
 
 	}
 
-	function updateFrametime( frametime ) {
+	function updateFrametime( frametime, timing = {} ) {
 
-		frametimeText.setValue( Number( frametime ).toFixed( 2 ) );
+		frametimeText.setValue( Number( frametime ).toFixed( 2 ) + ' ms' );
+		frameCpuText.setValue( Number( timing.frameMs || frametime ).toFixed( 2 ) + ' ms' );
+		overlayText.setValue( Number( timing.overlayMs || 0 ).toFixed( 2 ) + ' ms' );
+		snapText.setValue( Number( editor.lastSnapQueryMs || 0 ).toFixed( 2 ) + ' ms' );
 
 	}
 

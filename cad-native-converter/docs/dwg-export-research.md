@@ -8,6 +8,16 @@ QA độc lập dùng Autodesk Core đi kèm DWG TrueView 2027, chỉ bên ngoà
 
 Writer ghi LINE, POINT, TEXT/MTEXT Unicode, màu/transparency, nền MTEXT, cột MTEXT, đường cong analytic ELLIPSE sau affine transform; các polyline/mesh/hatch/leader/spline được mở rộng thành hình học hiển thị và báo trong fidelity report. Database/layer/font/layout mặc định được dựng mới; không giữ nguyên block graph, XREF, custom data hoặc paper layouts nguồn. Các dạng chưa hỗ trợ phải lỗi rõ; `complete=false`, `autocadComparisonVerified=false`, strict export vẫn chặn. Autodesk không phải dependency hay fallback của converter.
 
+Cập nhật 03/11/2026 (QA bằng `LIST`/`-LAYER ?` của Autodesk Core trong TrueView 2027, so bản gốc ↔ bản export theo handle): writer mã hoá đúng màu/layer của snapshot (0 lệch trên 60.089 entity ECS); entity cấp cao nhất ECS khớp màu, layer, toạ độ, rotation, chiều cao chữ. Đã sửa:
+
+- Layer luôn ghi lineweight mã 29 (AutoCAD hiển thị `-0.010 mm`): nay ghi lineweight và cờ plot của layer nguồn (0.25/0.35/0.5 mm, Defpoints không plot).
+- Màu ByLayer bị đổi thành ACI tường minh: nay giữ `BYLAYER` khi màu đã resolve trùng màu layer hiệu lực (cả thành phần block trên layer 0); ByBlock lineweight được resolve khi tách block; layer 0 mặc định là ACI 7 thay vì true-color trắng.
+- Export bản vẽ lớn (`cad-large-edit-snapshot-v1`) luôn lỗi ở INSERT đầu tiên: INSERT/DIMENSION/TABLE được ghi bằng các thành phần đã tách; record partial/không hiển thị được bỏ qua và đếm trong report (`DWG_CONTAINER_EXPANDED`, `DWG_ENTITY_OMITTED_NO_DISPLAY`); entity tham chiếu layer không tồn tại ghi vào layer 0.
+- MTEXT dài (string stream > 32767 bit) làm hỏng export: hỗ trợ kích thước 2 word.
+- LWPOLYLINE/POLYLINE_2D dưới biến đổi đồng dạng được ghi thành LWPOLYLINE gốc (bulge, width, normal khi mirror) thay vì hàng nghìn LINE: ECS 60k → 34k record, 31 s → 14 s; 391/393 polyline khớp từng đỉnh trong AutoCAD.
+
+Còn lại: linetype nét đứt vẫn được tách thành đoạn LINE (chưa ghi bảng LTYPE), hatch tách thành SOLID/LINE, chưa kiểm AUDIT.
+
 Các lỗi tương thích đã sửa qua QA: trang nén cuối cần padding đủ 0x7400; ObjFreeSpace và RevHistory bắt buộc; LAYOUT viewport count là BL trong AC1032; DIMSTYLE_CONTROL có RC đếm handle bổ sung; class DictionaryWithDefault cần metadata version phù hợp và trailer class section 8 byte.
 
 ### Ghi chú lịch sử trước khi có scene writer

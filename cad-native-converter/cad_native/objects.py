@@ -1,7 +1,9 @@
 """Class catalogue, handle map and verified AC1032 object framing."""
 
+from array import array
 from collections import Counter
-from .binary import Bits, DwgError, crc16, modular, modular_short, string_stream, unpack
+import sys
+from .binary import Bits, CRC16_TABLE, DwgError, crc16, modular, modular_short, string_stream, unpack
 
 
 FIXED_TYPES = {
@@ -16,6 +18,23 @@ FIXED_TYPES = {
     70:'VP_ENT_HDR_CONTROL',71:'VP_ENT_HDR',72:'GROUP',73:'MLINESTYLE',74:'OLE2FRAME',75:'DUMMY',76:'LONG_TRANSACTION',77:'LWPOLYLINE',78:'HATCH',79:'XRECORD',80:'ACDBPLACEHOLDER',81:'VBA_PROJECT',82:'LAYOUT',498:'ACAD_PROXY_ENTITY',499:'ACAD_PROXY_OBJECT'
 }
 ENTITY_TYPES = set(range(1,42)) | set(range(43,48)) | {74,77,78,498}
+_CRC16_PAIRS = []
+
+
+def checksum(data, seed=0xC0C1):
+    """binary.crc16 two bytes per step: the 16-bit state is fully replaced."""
+    if len(data) < 16 or sys.byteorder != 'little':
+        return crc16(data, seed)
+    if not _CRC16_PAIRS:
+        t = CRC16_TABLE
+        _CRC16_PAIRS.extend((t[lo] >> 8) ^ t[hi ^ (t[lo] & 255)] for hi in range(256) for lo in range(256))
+    table, value, words = _CRC16_PAIRS, seed, array('H')
+    words.frombytes(data[:len(data) & ~1])
+    for word in words:
+        value = table[value ^ word]
+    if len(data) & 1:
+        value = (value >> 8) ^ CRC16_TABLE[(value ^ data[-1]) & 255]
+    return value
 
 
 def classes(container):
@@ -51,7 +70,7 @@ def handle_map(container):
         size = unpack('>H', data, cursor)[0]
         if size < 2 or size > 2040 or start + size + 2 > len(data):
             raise DwgError("Invalid handle map block size")
-        container.check(f'handle-map-{start}', crc16(data[start:start + size]), unpack('>H', data, start + size)[0])
+        container.check(f'handle-map-{start}', checksum(data[start:start + size]), unpack('>H', data, start + size)[0])
         cursor += 2
         handle, offset = 0, 0
         while cursor < start + size:
@@ -77,7 +96,7 @@ class ObjectFrame:
         end = cursor + size
         if size < 3 or end + 2 > len(data) or handle_bits > size * 8:
             raise DwgError("Invalid object framing")
-        if verify_crc and crc16(data[offset:end]) != unpack('<H', data, end)[0]:
+        if verify_crc and checksum(memoryview(data)[offset:end]) != unpack('<H', data, end)[0]:
             raise DwgError(f"Object CRC mismatch: {expected_handle:X}")
         self.data = data[cursor:end]
         self.bits = Bits(self.data)
