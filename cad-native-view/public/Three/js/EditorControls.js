@@ -90,6 +90,18 @@ class EditorControls extends THREE.EventDispatcher {
 		// events
 
 		var changeEvent = { type: 'change' };
+		// start/end bracket one pan/orbit/touch gesture so the viewport can pause snaps.
+		var navigating = false;
+		function startNavigation() {
+			if ( navigating ) return;
+			navigating = true;
+			scope.dispatchEvent( { type: 'start' } );
+		}
+		function endNavigation() {
+			if ( ! navigating ) return;
+			navigating = false;
+			scope.dispatchEvent( { type: 'end' } );
+		}
 
 		this.focus = function ( target ) {
 
@@ -284,6 +296,7 @@ class EditorControls extends THREE.EventDispatcher {
 
 				case 0:
 
+					endNavigation();
 					domElement.releasePointerCapture( event.pointerId );
 
 					domElement.ownerDocument.removeEventListener( 'pointermove', onPointerMove );
@@ -310,6 +323,7 @@ class EditorControls extends THREE.EventDispatcher {
 		function onMouseDown( event ) {
 
 			state = event.button === 1 ? ( scope.enableRotate && event.shiftKey ? STATE.ROTATE : STATE.PAN ) : STATE.NONE;
+			if ( state !== STATE.NONE ) startNavigation();
 
 			pointerOld.set( event.clientX, event.clientY );
 
@@ -343,6 +357,7 @@ class EditorControls extends THREE.EventDispatcher {
 		function onMouseUp() {
 
 			state = STATE.NONE;
+			endNavigation();
 
 		}
 
@@ -400,6 +415,7 @@ class EditorControls extends THREE.EventDispatcher {
 
 		function onTouchStart( event ) {
 
+			startNavigation();
 			trackPointer( event );
 
 			switch ( pointers.length ) {

@@ -123,6 +123,7 @@ export function createView(decoded,THREE,{paper=false,fontFamily=family=>JSON.st
 
 const strokeKeys=new Set(['lineweightCode','resolvedLineweightMm','lineweightMm','strokeWidth','linecap','linejoin','linetypeMode','linetypeHandle','resolvedLinetypeHandle','linetypeScale']);
 function strokeStyle(style){return Object.fromEntries(Object.entries(style||{}).filter(([key])=>strokeKeys.has(key)));}
+function drawn(object){return object.odaMergedRecord?object.odaMergedRecord.visible:object.visible;}
 function inkStyle(hex){return (hex&0xffffff)===0xffffff?{aci:7,resolvedAci:7}:{rgb:hex&0xffffff};}
 export function captureSnapshot(root,THREE,{includeHidden=true}={}) {
   root.updateMatrixWorld(true);const objects=[],entities=[],layers=new Map((root.userData.cadLayers||[]).map(l=>[l.id,{...l}]));
@@ -152,9 +153,12 @@ export function captureSnapshot(root,THREE,{includeHidden=true}={}) {
       entities.push({id:object.uuid,layerId:layer,instancePath:[],matrix:transpose(wcs.multiply(object.matrixWorld).multiply(frame).toArray()),visible,style:inkStyle(parseInt((data.textColor||'#ffffff').slice(1),16)),textStyle:{fontName:data.fontFamily||'Arial'},geometry:{kind:'MTEXT',text:contents,height:height*cap,rectangleWidth:Math.max(.001,width-2*padding),attachment:horizontal+1,insertion:[0,0,0],normal:[0,0,1],xAxis:[1,0,0],rotation:0,lineSpacingStyle:1,lineSpacingFactor:(data.richText.paragraphs[0]?.lineSpacing||1.25)*3/(5*cap)},origin:'viewport-text'});
       return;
     }
-    if(object.userData?.cadDecoration||!object.geometry||(!includeHidden&&!object.visible)||object.userData?.cadRole==='helper'||object.isTransformControls)return;
+    // GPU render batches are a display cache of their hidden, still-present sources.
+    if(object.userData?.odaMergedRender||object.userData?.cadDecoration||!object.geometry||(!includeHidden&&!drawn(object))||object.userData?.cadRole==='helper'||object.isTransformControls)return;
     const layer=String(object.userData.cadLayerId||'viewport-default');if(!layers.has(layer))layers.set(layer,{id:layer,name:layer});
-    let visible=object.visible;for(let p=object.parent;p;p=p.parent)visible=visible&&p.visible;
+    let visible=drawn(object);for(let p=object.parent;p;p=p.parent)visible=visible&&p.visible;
+    // Batched sources skip per-frame matrix updates; resolve the current transform now.
+    if(object.odaMergedRecord)object.updateWorldMatrix(true,false);
     const id=object.uuid,currentColor=object.material?.color?.getHex?.()??0xffffff,explicit=object.userData.textColor||object.userData.lineColor,sourceStyle=object.userData.cadOriginalStyle;
     // A recolour changes ink only: keep the source lineweight/linetype. White editor
     // ink is the background-following ACI 7, not true-colour white that vanishes on paper.

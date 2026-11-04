@@ -451,6 +451,7 @@ export async function createThreeEditor(
     const objects: DrawingObject[] = [];
     editor.scene.traverse((node: DrawingObject) => {
       if (node.userData.cadRole === 'helper' || node.userData.cadLayerSelectionProxy) return;
+      if (node.userData.odaMergedRender) return;
       // Glyph outlines belong to one editable text entity. Listing each run
       // separately breaks layer selection and makes resize inflate the count.
       for (let parent = node.parent; parent && parent !== editor.scene; parent = parent.parent)
@@ -459,11 +460,56 @@ export async function createThreeEditor(
     });
     return objects;
   }
+  // Batched CAD sources keep visible=false; their drawn state lives in the
+  // GPU batch record. Every visibility read/write of an entity goes through these.
+  function shown(object: DrawingObject) {
+    return object.odaMergedRecord ? object.odaMergedRecord.visible : object.visible;
+  }
+  function show(object: DrawingObject, visible: boolean) {
+    if (object.odaMergedRecord) {
+      object.odaMergedRecord.setVisible(visible);
+      object.visible = false;
+    } else object.visible = visible;
+  }
   function isVisible(object: Three.Object3D) {
     for (let node: Three.Object3D | null = object; node; node = node.parent) {
-      if (!node.visible) return false;
+      if (!(node === object ? shown(node as DrawingObject) : node.visible)) return false;
     }
     return true;
+  }
+  const batchableDrawing = (object: DrawingObject) =>
+    !object.userData.cadText &&
+    !object.userData.cadTextVector &&
+    !object.userData.cadBackgroundMask &&
+    !object.userData.cadTextFrame &&
+    !object.userData.cadDisplayOnly &&
+    !object.userData.cadTileId &&
+    object.userData.cadRole !== 'helper' &&
+    // Wide lineweights draw through a child overlay that must stay visible.
+    !object.children.length &&
+    (object.parent?.userData.drawType !== 'text');
+  async function batchDrawing(root: Three.Object3D) {
+    const batches = (await loadRuntime())[14] as {
+      optimizeDrawingScene: (
+        editor: LegacyEditor,
+        layer: Three.Object3D,
+        progress: () => void,
+        options: {
+          canBatch: (object: DrawingObject) => boolean;
+          renderOrder: (object: DrawingObject, primitive: string) => number;
+        },
+      ) => Promise<void>;
+    };
+    if (disposed || importedRoot !== root) return;
+    // Thousands of entities otherwise mean thousands of draw calls per frame.
+    // Fills stay under linework, as in the plot.
+    await batches.optimizeDrawingScene(editor, root, () => {}, {
+      canBatch: batchableDrawing,
+      renderOrder: (object, primitive) => (primitive === 'line' ? 1 : object.renderOrder),
+    });
+    if (disposed || importedRoot !== root) return;
+    objectIndex = null;
+    editor.signals.sceneGraphChanged.dispatch({ snapIndexUpdate: true });
   }
   function focusLargeDisplayBounds(bounds: Three.Box3) {
     if (bounds.isEmpty()) return;
@@ -634,7 +680,7 @@ export async function createThreeEditor(
   ) {
     const before = drawingObjects().map<[DrawingObject, boolean]>((object) => [
       object,
-      object.visible,
+      shown(object),
     ]);
     const beforeContext = visibleContext();
     mutate();
@@ -642,10 +688,10 @@ export async function createThreeEditor(
     const entries = before.map(([object, visible]) => ({
       object,
       before: visible,
-      after: object.visible,
+      after: shown(object),
     }));
     before.forEach(([object, visible]) => {
-      object.visible = visible;
+      show(object, visible);
     });
     editor.restoreDrawingVisibilityContext?.(beforeContext);
     const command = new commands.SetDrawingVisibilityCommand(
@@ -1789,7 +1835,7 @@ export async function createThreeEditor(
         visible ? 'Show drawing node' : 'Hide drawing node',
         () => {
           for (const object of objects)
-            object.visible = visible && (layerVisibility.get(layerId(object)) ?? true);
+            show(object, visible && (layerVisibility.get(layerId(object)) ?? true));
         },
         state,
       );
@@ -1948,7 +1994,10 @@ export async function createThreeEditor(
         editor.addObject(root);
         workspace.reset();
         if (largeDisplay) focusLargeDisplay(root);
-        else editor.focusTop(root);
+        else {
+          editor.focusTop(root);
+          void batchDrawing(root).catch((error) => console.warn('CAD render batching skipped.', error));
+        }
         editor.history.clear();
         editor.deselect();
         selection = [];
@@ -2363,8 +2412,7 @@ export async function createThreeEditor(
       const hasNodeVisibility = Boolean(nodeVisibility && Object.keys(nodeVisibility).length);
       for (const object of drawingObjectIndex().byLayer.get(id) || []) {
         const next = visible && (!hasNodeVisibility || (nodeVisibility![treeKey(object)] ?? true));
-        if (object.odaMergedRecord) { object.odaMergedRecord.setVisible(next); object.visible = false; }
-        else object.visible = next;
+        show(object, next);
       }
       invalidateLayerTree();
       scheduleLayerVisibilityChanged();
@@ -2499,12 +2547,11 @@ export async function createThreeEditor(
           return true;
         }
         recordVisibility('Isolate drawing objects', () => {
-          isolationStack.push(drawingObjects().map((object) => [object, object.visible]));
+          isolationStack.push(drawingObjects().map((object) => [object, shown(object)]));
           if (isolationStack.length > 20) isolationStack.shift();
           const ids = new Set(targets.map(layerId));
           for (const object of drawingObjects())
-            object.visible =
-              upper === 'LAYISO' ? ids.has(layerId(object)) : targetGeometry.includes(object);
+            show(object, upper === 'LAYISO' ? ids.has(layerId(object)) : targetGeometry.includes(object));
           if (upper === 'LAYISO')
             for (const id of layerVisibility.keys()) layerVisibility.set(id, ids.has(id));
         });
@@ -2514,9 +2561,9 @@ export async function createThreeEditor(
         recordVisibility('Restore drawing visibility', () => {
           const state = upper === 'LAYUNISO' ? isolationStack.pop() : isolationStack[0];
           if (upper !== 'LAYUNISO') isolationStack = [];
-          for (const [object, visible] of state || []) object.visible = visible;
+          for (const [object, visible] of state || []) show(object, visible);
           if (upper !== 'LAYUNISO') {
-            for (const [object, visible] of hiddenObjects) object.visible = visible;
+            for (const [object, visible] of hiddenObjects) show(object, visible);
             hiddenObjects = [];
           }
           for (const id of layerVisibility.keys()) {
@@ -2524,7 +2571,7 @@ export async function createThreeEditor(
             if (objects.length)
               layerVisibility.set(
                 id,
-                objects.some((object) => object.visible),
+                objects.some((object) => shown(object)),
               );
           }
         });
@@ -2544,8 +2591,8 @@ export async function createThreeEditor(
               : targetGeometry;
           for (const object of objects) {
             if (!hiddenObjects.some(([hidden]) => hidden === object))
-              hiddenObjects.push([object, object.visible]);
-            object.visible = false;
+              hiddenObjects.push([object, shown(object)]);
+            show(object, false);
           }
           if (upper === 'LAYOFF') for (const id of ids) layerVisibility.set(id, false);
         });
@@ -2555,9 +2602,9 @@ export async function createThreeEditor(
       if (['UNHIDE', 'UNHIDEALL', 'LAYON'].includes(upper)) {
         recordVisibility('Show drawing objects', () => {
           if (upper === 'LAYON') {
-            for (const object of drawingObjects()) object.visible = true;
+            for (const object of drawingObjects()) show(object, true);
             for (const id of layerVisibility.keys()) layerVisibility.set(id, true);
-          } else for (const [object, visible] of hiddenObjects) object.visible = visible;
+          } else for (const [object, visible] of hiddenObjects) show(object, visible);
           hiddenObjects = [];
         });
         return true;
@@ -2840,7 +2887,7 @@ export async function createThreeEditor(
             return false;
           }),
         );
-        for (const object of descendants) object.visible = visible;
+        for (const object of descendants) show(object, visible);
       });
       scheduleSnapshot();
     },

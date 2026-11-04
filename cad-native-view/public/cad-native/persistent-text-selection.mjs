@@ -18,7 +18,9 @@ export function attachTextSelection(root,manifest,THREE){
   const ids=batch.userData.cadLabelIds;
   for(let i=0;i<ids.length;i++){let list=members.get(ids[i]);if(!list)members.set(ids[i],list=[]);list.push([batch,i]);}
  }
- const material=new THREE.MeshBasicMaterial({transparent:true,opacity:0,depthWrite:false,side:THREE.DoubleSide});
+ // Pick-only proxies: selection reads their geometry/bounds; the renderer skips
+ // them (an opacity-0 material still cost one draw call per label ever queried).
+ const material=new THREE.MeshBasicMaterial({transparent:true,opacity:0,depthWrite:false,side:THREE.DoubleSide,visible:false});
  function proxy(id,exact=false){
   let object=proxies.get(id);const label=labels[id];
   if(!object){

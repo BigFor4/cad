@@ -1,3 +1,4 @@
+import { sparseCurvePoints } from './DrawingSparseSnap.mjs'
 import {getPolygonCentroid} from './DrawingArea.mjs'
 import { Matrix4, Vector3 } from '../build/three.module.js'
 
@@ -51,6 +52,12 @@ export function nativeGeometrySnapData (object) {
   const points=[],segments=[],add=(p,type,key)=>points.push({point:descriptorPointToWorld(object,p),type,id:`${descriptor.source.handle}:${descriptor.source.instancePath.join('/')}:${key}`})
   const segment=(a,b,i)=>{segments.push({start:descriptorPointToWorld(object,a),end:descriptorPointToWorld(object,b)});add({x:(a.x+b.x)/2,y:(a.y+b.y)/2,z:((a.z||0)+(b.z||0))/2},'midpoint',`mid:${i}`)}
   if (g.kind==='line') {add(g.start,'endpoint','start');add(g.end,'endpoint','end');segment(g.start,g.end,0)}
+  // A densely sampled straight-edged polyline keeps its real corners only.
+  if (g.kind==='polyline' && g.vertices.length>16 && !g.bulges.some(Boolean)) {
+    for(const candidate of sparseCurvePoints(g.vertices.map(p=>[p.x,p.y,p.z||0]),g.closed))add({x:candidate.point[0],y:candidate.point[1],z:candidate.point[2]},candidate.type,`sparse:${points.length}`)
+    for(let i=0;i<g.vertices.length-(g.closed?0:1);i++)segments.push({start:descriptorPointToWorld(object,g.vertices[i]),end:descriptorPointToWorld(object,g.vertices[(i+1)%g.vertices.length])})
+    return {points,segments}
+  }
   if (g.kind==='polyline') {
     g.vertices.forEach((p,i)=>add(p,'endpoint',`vertex:${i}`))
     if(g.closed&&!g.bulges.some(Boolean)){const c=getPolygonCentroid(g.vertices.map(p=>({x:p.x,z:p.y})));if(c)add({x:c.x,y:c.z,z:g.vertices[0].z},'geometricCenter','centroid')}

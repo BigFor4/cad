@@ -1,4 +1,5 @@
 import {displayedCurveSnaps} from './DrawingDisplayedCurveSnaps.mjs';
+import { sparseCurvePoints, sparseSegmentPoints } from './DrawingSparseSnap.mjs';
 import {buildSnapBoundsTree,querySnapBoundsTree} from './DrawingSnapBoundsTree.mjs';
 import { textSelectionMaterial } from './DrawingTextSelection.mjs';
 import {createDrawingSnapGripOverlay} from './DrawingSnapGripOverlay.mjs';
@@ -180,6 +181,33 @@ function Viewport( editor ) {
 	transformBaseMarker.style.cssText = 'position:absolute;width:10px;height:10px;border:1px solid #d9f7ff;pointer-events:none;z-index:9;display:none;transform:translate(-50%,-50%)';
 	container.dom.appendChild( transformBaseMarker );
 	let cameraRevision = 0, viewportRevision = 0, geometryRevision = 0, lastAcceptedPoint = null;
+	// Zoom/pan/orbit hide snap markers and grips; they return once the view settles.
+	let navigationSnapsPaused = false, navigationHeld = false, navigationSnapTimer = null;
+	const navigationSnapStyle = document.createElement( 'style' );
+	navigationSnapStyle.textContent = `#viewport.oda-navigating :is(.oda-selection-snap-grips,.oda-prepared-snap-points,.oda-osnap-target-preview,.oda-osnap-marker,.oda-snap-tracking-guide,.oda-selection-center,.oda-native-grip,.oda-text-width-grip,.oda-text-corner-grips,.oda-selection-grip-overlay,.oda-osnap-target-point) { visibility:hidden !important; pointer-events:none !important; }`;
+	container.dom.appendChild( navigationSnapStyle );
+	function pauseNavigationSnaps() {
+		if ( disposed ) return;
+		clearTimeout( navigationSnapTimer );
+		if ( ! navigationSnapsPaused ) {
+			navigationSnapsPaused = true;
+			container.dom.classList.add( 'oda-navigating' );
+			editHandleGroup.visible = false;
+			clearSnapPreview();
+			render();
+		}
+		if ( ! navigationHeld ) navigationSnapTimer = setTimeout( resumeNavigationSnaps, 180 );
+	}
+	function resumeNavigationSnaps() {
+		navigationSnapTimer = null;
+		if ( disposed || navigationHeld ) return;
+		navigationSnapsPaused = false;
+		container.dom.classList.remove( 'oda-navigating' );
+		editHandleGroup.visible = true;
+		// Reproject once against the final camera, including stationary hover.
+		refreshPointerForView();
+		render();
+	}
 	const drawingView = () => createDrawingViewContext( { camera, viewportRectCss: container.dom.getBoundingClientRect(), workPlane: drawingPlane, cameraRevision, viewportRevision } );
 	let selectionCenterAnchor = null, selectionCenterLocal = null, selectionCenterFrame = null;
 	const selectionWorldBounds = new THREE.Box3().makeEmpty();
@@ -959,11 +987,13 @@ function Viewport( editor ) {
 		}
 	}
 	function syncSelectionSnapGrips() {
+		// Grips are hidden while zooming/panning/orbiting; projecting every
+		// selected point per frame there made large selections lag the view.
+		if ( navigationSnapsPaused ) return;
 		const nativeEditGrips = drawingEditMode && editor.getNativeGeometryCapabilities?.().operations?.length;
 		const eligible = drawingMode === 'select' && ! textInput && ! nativeGeometryGrip && ! nativeEditGrips;
 		const candidates = eligible ? selectionGripCandidates(selectedSourceSnapCandidates()) : [];
 		const activeIds = new Set();
-		const occupiedPixels = new Set();
 		drawingView();
 		const rect = container.dom.getBoundingClientRect();
 		// Prepared candidates keep source-local coordinates. Project only selected
@@ -984,19 +1014,28 @@ function Viewport( editor ) {
 		const dense = candidates.length > 512;
 		selectionSnapGripOverlay.begin( rect.width, rect.height, dense );
 		const projection = new THREE.Matrix4().multiplyMatrices( camera.projectionMatrix, camera.matrixWorldInverse );
-		const point = new THREE.Vector3();
+		// Dense selections draw on a canvas; a finer cell keeps more grips visible.
+		const cell = dense ? 4 : 8, columns = Math.ceil( rect.width / cell ) + 1;
+		const occupied = new Uint8Array( columns * ( Math.ceil( rect.height / cell ) + 1 ) );
+		// One combined clip matrix per source instead of two matrix products per point.
+		const clipBySource = new Map(), e = projection.elements;
 		for ( const candidate of candidates ) {
+			let m = e;
+			if ( candidate.localPoint && candidate.sourceObject ) {
+				m = clipBySource.get( candidate.sourceObject );
+				if ( ! m ) { m = new THREE.Matrix4().multiplyMatrices( projection, candidate.sourceObject.matrixWorld ).elements; clipBySource.set( candidate.sourceObject, m ); }
+			}
+			const p = candidate.localPoint && candidate.sourceObject ? candidate.localPoint : candidate.point;
+			const x = p.x, y = p.y, z = p.z, w = m[ 3 ] * x + m[ 7 ] * y + m[ 11 ] * z + m[ 15 ];
+			const nx = ( m[ 0 ] * x + m[ 4 ] * y + m[ 8 ] * z + m[ 12 ] ) / w, ny = ( m[ 1 ] * x + m[ 5 ] * y + m[ 9 ] * z + m[ 13 ] ) / w, nz = ( m[ 2 ] * x + m[ 6 ] * y + m[ 10 ] * z + m[ 14 ] ) / w;
+			if ( ! Number.isFinite( nx + ny + nz ) || nz < -1 || nz > 1 || nx < -1 || nx > 1 || ny < -1 || ny > 1 ) continue;
+			const px = ( nx + 1 ) * rect.width / 2, py = ( 1 - ny ) * rect.height / 2;
+			const slot = Math.floor( py / cell ) * columns + Math.floor( px / cell );
+			if ( occupied[ slot ] ) continue;
+			occupied[ slot ] = 1;
+			if ( dense ) { selectionSnapGripOverlay.point( px, py, candidate.type ); continue; }
 			const id = candidate.id || `${ candidate.type }:${ candidate.point.x },${ candidate.point.y },${ candidate.point.z }`;
-			point.copy( candidate.localPoint || candidate.point );
-			if ( candidate.localPoint && candidate.sourceObject ) point.applyMatrix4( candidate.sourceObject.matrixWorld );
-			point.applyMatrix4( projection );
-			if ( ! Number.isFinite( point.x + point.y + point.z ) || point.z < -1 || point.z > 1 ) continue;
-			const projected = { x: rect.left + ( point.x + 1 ) * rect.width / 2, y: rect.top + ( 1 - point.y ) * rect.height / 2 };
-			if ( projected.x < rect.left || projected.x > rect.right || projected.y < rect.top || projected.y > rect.bottom ) continue;
-			const pixelKey = `${ Math.floor( ( projected.x - rect.left ) / 8 ) }:${ Math.floor( ( projected.y - rect.top ) / 8 ) }`;
-			if ( occupiedPixels.has( pixelKey ) ) continue;
-			occupiedPixels.add( pixelKey );
-			if ( dense ) { selectionSnapGripOverlay.point( projected.x - rect.left, projected.y - rect.top, candidate.type ); continue; }
+			const projected = { x: rect.left + px, y: rect.top + py };
 			activeIds.add( id );
 			let marker = selectionSnapGripMarkers.get( id );
 			if ( ! marker ) {
@@ -1289,6 +1328,14 @@ function Viewport( editor ) {
 	}
 
 	const localSnapRecordCache = new WeakMap();
+	function hasDeferredSnapGeometry( object ) {
+		if ( object?.userData?.deferredNativePreparation ) return true;
+		const nativeSource = object?.userData?.drawingDescriptor?.source || object?.userData?.dwgNativeSourceHandle || object?.userData?.dwgEntityType || object?.userData?.cadEntityId;
+		const count = object?.geometry?.index?.count ?? object?.geometry?.attributes?.position?.count ?? 0;
+		// A compact INSERT can hold tens of thousands of samples: never expand each into snaps.
+		return Boolean( nativeSource && count > 4096 && ! isTextDrawingObject( object ) );
+	}
+
 	function * rebuildObjectSnapPoints( scopedSources = [], buildIndexes = true ) {
 		objectSnapOverlayBySource = new Map();
 		objectSnapOverlayPoints = []; objectSnapOverlaySegments = []; objectSnapOverlayCircles = [];
@@ -1487,10 +1534,22 @@ function Viewport( editor ) {
 						}
 					}
 					if(circles.length || arcs.length){
-						for(const point of segments)addPoint(point,'endpoint');
-						addSegments(segments,true);
+						// Residual samples keep real corners only, not every tessellation vertex.
+						const raw=[];for(let i=0;i+1<segments.length;i+=2){raw.push({start:segments[i].toArray(),end:segments[i+1].toArray()});addSegment(segments[i],segments[i+1]);}
+						for(const p of sparseSegmentPoints(raw))addPoint(new THREE.Vector3(...p.point),p.type);
 						continue;
 					}
+				}
+				if ( ! object.isPoints && ( points.length > 16 || hasDeferredSnapGeometry( object ) ) ) {
+					// Dense display samples (bulge polylines, compact INSERT geometry): segments
+					// stay exact for nearest/intersection; snap points are corners and midpoints.
+					const raw=[],ring=object.isLineLoop?[...points,points[0]]:points;
+					for(let i=0;i+1<ring.length;i+=object.isLineSegments?2:1){raw.push({start:ring[i].toArray(),end:ring[i+1].toArray()});addSegment(ring[i],ring[i+1]);}
+					const sparse=object.isLineSegments?sparseSegmentPoints(raw):sparseCurvePoints(points.map(p=>p.toArray()),object.isLineLoop);
+					for(const p of sparse)addPoint(new THREE.Vector3(...p.point),p.type);
+					const insertion = object.userData?.insertionPoint;
+					if ( insertion ) addPoint( object.localToWorld( new THREE.Vector3( insertion.x || 0, insertion.y || 0, insertion.z || 0 ) ), 'insertion' );
+					continue;
 				}
 				if ( object.isLineSegments ) {
 					for ( let index = 0; index + 1 < points.length; index += 2 ) { addPoint( points[ index ], 'endpoint' ); addPoint( points[ index + 1 ], 'endpoint' ); }
@@ -5432,6 +5491,12 @@ function Viewport( editor ) {
 				if ( source.userData?.odaMergedRender ) continue;
 				if ( source.userData?.cadPersistentText || source.userData?.cadSelectionOnly ) continue;
 				for ( let index = source.children.length - 1; index >= 0; index -- ) collectStack.push( source.children[ index ] );
+				// Display tiles are batched: flag their vertices in the batch instead of
+				// adding one overlay object (one draw call) per selected entity.
+				if ( source.userData?.cadDisplayOnly && source.odaMergedRecord && isSelectionSourceVisible( source ) && setBatchHighlight( source.odaMergedRecord, true ) ) {
+					highlightedBatchRecords.add( source.odaMergedRecord );
+					continue;
+				}
 				if ( source.userData?.cadDisplayOnly && source.geometry && isSelectionSourceVisible( source ) ) {
 					const material = source.isMesh ? new THREE.MeshBasicMaterial({color:0xff7a00,transparent:true,opacity:.3,depthWrite:false,side:THREE.DoubleSide}) : new THREE.LineBasicMaterial({color:0xff7a00,depthWrite:false,toneMapped:false});
 					const overlay = source.isMesh ? new THREE.Mesh(source.geometry,material) : new THREE.LineSegments(source.geometry,material);
@@ -6551,6 +6616,11 @@ function Viewport( editor ) {
 			candidates.push( selectable );
 		} );
 		if ( gesture ) { gesture.candidates = candidates; gesture.projections ||= new Map(); }
+		// Live previews yield every frame; the released gesture is final and must
+		// finish promptly even when a heavy drawing makes each frame slow.
+		const final = Boolean( gesture ) && gesture === finalSelectionGesture;
+		const budget = final ? 40 : 5;
+		const schedule = final ? callback => setTimeout( callback, 0 ) : requestAnimationFrame;
 		return new Promise( resolve => {
 			const objects = [];
 			const seen = new Set();
@@ -6558,8 +6628,16 @@ function Viewport( editor ) {
 			const processChunk = () => {
 				if ( gesture?.cancelled || gesture && gesture.queryVersion !== queryVersion ) { resolve( [] ); return; }
 				const startedAt = performance.now();
-				while ( index < candidates.length && performance.now() - startedAt < 5 ) {
+				while ( index < candidates.length && performance.now() - startedAt < budget ) {
 					const object = candidates[ index++ ];
+					if ( object.geometry ) {
+						// Reject by cached screen bounds before resolving block membership.
+						// Any fragment that does reach the region is its own candidate.
+						let own = gesture?.projections.get( object );
+						if ( ! own ) { own = { bounds: getProjectedBounds( object ), shape: null }; gesture?.projections.set( object, own ); }
+						const b = own.bounds;
+						if ( ! b || b.maxX < minX || b.minX > maxX || b.maxY < minY || b.minY > maxY ) continue;
+					}
 					if ( ! isSelectionSourceVisible( object ) ) continue;
 					for ( const selectable of getSelectionObjects( object ) ) {
 						if ( seen.has( selectable ) ) continue;
@@ -6582,10 +6660,10 @@ function Viewport( editor ) {
 						if ( mode === 'window' ? matches.every( Boolean ) : matches.some( Boolean ) ) objects.push( ...fragments );
 					}
 				}
-				if ( index < candidates.length ) requestAnimationFrame( processChunk );
+				if ( index < candidates.length ) schedule( processChunk );
 				else resolve( objects );
 			};
-			requestAnimationFrame( processChunk );
+			schedule( processChunk );
 		} );
 	}
 
@@ -6977,6 +7055,7 @@ function Viewport( editor ) {
 	}
 
 	function onMouseDown( event ) {
+		if ( event.button === 0 && navigationSnapsPaused && ! navigationHeld ) { clearTimeout( navigationSnapTimer ); resumeNavigationSnaps(); }
 
 		// event.preventDefault();
 
@@ -7793,6 +7872,8 @@ function Viewport( editor ) {
 
 	const controls = new EditorControls( camera, container.dom );
 	controls.zoomPlane = drawingPlane;
+	controls.addEventListener( 'start', () => { navigationHeld = true; pauseNavigationSnaps(); } );
+	controls.addEventListener( 'end', () => { navigationHeld = false; pauseNavigationSnaps(); } );
 	controls.navigationMode = 'pan';
 	editor.setCameraNavigationMode = function ( mode ) {
 		if ( mode !== 'pan' && mode !== 'orbit' ) return;
@@ -8206,6 +8287,7 @@ function Viewport( editor ) {
 	signals.objectAdded.add( syncMeasureLabelsInObject );
 
 	signals.cameraChanged.add( function () {
+		pauseNavigationSnaps();
 		cameraRevision ++; snapCycleIndex = 0;
 		refreshPointerForView();
 

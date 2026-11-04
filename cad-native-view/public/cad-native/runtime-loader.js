@@ -15,6 +15,7 @@ window.__cadNativeRuntime = Promise.all([
   import('./workspace-state.mjs'),
   import('./paint-tool.mjs'),
   import('./large-edit-overlay.mjs'),
+  import('../Three/js/DrawingRenderBatches.mjs'),
 ]);
 // React reports the original rejection through its editor loading state.
 window.__cadNativeRuntime.catch(() => {});
