@@ -75,7 +75,7 @@ test('FE snaps are immediately available for move, scale and rotate without prep
   await page.evaluate(()=>{
     const engine=window.qaSnapEngine, line=window.qaSnapLine;
     line.userData.cadInstancePath=[];line.userData.cadDisplayOnly=true;line.userData.locked=true;
-    engine.signals.sceneGraphChanged.dispatch();engine.select(line);
+    engine.signals.sceneGraphChanged.dispatch();engine.selectObjects([line]);
   });
   await expect(page.locator('.oda-move-source-grip[data-snap-type="endpoint"]')).toHaveCount(2);
   await expect(page.locator('.oda-move-source-grip[data-snap-type="midpoint"]')).toHaveCount(1);

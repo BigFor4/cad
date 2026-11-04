@@ -5,14 +5,21 @@ export function tracePaintFaces(segments,point,tolerance=1e-6) {
  // Sweep bounding boxes instead of testing every pair in the drawing. Most
  // CAD edges are disjoint; a global edge-count limit rejected simple rooms.
  const cuts=segments.map(()=>[0,1]),cross=(a,b)=>a[0]*b[1]-a[1]*b[0],sub=(a,b)=>[a[0]-b[0],a[1]-b[1]];
+ const cutAtEndpoint=(p,a,b,list)=>{const dx=b[0]-a[0],dy=b[1]-a[1],length2=dx*dx+dy*dy;if(!length2)return;const t=((p[0]-a[0])*dx+(p[1]-a[1])*dy)/length2;if(t>0&&t<1&&Math.hypot(p[0]-a[0]-t*dx,p[1]-a[1]-t*dy)<=tolerance)list.push(t);};
  const bounds=segments.map(([a,b],i)=>({i,minX:Math.min(a[0],b[0]),maxX:Math.max(a[0],b[0]),minY:Math.min(a[1],b[1]),maxY:Math.max(a[1],b[1])})).sort((a,b)=>a.minX-b.minX);
  for(let left=0;left<bounds.length;left++)for(let right=left+1;right<bounds.length&&bounds[right].minX<=bounds[left].maxX+tolerance;right++){
   const first=bounds[left],second=bounds[right];if(first.maxY+tolerance<second.minY||second.maxY+tolerance<first.minY)continue;const i=first.i,j=second.i;
-  const [a,b]=segments[i],[c,d]=segments[j],r=sub(b,a),s=sub(d,c),den=cross(r,s);if(Math.abs(den)<1e-12)continue;
+  const [a,b]=segments[i],[c,d]=segments[j],r=sub(b,a),s=sub(d,c),den=cross(r,s);
+  // Tessellated curves can end just short of another edge. Split at nearby
+  // endpoints as well as exact intersections, including collinear overlaps.
+  cutAtEndpoint(a,c,d,cuts[j]);cutAtEndpoint(b,c,d,cuts[j]);cutAtEndpoint(c,a,b,cuts[i]);cutAtEndpoint(d,a,b,cuts[i]);
+  if(Math.abs(den)<1e-12)continue;
   const v=sub(c,a),t=cross(v,s)/den,u=cross(v,r)/den;if(t>1e-9&&t<1-1e-9&&u>=0&&u<=1)cuts[i].push(t);if(u>1e-9&&u<1-1e-9&&t>=0&&t<=1)cuts[j].push(u);
  }
  const nodes=[],lookup=new Map(),edges=new Set();
- const node=p=>{const x=Math.round(p[0]/tolerance),y=Math.round(p[1]/tolerance),k=x+','+y;let i=lookup.get(k);if(i===undefined){i=nodes.length;lookup.set(k,i);nodes.push({p,links:[]});}return i;};
+ const node=p=>{const x=Math.floor(p[0]/tolerance),y=Math.floor(p[1]/tolerance);let closest=-1,distance=tolerance;
+  for(let dx=-1;dx<=1;dx++)for(let dy=-1;dy<=1;dy++)for(const i of lookup.get((x+dx)+','+(y+dy))||[]){const d=Math.hypot(nodes[i].p[0]-p[0],nodes[i].p[1]-p[1]);if(d<=distance){closest=i;distance=d;}}
+  if(closest>=0)return closest;const k=x+','+y,i=nodes.length;nodes.push({p,links:[]});const bucket=lookup.get(k)||[];bucket.push(i);lookup.set(k,bucket);return i;};
  segments.forEach(([a,b],i)=>{const ts=[...new Set(cuts[i])].sort((a,b)=>a-b);for(let k=1;k<ts.length;k++){const pair=[ts[k-1],ts[k]].map(t=>node([a[0]+(b[0]-a[0])*t,a[1]+(b[1]-a[1])*t]));const [u,v]=pair;if(u===v)continue;const key=Math.min(u,v)+':'+Math.max(u,v);if(edges.has(key))continue;edges.add(key);nodes[u].links.push(v);nodes[v].links.push(u);}});
  // A dangling wire or a bridge between two islands is not a region boundary.
  // Remove graph bridges before walking faces; otherwise the face ring walks
@@ -26,14 +33,18 @@ export function tracePaintFaces(segments,point,tolerance=1e-6) {
   }
  }
  for(let u=0;u<nodes.length;u++)nodes[u].links=nodes[u].links.filter(v=>!bridges.has(Math.min(u,v)+':'+Math.max(u,v)));
+ // Only disconnected contours can be islands. A neighbouring cell can start
+ // on the outline (where point-in-polygon is ambiguous), but is never a hole.
+ const components=new Int32Array(nodes.length).fill(-1);let component=0;
+ for(let start=0;start<nodes.length;start++)if(components[start]<0){const stack=[start];components[start]=component;while(stack.length){const u=stack.pop();for(const v of nodes[u].links)if(components[v]<0){components[v]=component;stack.push(v);}}component++;}
  for(const n of nodes)n.links.sort((a,b)=>Math.atan2(nodes[a].p[1]-n.p[1],nodes[a].p[0]-n.p[0])-Math.atan2(nodes[b].p[1]-n.p[1],nodes[b].p[0]-n.p[0]));
  const visited=new Set(),faces=[];
  for(let start=0;start<nodes.length;start++)for(const next of nodes[start].links){if(visited.has(start+':'+next))continue;let u=start,v=next,ring=[],closed=false;for(let step=0;step<edges.size*2+1;step++){const key=u+':'+v;if(visited.has(key)){closed=u===start&&v===next;break;}visited.add(key);ring.push(nodes[u].p);const links=nodes[v].links,w=links[(links.indexOf(u)+links.length-1)%links.length];u=v;v=w;}
-  const area=ring.reduce((sum,a,i)=>{const b=ring[(i+1)%ring.length];return sum+cross(a,b)},0)/2;if(closed&&area>tolerance*tolerance)faces.push({ring,area});
+  const area=ring.reduce((sum,a,i)=>{const b=ring[(i+1)%ring.length];return sum+cross(a,b)},0)/2;if(closed&&area>tolerance*tolerance)faces.push({ring,area,component:components[start]});
  }
  const inside=(p,ring)=>{let hit=false;for(let i=0,j=ring.length-1;i<ring.length;j=i++){const a=ring[i],b=ring[j];if((a[1]>p[1])!==(b[1]>p[1])&&p[0]<(b[0]-a[0])*(p[1]-a[1])/(b[1]-a[1])+a[0])hit=!hit;}return hit;};
  const outer=faces.filter(f=>inside(point,f.ring)).sort((a,b)=>a.area-b.area)[0];if(!outer)return null;
- const holes=faces.filter(f=>f!==outer&&f.area<outer.area&&inside(f.ring[0],outer.ring)&&!inside(point,f.ring));
+ const holes=faces.filter(f=>f.component!==outer.component&&f.area<outer.area&&inside(f.ring[0],outer.ring)&&!inside(point,f.ring));
  // Adjacent enclosed cells (e.g. the wedges inside a circle) form one
  // island. Earcut holes must not share edges with one another.
  const islandEdges=new Map(),key=p=>`${Math.round(p[0]/tolerance)},${Math.round(p[1]/tolerance)}`;
@@ -70,7 +81,7 @@ export function findPaintRegion(segments,point,unit,maximum){
 
 export function createPaintTool(editor,THREE,commands,viewport,onMessage) {
  let active=false,color='#ffffff',opacity=1,preview=null,previewTimer=null,previewRegion=null,busy=false,worker=null,jobId=0,previewVersion=0;const pending=new Map(),regions=[];const meshBoundaries=new WeakMap();const ray=new THREE.Raycaster(),plane=new THREE.Plane(new THREE.Vector3(0,1,0),0),cursor=document.createElement('div');
- cursor.className='cad-paint-cursor';cursor.style.cssText='display:none;position:absolute;z-index:1200;pointer-events:none;align-items:center;gap:8px;white-space:nowrap';
+ cursor.className='cad-paint-cursor';cursor.style.cssText='display:none;position:absolute;z-index:1200;pointer-events:none;align-items:center;gap:8px;white-space:nowrap;transform:translate(-12px,-50%)';
  cursor.innerHTML='<i style="display:block;width:24px;height:24px;background:#fff;filter:drop-shadow(0 1px 1px #000);mask:url(/cad-native/paint-icon.svg) center/contain no-repeat"></i><span style="background:#1b232d;color:#fff;padding:4px 7px;border:1px solid #435163;border-radius:4px;font:11px sans-serif">Fill region</span>';
  viewport.append(cursor);
  function visible(o){for(let p=o;p&&p!==editor.scene;p=p.parent)if(!p.visible)return false;return true;}
@@ -127,7 +138,7 @@ export function createPaintTool(editor,THREE,commands,viewport,onMessage) {
   if(!region)return;const positions=triangulatePaintRegion(region,THREE);
   preview=new THREE.Mesh(new THREE.BufferGeometry().setAttribute('position',new THREE.Float32BufferAttribute(positions,3)),new THREE.MeshBasicMaterial({color,opacity:.28,transparent:true,side:THREE.DoubleSide,depthWrite:false}));preview.renderOrder=-19;preview.userData={cadRole:'helper',cadPaintPreview:true};preview.raycast=()=>{};editor.scene.add(preview);previewRegion=region;editor.requestDrawingRender?.();
  }
- function move(e){if(!active||e.target.tagName!=='CANVAS')return;e.stopImmediatePropagation();e.target.style.cursor='none';const rect=viewport.getBoundingClientRect();cursor.style.display='flex';cursor.style.left=(e.clientX-rect.left+9)+'px';cursor.style.top=(e.clientY-rect.top+7)+'px';cursor.style.color=color;const ctx=context(e),hit=ctx&&target(candidates());cursor.querySelector('span').textContent=hit?'Change object color':'Fill connected region';clearPreview();const version=previewVersion;if(ctx&&!hit&&!busy&&!pending.size)previewTimer=setTimeout(async()=>{try{const region=await findRegion(candidates(),ctx);if(active&&!busy&&version===previewVersion)showPreview(region);}catch{cursor.querySelector('span').textContent='No closed region preview';}},180);}
+ function move(e){if(!active||e.target.tagName!=='CANVAS')return;e.stopImmediatePropagation();e.target.style.cursor='none';const rect=viewport.getBoundingClientRect();cursor.style.display='flex';cursor.style.left=(e.clientX-rect.left)+'px';cursor.style.top=(e.clientY-rect.top)+'px';cursor.style.color=color;const ctx=context(e),hit=ctx&&target(candidates());cursor.querySelector('span').textContent=hit?'Change object color':'Fill connected region';clearPreview();const version=previewVersion;if(ctx&&!hit&&!busy)previewTimer=setTimeout(async()=>{try{const region=await findRegion(candidates(),ctx);if(active&&!busy&&version===previewVersion)showPreview(region);}catch{if(version===previewVersion)cursor.querySelector('span').textContent='No closed region preview';}},180);}
  function block(e){if(active&&e.target.tagName==='CANVAS'&&e.button===0){e.preventDefault();e.stopImmediatePropagation();}}
  const leave=()=>{cursor.style.display='none';clearPreview();};
  viewport.addEventListener('pointerdown',down,true);viewport.addEventListener('pointermove',move,true);viewport.addEventListener('pointerup',block,true);viewport.addEventListener('click',block,true);viewport.addEventListener('pointerleave',leave);

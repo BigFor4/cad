@@ -277,6 +277,47 @@ test('bucket previews and fills only the connected sector of an actual ECS circl
  await page.mouse.move(1400,40);await page.screenshot({path:info.outputPath('ecs-circle-sector-filled.png')});
 });
 
+test('fill follows the latest hover, stays inside a small frame and centers its icon',async({page},info)=>{
+ savedState=null;revision=0;
+ // Delay worker replies so moving while another region is in flight is covered.
+ await page.addInitScript(()=>{const NativeWorker=window.Worker;window.Worker=class extends NativeWorker{
+  set onmessage(callback){super.onmessage=event=>setTimeout(()=>callback?.call(this,event),600);}
+  get onmessage(){return super.onmessage;}
+ };});
+ const output=info.outputPath('adjacent-frames.cadview');
+ execFileSync(process.env.CAD_TEST_PYTHON||'python',['-X','utf8','-c',
+  'import json,sys;from cad_native.view import write_view;s=json.load(open(sys.argv[1]));template=next(e for e in s["entities"] if e.get("handle")=="S0");paths=[[[0,0],[100,0],[100,100],[0,100],[0,0]],[[20,20],[40,20],[40,40],[20,40],[20,20]],[[20,20],[10,20],[10,30],[20,30],[20,20]],[[24,24],[28,24],[28,28],[24,28],[24,24]]];s["entities"]=[dict(template,id=f"F{i}-{j}",handle=f"F{i}-{j}",geometry={"kind":"LINE","start":[*a,0],"end":[*b,0]}) for i,path in enumerate(paths) for j,(a,b) in enumerate(zip(path,path[1:]))];write_view(s,sys.argv[2],compressed=True)',
+  resolve('../cad-native-converter/tests/fixtures/paint-workspace.json'),output],{cwd:resolve('../cad-native-converter')});
+ await openTextFixture(page,await readFile(output));
+ const pixels=await page.evaluate(async()=>{
+  const T=(await window.__cadNativeRuntime)[0];let edge;
+  window.qaRuntime.scene.traverse(o=>{if(o.userData.handle==='F1-0')edge=o});
+  const r=document.querySelector('#viewport').getBoundingClientRect();
+  // Source geometry may be centered by the adapter. Derive from its world bounds.
+  const a=edge.geometry.attributes.position;
+  const p=new T.Vector3().fromBufferAttribute(a,0);edge.localToWorld(p);
+  const dx=new T.Vector3().setFromMatrixColumn(edge.matrixWorld,0),dy=new T.Vector3().setFromMatrixColumn(edge.matrixWorld,1);
+  const at=(x,y)=>{const v=p.clone().addScaledVector(dx,x-20).addScaledVector(dy,y-20).project(window.qaRuntime.camera);return{x:r.x+(v.x+1)*r.width/2,y:r.y+(1-v.y)*r.height/2}};
+  return {outside:at(70,70),small:at(34,34)};
+ });
+ await page.getByRole('button',{name:'Drawing color',exact:true}).click();
+ await page.getByLabel('Drawing color hex',{exact:true}).fill('#ff3333');
+ await page.getByRole('button',{name:'Apply color',exact:true}).click();
+ await page.getByRole('button',{name:'Paint / solid fill',exact:true}).click();
+ const previewBounds=()=>page.evaluate(async()=>{const T=(await window.__cadNativeRuntime)[0];let result;window.qaRuntime.scene.traverse(o=>{if(o.userData.cadPaintPreview){const box=new T.Box3().setFromObject(o);result={width:box.max.x-box.min.x,height:box.max.z-box.min.z}}});return result});
+ await page.mouse.move(pixels.outside.x,pixels.outside.y);
+ await page.waitForTimeout(300);
+ await page.mouse.move(pixels.small.x,pixels.small.y);
+ await expect.poll(previewBounds).toMatchObject({width:20,height:20});
+ const icon=await page.locator('.cad-paint-cursor i').boundingBox();
+ expect(icon.x+icon.width/2).toBeCloseTo(pixels.small.x,0);
+ expect(icon.y+icon.height/2).toBeCloseTo(pixels.small.y,0);
+ await page.screenshot({path:info.outputPath('small-frame-preview-centered.png')});
+ await page.mouse.click(pixels.small.x,pixels.small.y);
+ await expect.poll(()=>page.evaluate(()=>{let result;window.qaRuntime.scene.traverse(o=>{if(o.userData.drawType==='fill'){const p=o.geometry.attributes.position;let area=0;for(let i=0;i<p.count;i+=3)area+=Math.abs((p.getX(i+1)-p.getX(i))*(p.getZ(i+2)-p.getZ(i))-(p.getZ(i+1)-p.getZ(i))*(p.getX(i+2)-p.getX(i)))/2;result=area}});return result})).toBeCloseTo(384,2);
+ await page.mouse.move(900,44);await page.screenshot({path:info.outputPath('small-frame-filled.png')});
+});
+
 test('actual native TEXT accepts mixed fonts and color and saves its MTEXT replacement',async({page},info)=>{
  savedState=null;revision=0;
  const output=info.outputPath('native-text.cadview');execFileSync(process.env.CAD_TEST_PYTHON||'python',['-X','utf8','-c','import json,sys;from cad_native.view import write_view;write_view(json.load(open(sys.argv[1])),sys.argv[2],compressed=True)',resolve('../cad-native-converter/tests/fixtures/ecs-native-text.json'),output],{cwd:resolve('../cad-native-converter')});

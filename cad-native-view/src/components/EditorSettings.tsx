@@ -29,6 +29,7 @@ export function EditorSettings({ snapshot, editor, disabled = false }: { snapsho
     <div className="editor-settings-popover">
       <strong>{t('settings.title')}</strong>
       <fieldset disabled={disabled || !editor}>
+        <label className="settings-field settings-background-color"><span>{t('settings.backgroundColor')}</span><input type="color" aria-label={t('settings.backgroundColor')} value={settings.backgroundColor} onChange={(event) => update({backgroundColor:event.target.value})} /></label>
         <div className="drafting-toggle-grid">
           {([['grid', 'grid', 'GRID'], ['snap', 'snap', 'F3'], ['ortho', 'ortho', 'F8'], ['polar', 'polar', 'F10'], ['tracking', 'tracking', 'F11'], ['dynamicInput', 'dynamic', 'F12'], ['lengthInput', 'length', 'LEN']] as const).map(([key, label, shortcut]) => <label key={key}><input type="checkbox" checked={settings[key]} onChange={() => toggle(key)} /><span>{t(`settings.${label}`)}</span><kbd>{shortcut}</kbd></label>)}
         </div>

@@ -216,6 +216,7 @@ export const ja: TranslationDictionary = {
   'settings.polar': '極トラッキング',
   'settings.angle': '極角度',
   'settings.tolerance': 'スナップ許容値',
+  'settings.backgroundColor': '背景色',
   'settings.pan': '画面移動',
   'settings.orbit': 'オービット',
   'settings.reset': 'リセット',

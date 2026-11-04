@@ -216,6 +216,7 @@ export const ko: TranslationDictionary = {
   'settings.polar': '극좌표 추적',
   'settings.angle': '극각',
   'settings.tolerance': '스냅 허용오차',
+  'settings.backgroundColor': '배경색',
   'settings.pan': '초점 이동',
   'settings.orbit': '궤도',
   'settings.reset': '초기화',

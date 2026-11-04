@@ -212,6 +212,7 @@ export const zh: TranslationDictionary = {
   'settings.polar': '极轴追踪',
   'settings.angle': '极轴角度',
   'settings.tolerance': '捕捉容差',
+  'settings.backgroundColor': '背景颜色',
   'settings.pan': '平移',
   'settings.orbit': '动态观察',
   'settings.reset': '重置',

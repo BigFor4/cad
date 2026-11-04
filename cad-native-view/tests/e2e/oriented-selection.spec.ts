@@ -1,0 +1,62 @@
+import {test,expect} from '@playwright/test';
+import {readFile} from 'node:fs/promises';
+import {execFileSync} from 'node:child_process';
+import {resolve} from 'node:path';
+
+test.use({trace:'off'});
+test('rotated persistent text retains grips through single selection, Group, Explode and restore',async({page},info)=>{
+ const overview=info.outputPath('text-overview.cadview');
+ execFileSync(process.env.CAD_TEST_PYTHON||'python',['-X','utf8','-c',
+  'import sys,math;from cad_native.text_overview import TextOverview;t=TextOverview([0,0,0],[{"id":"text","name":"Text"}],{"format":"DWG"});a=math.radians(18);c,s=math.cos(a),math.sin(a);[(t.add({"entityId":str(i),"handle":str(i),"layerId":"text","matrix":[c,-s,0,x,s,c,0,y,0,0,1,0,0,0,0,1],"geometry":{"kind":"TEXT","text":text,"height":12,"insertion":[0,0,0]},"textStyle":{"fontName":"arial.ttf"},"style":{"rgb":16777215}})) for i,(text,x,y) in enumerate([("KOPIOKONEET",0,0),("39. 52.",110,0)])];t.write(sys.argv[1])',overview],{cwd:resolve('../cad-native-converter')});
+ const bytes=await readFile(overview);
+ const identity=[1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1];
+ const manifest={schemaVersion:'threejsview-v1',coordinates:{origin:[0,0,0],viewToWcs:identity},scene:{source:{format:'DWG'},layers:[{id:'text',name:'Text'}],entities:[]},objects:[],texts:[],fonts:[],largeDisplay:{sourceEntities:2,tiles:[],textOverlay:'text-overview.cadview'}};
+ const json=Buffer.from(JSON.stringify(manifest)),header=Buffer.alloc(12);header.write('CADVIEW1');header.writeUInt32LE(json.length,8);
+ await page.route('**/qa-oriented-root',r=>r.fulfill({body:Buffer.concat([header,json,Buffer.alloc(-json.length&3)])}));
+ await page.route('**/qa-oriented-text',r=>r.fulfill({body:bytes}));
+ const errors:string[]=[];page.on('pageerror',e=>errors.push(e.message));
+ await page.goto('/login');
+ await page.evaluate(async()=>{
+  const modules=await window.__cadNativeRuntime,add=modules[1].Editor.prototype.addObject;
+  modules[1].Editor.prototype.addObject=function(...args){window.qaOrientedEngine=this;return add.apply(this,args)};
+  const {createThreeEditor}=await import('/src/lib/threeEditor.ts');const host=document.createElement('div');host.style.cssText='position:fixed;inset:0;z-index:1000;background:#111820';document.body.append(host);
+  window.qaOrientedHandle=await createThreeEditor(host,{onSnapshot:s=>window.qaOrientedSnapshot=s});
+  await window.qaOrientedHandle.loadDrawing(await(await fetch('/qa-oriented-root')).arrayBuffer(),'Rotated text.dwg',async()=>await(await fetch('/qa-oriented-text')).arrayBuffer());
+ });
+ await expect.poll(()=>page.evaluate(()=>{let root;window.qaOrientedEngine.scene.traverse(o=>{if(o.userData.cadTextSelection)root=o});return !!root})).toBe(true);
+ const points=await page.evaluate(async()=>{
+  const T=(await window.__cadNativeRuntime)[0],e=window.qaOrientedEngine;let root;e.scene.traverse(o=>{if(o.userData.cadTextSelection)root=o});e.focusTop(root);
+  const proxies=root.userData.cadTextSelection.query({minX:0,minY:0,maxX:1,maxY:1},e.viewportCamera,true);
+  window.qaOrientedProxies=proxies.sort((a,b)=>a.userData.cadTextLabelId-b.userData.cadTextLabelId);
+  const r=document.querySelector('#viewport').getBoundingClientRect();return window.qaOrientedProxies.map(o=>{const p=o.geometry.attributes.position;const v=new T.Vector3();for(let i=0;i<3;i++)v.add(new T.Vector3().fromBufferAttribute(p,i));o.localToWorld(v.divideScalar(3));v.project(e.viewportCamera);return{x:r.left+(v.x+1)*r.width/2,y:r.top+(1-v.y)*r.height/2}});
+ });
+ await page.mouse.click(points[0].x,points[0].y);
+ await expect(page.locator('.oda-text-corner-grip')).toHaveCount(4);
+ expect(await page.evaluate(()=>{let unchanged=true;window.qaOrientedEngine.scene.traverse(o=>{if(o.userData.cadPersistentText)unchanged&&=Array.from(o.userData.cadSourceColors).every((v,i)=>v===o.userData.cadBaseColors[i])});return unchanged})).toBe(true);
+ const corners=await page.locator('.oda-text-corner-grip').evaluateAll(nodes=>nodes.map(n=>({x:parseFloat(n.style.left),y:parseFloat(n.style.top)})));
+ expect(Math.abs(corners[1].y-corners[0].y)).toBeGreaterThan(10);
+ await page.screenshot({path:info.outputPath('rotated-text-grips.png')});
+ await page.mouse.click(points[1].x,points[1].y);
+ await expect.poll(()=>page.evaluate(()=>window.qaOrientedSnapshot.selection.length)).toBe(2);
+ await expect(page.locator('.oda-move-source-grip')).toHaveCount(18);
+ expect(await page.evaluate(()=>window.qaOrientedSnapshot.canGroup)).toBe(true);
+ await page.screenshot({path:info.outputPath('text-before-group.png')});
+ expect(await page.evaluate(()=>window.qaOrientedHandle.action('GROUP'))).toBe(true);
+ await expect.poll(()=>page.evaluate(()=>window.qaOrientedSnapshot.selection.length)).toBe(1);
+ await expect(page.locator('.oda-move-source-grip')).toHaveCount(18);
+ expect(await page.evaluate(()=>{let n=0;window.qaOrientedEngine.scene.traverse(o=>{if(o.userData.cadPersistentText)n+=o.count});return n})).toBe(0);
+ await page.screenshot({path:info.outputPath('text-after-group.png')});
+ await page.evaluate(()=>window.qaOrientedHandle.undo());
+ await expect.poll(()=>page.evaluate(()=>window.qaOrientedSnapshot.selection.length)).toBe(2);
+ await page.evaluate(()=>window.qaOrientedHandle.redo());
+ expect(await page.evaluate(()=>window.qaOrientedHandle.action('EXPLODE'))).toBe(true);
+ await expect.poll(()=>page.evaluate(()=>window.qaOrientedSnapshot.selection.length)).toBe(2);
+ await expect(page.locator('.oda-move-source-grip')).toHaveCount(18);
+ await page.screenshot({path:info.outputPath('exploded-text-grips.png')});
+ await page.evaluate(()=>window.qaOrientedEngine.selectObjects([]));await page.mouse.click(points[0].x,points[0].y);
+ await expect(page.locator('.oda-text-corner-grip')).toHaveCount(4);
+ expect(await page.evaluate(async()=>{const state=window.qaOrientedHandle.captureWorkspace();await window.qaOrientedHandle.restoreWorkspace(state);return true})).toBe(true);
+ await page.evaluate(()=>window.qaOrientedEngine.selectObjects([]));await page.mouse.click(points[1].x,points[1].y);
+ await expect(page.locator('.oda-text-corner-grip')).toHaveCount(4);
+ expect(errors).toEqual([]);
+});

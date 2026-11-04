@@ -7,7 +7,8 @@ import {selectionGripCandidates} from './DrawingSelectionGrips.mjs';
 import {createDrawingSelectionBatch} from './DrawingSelectionBatch.mjs';
 import {createDrawingMovePreview} from './DrawingMovePreview.mjs';
 import {createDrawingPdfTextMeshes} from './DrawingPdfText.mjs';
-import {drawingLocalBounds,drawingBoxCorners} from './DrawingSelectionBounds.mjs';
+import {drawingLocalBounds,drawingBoxCorners,drawingTextCorners} from './DrawingSelectionBounds.mjs';
+import {updateViewportGrid} from './DrawingViewportGrid.mjs';
 import {segmentCircleIntersections,circleIntersections} from './DrawingCircularSnap.mjs';
 import { getTransformPrompt } from './DrawingCommandRegistry.mjs';
 import { createEntityEditSession } from './DrawingEntityEditSession.mjs';
@@ -941,7 +942,7 @@ function Viewport( editor ) {
 	};
 	const isMoveSourceSnap = candidate => [ 'endpoint', 'midpoint', 'center', 'geometricCenter', 'quadrant' ].includes( candidate?.type );
     let lockedSnapTargetsCache=null;
-	function selectedSourceSnapCandidates( targets = transformTargets() ) {
+	function selectedSourceSnapCandidates( targets = selectedObjects ) {
         if(!targets.length){
             if(!lockedSnapTargetsCache || lockedSnapTargetsCache.selection!==selectedObjects || lockedSnapTargetsCache.revision!==geometryRevision)
                 lockedSnapTargetsCache={selection:selectedObjects,revision:geometryRevision,targets:selectedObjects.filter(isSelectionSourceVisible)};
@@ -952,7 +953,7 @@ function Viewport( editor ) {
 		// uuid key, which joins every selected uuid on each rendered frame.
 		const fast = selectionSnapGripFastKey;
 		if ( fast && fast.targets === targets && fast.revision === geometryRevision && fast.ready === ready ) return fast.result;
-		if ( targets.length && targets.every( isEditableTextDrawingObject ) ) { selectionSnapGripFastKey = { targets, revision: geometryRevision, ready, result: [] }; return []; }
+		if ( singleTextGripTarget() ) { selectionSnapGripFastKey = { targets, revision: geometryRevision, ready, result: [] }; return []; }
 		if ( ! targets.length ) return [];
 		const key = `${ geometryRevision }:${ ready }:${ targets.map( object => object.uuid ).join( ',' ) }`;
 		if ( key === selectionSnapGripCandidateKey ) { selectionSnapGripFastKey = { targets, revision: geometryRevision, ready, result: selectionSnapGripCandidates }; return selectionSnapGripCandidates; }
@@ -1337,6 +1338,7 @@ function Viewport( editor ) {
 	}
 
 	function * rebuildObjectSnapPoints( scopedSources = [], buildIndexes = true ) {
+		const scopedSourceSet = new Set(scopedSources);
 		objectSnapOverlayBySource = new Map();
 		objectSnapOverlayPoints = []; objectSnapOverlaySegments = []; objectSnapOverlayCircles = [];
 		objectSnapOverlayPointIndex = null; objectSnapOverlaySegmentIndex = null; objectSnapOverlayCircleIndex = null; objectSnapOverlayExtensionIndex = null;
@@ -1430,6 +1432,8 @@ function Viewport( editor ) {
             }
             const pointStart=objectSnapPoints.length,segmentStart=objectSnapSegments.length,circleStart=objectSnapCircles.length;
             try {
+			let textParent=object.parent;while(textParent&&textParent!==scene&&!(scopedSourceSet.has(textParent)&&isEditableTextDrawingObject(textParent)))textParent=textParent.parent;
+			if(textParent&&textParent!==scene)continue;
 			// Display-only tiles and helpers have no editable native snap identity.
 			// Scanning their tessellation expands millions of GPU vertices into JS objects.
 			if ( object.userData?.cadRole === 'helper' && !object.userData?.cadAllowAnalyticSnaps ) continue;
@@ -1448,8 +1452,8 @@ function Viewport( editor ) {
 			}
 
 			if ( isEditableTextDrawingObject(object) && !object.userData.editData?.points?.length ) {
-				const bounds = getTextEditBoundsPoints(object);
-				if(bounds){const corners=drawingBoxCorners(...bounds).map(point=>object.localToWorld(point));corners.forEach(point=>addPoint(point,'endpoint'));addPoint(corners[0].clone().lerp(corners[2],0.5),'geometricCenter');addSegments([...corners,corners[0]]);}
+				const localCorners = getTextEditBoundsCorners(object);
+				if(localCorners){const corners=localCorners.map(point=>object.localToWorld(point));corners.forEach(point=>addPoint(point,'endpoint'));addPoint(corners[0].clone().lerp(corners[2],0.5),'geometricCenter');addSegments([...corners,corners[0]]);}
 				continue;
 			}
 			const editData = object.userData?.editData;
@@ -3503,11 +3507,19 @@ function Viewport( editor ) {
 		return drawingLocalBounds(object,sources);
 	}
 
+	function getTextEditBoundsCorners(object) {
+		if(object.userData.cadTextCorners)return drawingTextCorners(object);
+		const points=getTextEditBoundsPoints(object);return points?drawingBoxCorners(...points):null;
+	}
+	function singleTextGripTarget() {
+		const object=editor.selected,handle=object?.userData.drawingDescriptor?.source?.handle || object?.userData.handle;
+		if(!object || !selectedObjects.length || !isEditableTextDrawingObject(object))return null;
+		return selectedObjects.every(source=>source===object || handle && (source.userData.drawingDescriptor?.source?.handle || source.userData.handle)===handle && JSON.stringify(source.userData.cadInstancePath||[])===JSON.stringify(object.userData.cadInstancePath||[]))?object:null;
+	}
 	function syncTextWidthGrip() {
-		const object = editor.selected;
+		const object = singleTextGripTarget();
 		const type = String( object?.userData?.entityType || object?.userData?.dwgEntityType || '' ).toUpperCase();
-		const handle = object?.userData.drawingDescriptor?.source?.handle || object?.userData.handle;
-		const eligible = object && isEditableTextDrawingObject( object ) && selectedObjects.every(source=>source===object || handle && (source.userData.drawingDescriptor?.source?.handle || source.userData.handle)===handle) && ! textInput;
+		const eligible = object && ! textInput;
 		if ( textBoundsFrame ) { sceneHelpers.remove( textBoundsFrame ); textBoundsFrame.geometry.dispose(); textBoundsFrame.material.dispose(); textBoundsFrame = null; }
 		if ( ! eligible ) { textWidthGrip?.remove(); textWidthGrip = null; textCornerGripLayer?.remove(); textCornerGripLayer = null; return; }
 		const points = getTextEditBoundsPoints( object );
@@ -3562,8 +3574,7 @@ function Viewport( editor ) {
 			container.dom.appendChild( textCornerGripLayer );
 		}
 		const rect = container.dom.getBoundingClientRect();
-		const [ first, second ] = points;
-		const corners = drawingBoxCorners(first,second);
+		const corners = getTextEditBoundsCorners(object);
 		const textFrame = getTextBoxFrame( object );
 		if ( textFrame ) setTextBoxFrameVisibility( object, drawingEditMode || editor.textBoundsEditMode );
 		else if ( editor.textBoundsEditMode ) {
@@ -8851,13 +8862,18 @@ function Viewport( editor ) {
 		startTime = performance.now();
 
 		renderer.setViewport( 0, 0, container.dom.offsetWidth, container.dom.offsetHeight );
-		renderer.render( scene, editor.viewportCamera );
+		if(grid.visible && camera===editor.viewportCamera){
+			const background=scene.background,autoClear=renderer.autoClear;
+			updateViewportGrid(grid,camera,container.dom.offsetWidth,container.dom.offsetHeight,background);
+			if(background?.isColor)renderer.setClearColor(background);
+			renderer.clear();renderer.autoClear=false;
+			try{renderer.render(grid,camera);scene.background=null;renderer.render(scene,editor.viewportCamera);}finally{scene.background=background;renderer.autoClear=autoClear;}
+		}else renderer.render( scene, editor.viewportCamera );
 		const submitted={...renderer.info.render};
 
 		if ( camera === editor.viewportCamera ) {
 
 			renderer.autoClear = false;
-			if ( grid.visible === true ) renderer.render( grid, camera );
 			if ( sceneHelpers.visible === true ) renderer.render( sceneHelpers, camera );
 			if ( renderer.xr.isPresenting !== true ) viewHelper.render( renderer );
 			renderer.autoClear = true;

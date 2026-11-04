@@ -215,6 +215,7 @@ export const vi: TranslationDictionary = {
   'settings.polar': 'Dò theo góc',
   'settings.angle': 'Góc cực',
   'settings.tolerance': 'Dung sai bắt điểm',
+  'settings.backgroundColor': 'Màu nền bản vẽ',
   'settings.pan': 'Di chuyển khung nhìn',
   'settings.orbit': 'Xoay khung nhìn',
   'settings.reset': 'Đặt lại',

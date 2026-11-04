@@ -40,6 +40,25 @@ async function openTextFixture(page: Page){
   await expect(page.locator('.document-tab')).toContainText('ecs-text-fixture.dwg');
 }
 
+test('drawing background color changes immediately and survives reload',async({page},info)=>{
+ await openTextFixture(page);
+ await page.locator('.editor-settings summary').click();
+ await page.getByLabel('Background color',{exact:true}).fill('#34495e');
+ await expect.poll(()=>page.evaluate(()=>window.qaRuntime.scene.background.getHexString())).toBe('34495e');
+ await page.screenshot({path:info.outputPath('custom-background.png')});
+ await page.reload();
+ await expect.poll(()=>page.evaluate(()=>window.qaRuntime?.scene.background?.getHexString())).toBe('34495e');
+ await page.locator('.editor-settings summary').click();
+ await expect(page.getByLabel('Background color',{exact:true})).toHaveValue('#34495e');
+ const colorBox=await page.getByLabel('Background color',{exact:true}).boundingBox();expect(colorBox!.width).toBeLessThanOrEqual(40);
+ await page.locator('.editor-settings').getByRole('checkbox',{name:/^Grid/}).click({timeout:10000});
+ await expect(page.locator('.editor-settings').getByRole('checkbox',{name:/^Grid/})).toBeChecked();
+ await page.locator('.editor-settings summary').click();
+ await page.screenshot({path:info.outputPath('viewport-grid.png')});
+ await page.mouse.move(700,500);await page.mouse.down({button:'middle'});await page.mouse.move(1000,650,{steps:5});await page.mouse.up({button:'middle'});
+ await page.screenshot({path:info.outputPath('viewport-grid-panned.png')});
+});
+
 test('drawn text keeps mixed sizes when justified; context Resize and panel drag are text-specific', async ({page}, info) => {
   test.setTimeout(240_000);
   await openTextFixture(page);

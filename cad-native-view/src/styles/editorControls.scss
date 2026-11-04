@@ -134,6 +134,17 @@
 .settings-field select {
   max-width: 210px;
 }
+.settings-background-color {
+  white-space: nowrap;
+  padding-top: 0;
+  padding-bottom: 12px;
+}
+.editor-settings-popover .settings-background-color input[type='color'] {
+  flex: 0 0 34px;
+  width: 34px;
+  min-width: 34px;
+  height: 24px;
+}
 .settings-field input[type='range'] {
   min-width: 80px;
   width: 100px;

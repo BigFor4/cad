@@ -61,7 +61,9 @@ it('viewport culling packs glyphs while preserving picking, colors and hidden la
  const picked=api.query({minX:.49,minY:.39,maxX:.56,maxY:.51},camera,true);expect(picked).toHaveLength(1);
  picked[0].geometry.computeBoundingBox();expect(picked[0].geometry.boundingBox.max.x).toBe(5);
  api.highlight(picked);expect(batch.instanceColor.array[0]).toBe(0);expect(batch.instanceColor.array[1]).toBe(1);
- api.updateView(camera,1000,1000);expect(batch.instanceColor.array[0]).toBe(1);expect(batch.instanceColor.array[2]).toBe(0);
+ api.updateView(camera,1000,1000);expect(Array.from(batch.instanceColor.array.slice(0,3))).toEqual([1,1,1]);
+ const outline=root.children.find(o=>o.userData.cadTextSelectionOutline);expect(outline.isLineSegments).toBe(true);expect(outline.geometry.attributes.position.count).toBe(6);
+ api.highlight([]);expect(root.children.some(o=>o.userData.cadTextSelectionOutline)).toBe(false);
  api.setLabelVisible(0,false);api.updateView(camera,1000,1000);expect(batch.count).toBe(0);
  api.setLabelVisible(0,true);api.updateView(camera,1000,1000);expect(batch.count).toBe(1);
  api.dispose();

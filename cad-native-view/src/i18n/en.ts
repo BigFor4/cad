@@ -215,6 +215,7 @@ export const en = {
   'settings.polar': 'Polar tracking',
   'settings.angle': 'Polar angle',
   'settings.tolerance': 'Snap tolerance',
+  'settings.backgroundColor': 'Background color',
   'settings.pan': 'Pan',
   'settings.orbit': 'Orbit',
   'settings.reset': 'Reset',

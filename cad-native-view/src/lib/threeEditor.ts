@@ -322,6 +322,7 @@ export async function createThreeEditor(
   const refreshTextLanguage = () => editor.refreshTextTranslations?.();
   i18n.on('languageChanged', refreshTextLanguage);
   const drafting = createEmptyEditorSnapshot().drafting;
+  try { const saved=localStorage.getItem('cad-native-view.backgroundColor');if(saved&&/^#[\da-f]{6}$/i.test(saved))drafting.backgroundColor=saved; } catch { /* Storage can be unavailable in private sessions. */ }
   editor.config.setKey('project/renderer/shadows', false);
   editor.objectSnapMode = true;
   editor.objectSnapTolerance = 13;
@@ -356,7 +357,7 @@ export async function createThreeEditor(
     if (!disposed) render(...args);
   };
   renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
-  editor.scene.background = new THREE.Color('#111820');
+  editor.scene.background = new THREE.Color(drafting.backgroundColor);
   editor.signals.rendererCreated.dispatch(renderer);
   const workspaceModule = (await loadRuntime())[11] as {
     createWorkspaceState: (...args: unknown[]) => {
@@ -960,6 +961,7 @@ export async function createThreeEditor(
   const editableSelection = () =>
     !textInputActive &&
     selectedObjects().every((object) => {
+      if (isPersistentTextSelection(object) && !object.userData.layerLocked) return true;
       if (object.userData.cadLargeSourceKey && !object.userData.layerLocked) return true;
       for (let node: Three.Object3D | null = object; node; node = node.parent)
         if (node.userData.locked || node.userData.layerLocked || node.userData.cadDisplayOnly)
@@ -1001,7 +1003,7 @@ export async function createThreeEditor(
     const object = selectedObjects()[0];
     try {
       editor.setTextBoundsEditMode?.(false);
-      const blockKey = editor.getCadBlockSelectionKey?.(object);
+      const blockKey = selectedObjects().length===1 && structure.canExplodeDrawingObject(object) ? null : editor.getCadBlockSelectionKey?.(object);
       if (blockKey) {
         editor.execute(new commands.SetValueCommand(editor, editor.scene, 'userData', {
           ...editor.scene.userData,
@@ -1521,14 +1523,14 @@ export async function createThreeEditor(
     if (!largeDisplay) return;
     persistentText?.userData.cadTextSelection?.invalidateView();
     const next = new Set<number>();
-    for (const object of editor.scene.children) {
+    editor.scene.traverse((object: DrawingObject) => {
       const labelId = object.userData.cadPersistentTextLabelId;
       if (object.userData.odaEditorCreated && Number.isInteger(labelId)) {
         next.add(labelId);
         const label=persistentText?.userData.cadTextSelection?.label(labelId);
         if(label) object.userData.nativeTextInstancePath=label.instancePath||[];
       }
-    }
+    });
     for (const labelId of new Set([...persistentSuppressedLabels, ...next]))
       editor.setPersistentTextLabelVisible?.(labelId, !next.has(labelId));
     persistentSuppressedLabels.clear();
@@ -1970,7 +1972,7 @@ export async function createThreeEditor(
         };
         const sourceFormat = (decoded.manifest.scene as unknown as { source?: { format?: string } })
           .source?.format;
-        editor.scene.background = new THREE.Color('#111820');
+        editor.scene.background = new THREE.Color(drafting.backgroundColor);
         // Native plot colors remain in cadOriginalStyle/Properties/export;
         // only pure-black display ink is lifted on the dark workspace.
         if (['DWF', 'PDF', 'SVG'].includes(sourceFormat || ''))
@@ -2621,6 +2623,10 @@ export async function createThreeEditor(
       if (patch.ortho === true) drafting.polar = false;
       if (patch.polar === true) drafting.ortho = false;
       drafting.snapTolerance = Math.max(6, Math.min(30, drafting.snapTolerance));
+      if(!/^#[\da-f]{6}$/i.test(drafting.backgroundColor))drafting.backgroundColor='#111820';
+      editor.scene.background=new THREE.Color(drafting.backgroundColor);
+      if(patch.backgroundColor)try {localStorage.setItem('cad-native-view.backgroundColor',drafting.backgroundColor);} catch { /* Keep the current session setting. */ }
+      editor.requestDrawingRender?.();
       drafting.crosshair = Math.max(10, Math.min(100, drafting.crosshair));
       drafting.eraserSize = Math.max(4, Math.min(200, drafting.eraserSize));
       editor.orthoMode = drafting.ortho;

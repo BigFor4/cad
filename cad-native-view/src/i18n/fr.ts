@@ -219,6 +219,7 @@ export const fr: TranslationDictionary = {
   'settings.polar': 'Repérage polaire',
   'settings.angle': 'Angle polaire',
   'settings.tolerance': 'Tolérance d’accrochage',
+  'settings.backgroundColor': 'Couleur de fond',
   'settings.pan': 'Déplacement de la vue',
   'settings.orbit': 'Orbite',
   'settings.reset': 'Réinitialiser',

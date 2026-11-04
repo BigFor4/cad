@@ -40,6 +40,7 @@ export type SnapMode =
   | 'parallel'
   | 'insertion';
 export interface EditorDraftingSettings {
+  backgroundColor: string;
   grid: boolean;
   ortho: boolean;
   polar: boolean;
@@ -204,6 +205,7 @@ export function createEmptyEditorSnapshot(): EditorSnapshot {
         insertion: false,
       },
       snapTolerance: 13,
+      backgroundColor: '#111820',
       tracking: false,
       dynamicInput: true,
       lengthInput: true,

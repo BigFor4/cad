@@ -42,6 +42,26 @@ describe('CAD export and selection fidelity',()=>{
   for(let i=0;i<p.length;i+=9)area+=Math.abs((p[i+3]-p[i])*(p[i+8]-p[i+2])-(p[i+6]-p[i])*(p[i+5]-p[i+2]))/2;
   expect(area).toBeCloseTo(400-9-16);
  });
+ it('does not triangulate neighbouring cells as holes when they start on the outline',()=>{
+  const paths=[[[0,0],[10,0],[10,10],[0,10],[0,0]],[[0,0],[-2,0],[-2,2],[0,2],[0,0]],[[3,3],[4,3],[4,4],[3,4],[3,3]]];
+  const segments=paths.flatMap(path=>path.slice(1).map((p,i)=>[path[i],p]));
+  const region=tracePaintFaces(segments,[5,5]);expect(region.holes).toHaveLength(1);
+  const positions=triangulatePaintRegion(region,THREE);let area=0;
+  for(let i=0;i<positions.length;i+=9)area+=Math.abs((positions[i+3]-positions[i])*(positions[i+8]-positions[i+2])-(positions[i+6]-positions[i])*(positions[i+5]-positions[i+2]))/2;
+  expect(area).toBeCloseTo(99);
+  for(let i=0;i<positions.length;i+=3){expect(positions[i]).toBeGreaterThanOrEqual(0);expect(positions[i]).toBeLessThanOrEqual(10);expect(positions[i+2]).toBeGreaterThanOrEqual(0);expect(positions[i+2]).toBeLessThanOrEqual(10);}
+  const small=tracePaintFaces(segments,[-1,1]);expect(small.holes).toHaveLength(0);
+  expect(small.outer.every(p=>p[0]>=-2&&p[0]<=0&&p[1]>=0&&p[1]<=2)).toBe(true);
+ });
+ it('closes sub-tolerance tessellation seams across grid buckets and at edge interiors',()=>{
+  const edges=[[[0,0],[10,0]],[[10.0049,0],[10,10]],[[10,10.0051],[0,10]],[[0,10],[0,.0049]]];
+  expect(tracePaintFaces(edges,[5,5],.01)?.outer).toHaveLength(4);
+  // The divider ends 0.005 short of the horizontal boundary, between vertices.
+  const divided=[[[0,0],[10,0]],[[10,0],[10,10]],[[10,10],[0,10]],[[0,10],[0,0]],[[5,.005],[5,10]]];
+  const face=tracePaintFaces(divided,[2,5],.01);expect(face).not.toBeNull();expect(Math.max(...face.outer.map(p=>p[0]))).toBe(5);
+  const open=[[[0,0],[10,0]],[[10,0],[10,10]],[[10,10],[0,10]],[[0,10],[0,.1]]];
+  expect(tracePaintFaces(open,[5,5],.01)).toBeNull();
+ });
  it('merges adjacent enclosed wedges into one island without triangle bridges',()=>{
   const paths=[[[0,0],[20,0],[20,20],[0,20],[0,0]],[[6,6],[10,6],[10,10],[6,10],[6,6]],[[8,6],[8,10]],[[6,8],[10,8]]];
   const segments=paths.flatMap(path=>path.slice(1).map((p,i)=>[path[i],p]));const region=tracePaintFaces(segments,[1,1]);

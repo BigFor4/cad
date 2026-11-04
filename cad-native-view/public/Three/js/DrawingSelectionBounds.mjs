@@ -19,3 +19,11 @@ export function drawingLocalBounds(object, sources=[object]) {
 export function drawingBoxCorners(first,second) {
   return [first.clone(),new Vector3(second.x,first.y,first.z),second.clone(),new Vector3(first.x,second.y,second.z)]
 }
+export function drawingTextCorners(object,sources=[object]) {
+  // Overview glyphs have their rotation baked into their vertices. Retain the
+  // native oriented frame instead of recomputing an axis-aligned geometry box.
+  const corners=object.userData?.cadTextCorners
+  if(corners?.length===4)return corners.map(point=>new Vector3().fromArray(point))
+  const bounds=drawingLocalBounds(object,sources)
+  return bounds?drawingBoxCorners(...bounds):null
+}

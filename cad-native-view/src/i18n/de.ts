@@ -220,6 +220,7 @@ export const de: TranslationDictionary = {
   'settings.polar': 'Polarspur',
   'settings.angle': 'Polarwinkel',
   'settings.tolerance': 'Fangtoleranz',
+  'settings.backgroundColor': 'Hintergrundfarbe',
   'settings.pan': 'Verschieben der Ansicht',
   'settings.orbit': 'Orbit',
   'settings.reset': 'Zurücksetzen',

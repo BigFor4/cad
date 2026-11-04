@@ -216,6 +216,7 @@ export const hi: TranslationDictionary = {
   'settings.polar': 'ध्रुवीय ट्रैकिंग',
   'settings.angle': 'ध्रुवीय कोण',
   'settings.tolerance': 'स्नैप सहनशीलता',
+  'settings.backgroundColor': 'पृष्ठभूमि का रंग',
   'settings.pan': 'पैन',
   'settings.orbit': 'ऑर्बिट',
   'settings.reset': 'रीसेट करें',

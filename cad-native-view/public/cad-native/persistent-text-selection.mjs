@@ -1,4 +1,5 @@
 import {buildSnapBoundsTree,querySnapBoundsFrustum} from '../Three/js/DrawingSnapBoundsTree.mjs';
+import {getMeshBoundarySegments} from '../Three/js/DrawingSelectionGeometry.mjs';
 // Logical labels remain selectable while their shared glyphs stay in GPU batches.
 // Selection changes instance colors; it does not rebuild thousands of outlines.
 export function attachTextSelection(root,manifest,THREE){
@@ -30,7 +31,7 @@ export function attachTextSelection(root,manifest,THREE){
    const flags=layer?.flags;
    const layerLocked=typeof flags==='object'?Boolean(flags?.locked):Boolean(Number(flags||0)&4);
    object.userData={cadSelectionOnly:true,cadTextLabelId:id,cadPersistentTextLabelId:id,cadDisplayOnly:true,locked:true,layerLocked,cadLayerId:label.layerId,entityType:label.entityType,
-    drawingEntityId:label.id,handle:label.handle,text:label.text,cadInstancePath:label.instancePath||[],odaDrawingRole:'text',cadSourceColor:label.color,
+    drawingEntityId:label.id,handle:label.handle,text:label.text,cadTextCorners:label.corners,cadInstancePath:label.instancePath||[],odaDrawingRole:'text',cadSourceColor:label.color,
     cadText:{id:label.id,handle:label.handle,geometry:label.geometry,textStyle:label.textStyle||{},textFormat:label.textFormat,textIssues:label.textIssues||[],displayText:label.text}};
    object.raycast=()=>{};root.add(object);proxies.set(id,object);
   }
@@ -55,6 +56,32 @@ export function attachTextSelection(root,manifest,THREE){
   object.updateWorldMatrix(true,false);return object;
  }
  const projection=new THREE.Matrix4(),point=new THREE.Vector3();
+ const glyphContours=new WeakMap();
+ function labelContour(id){
+  const positions=[],matrix=new THREE.Matrix4(),v=new THREE.Vector3();
+  for(const [batch,index] of members.get(id)||[]){
+   let contour=glyphContours.get(batch.geometry);
+   if(!contour){contour=getMeshBoundarySegments(batch.geometry)||[];glyphContours.set(batch.geometry,contour);}
+   matrix.fromArray(batch.userData.cadSourceMatrices,index*16);
+   for(let i=0;i<contour.length;i+=3){v.fromArray(contour,i).applyMatrix4(matrix);positions.push(v.x,v.y,v.z);}
+  }
+  return positions;
+ }
+ function materialize(object){
+  const id=object.userData.cadTextLabelId,label=labels[id];if(!label||object.userData.layerLocked)return null;
+  const positions=[],colors=[],matrix=new THREE.Matrix4(),v=new THREE.Vector3();
+  for(const [batch,index] of members.get(id)||[]){
+   matrix.fromArray(batch.userData.cadSourceMatrices,index*16);const p=batch.geometry.attributes.position;
+   const color=batch.userData.cadBaseColors.subarray(index*3,index*3+3);
+   for(let i=0;i<p.count;i++){v.fromBufferAttribute(p,i).applyMatrix4(matrix);positions.push(v.x,v.y,v.z);colors.push(...color);}
+  }
+  const geometry=new THREE.BufferGeometry().setAttribute('position',new THREE.Float32BufferAttribute(positions,3)).setAttribute('color',new THREE.Float32BufferAttribute(colors,3));
+  geometry.setAttribute('cadTextContourPosition',new THREE.Float32BufferAttribute(labelContour(id),3));
+  const mesh=new THREE.Mesh(geometry,new THREE.MeshBasicMaterial({vertexColors:true,side:THREE.DoubleSide,toneMapped:false,depthWrite:false}));mesh.userData={cadTextVector:true};
+  const result=new THREE.Group();result.name=object.name;result.userData={...object.userData,drawType:'text',odaEditorCreated:true,cadDisplayOnly:false,locked:false,nativeTextSourceHandle:label.handle,nativeTextOriginalGeometry:label.geometry};
+  delete result.userData.cadSelectionOnly;delete result.userData.cadTextLabelId;delete result.userData.cadExactPick;
+  result.add(mesh);result.applyMatrix4(object.matrix);return result;
+ }
  function query(rect,camera,exact=false){
   root.updateWorldMatrix(true,false);camera.updateMatrixWorld();projection.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse).multiply(root.matrixWorld);
   const hits=[];
@@ -69,6 +96,7 @@ export function attachTextSelection(root,manifest,THREE){
   return (exact?hits.slice(0,24):hits).map(hit=>proxy(hit.id,exact));
  }
  let previous=new Set();
+ const outlines=new Map(),outlineMaterial=new THREE.LineBasicMaterial({color:0xff7a00,depthTest:false,depthWrite:false,toneMapped:false});
  function setLabelVisible(id,visible){
   id=Number(id);if(!members.has(id))return;
   if(visible){if(!hiddenLabels.delete(id))return;}else{if(hiddenLabels.has(id))return;hiddenLabels.add(id);}
@@ -80,19 +108,13 @@ export function attachTextSelection(root,manifest,THREE){
  function highlight(objects){
   const selected=new Set(objects.filter(o=>o.userData.cadSelectionOnly).map(o=>o.userData.cadTextLabelId));
   const layers=new Set(objects.filter(o=>o.userData.cadPersistentText||o.userData.cadDisplayLayerSelection).map(o=>String(o.userData.cadDisplayLayerId??o.userData.cadLayerId)));
-  for(const batch of batches){
-   const colors=batch.userData.cadSourceColors,base=batch.userData.cadBaseColors,ids=batch.userData.cadLabelIds;
-   const all=layers.has(String(batch.userData.cadLayerId));let changed=false;
-   for(let i=0;i<ids.length;i++){
-    const picked=all||selected.has(ids[i]),old=previous.has(ids[i]);
-    if(!picked&&!old&&!batch.userData.cadLayerHighlighted)continue;
-    const k=i*3;colors[k]=picked?1:base[k];colors[k+1]=picked ? .19461783 : base[k+1];colors[k+2]=picked?0:base[k+2];changed=true;
-   }
-   batch.userData.cadLayerHighlighted=all;
-   if(changed){
-    for(const index of batch.userData.cadVisibleSources){const slot=batch.userData.cadSourceSlots[index];if(slot>=0)batch.instanceColor.array.set(colors.subarray(index*3,index*3+3),slot*3);}
-    batch.instanceColor.addUpdateRange(0,batch.count*3);batch.instanceColor.needsUpdate=true;
-   }
+  if(layers.size)for(let id=0;id<labels.length;id++)if(layers.has(String(labels[id].layerId)))selected.add(id);
+  for(const [id,line] of outlines)if(!selected.has(id)||hiddenLabels.has(id)){line.removeFromParent();line.geometry.dispose();outlines.delete(id);}
+  for(const id of selected){
+   if(outlines.has(id)||hiddenLabels.has(id))continue;
+   const boundary=labelContour(id);if(!boundary.length)continue;
+   const line=new THREE.LineSegments(new THREE.BufferGeometry().setAttribute('position',new THREE.Float32BufferAttribute(boundary,3)),outlineMaterial);
+   line.userData={cadRole:'helper',cadTextSelectionOutline:true,cadTextLabelId:id};line.raycast=()=>{};line.renderOrder=1005;root.add(line);outlines.set(id,line);
   }
   previous=selected;
  }
@@ -145,5 +167,5 @@ export function attachTextSelection(root,manifest,THREE){
   worker.onmessage=({data})=>{if(!data.error){tree=data;viewRevision++;root.userData.cadRequestRender?.();}worker?.terminate();worker=null;};
   worker.onerror=()=>{worker?.terminate();worker=null;};worker.postMessage(bounds,[bounds.buffer]);
  }
- root.userData.cadTextSelection={query,highlight,setLabelVisible,updateView,invalidateView:()=>{viewRevision++;},dispose:()=>{worker?.terminate();worker=null;},label:id=>labels[id],layer:id=>batches.filter(batch=>String(batch.userData.cadLayerId)===id)};
+ root.userData.cadTextSelection={query,highlight,setLabelVisible,updateView,materialize,invalidateView:()=>{viewRevision++;},dispose:()=>{worker?.terminate();worker=null;for(const line of outlines.values()){line.removeFromParent();line.geometry.dispose();}outlines.clear();outlineMaterial.dispose();},label:id=>labels[id],layer:id=>batches.filter(batch=>String(batch.userData.cadLayerId)===id)};
 }

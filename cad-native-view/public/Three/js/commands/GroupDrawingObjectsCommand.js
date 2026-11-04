@@ -16,9 +16,18 @@ export class GroupDrawingObjectsCommand extends Command {
   this.group=ungroup?roots[0]:new Group();this.group.name=this.group.name||'Group layer'
   if(!ungroup)this.group.userData={drawType:'drawing-group',entityType:'GROUP',layerName:'0',drawingLayerName:'0',drawingEntityId:`group:${this.group.uuid}`}
   this.group.updateWorldMatrix(true,true)
-  this.entries=(ungroup?this.group.children:roots).map(snapshot)
+  this.entries=(ungroup?this.group.children:roots).map(object=>{
+   const entry=snapshot(object)
+   if(!ungroup&&object.userData.cadSelectionOnly&&Number.isInteger(object.userData.cadTextLabelId)){
+    let owner=object.parent;while(owner&&!owner.userData.cadTextSelection)owner=owner.parent
+    const promoted=owner?.userData.cadTextSelection.materialize(object)
+    if(!promoted)throw Error('Text geometry is unavailable for grouping.')
+    return {...entry,object:promoted,source:object}
+   }
+   return entry
+  })
   this.parent=ungroup?this.group.parent:editor.scene;this.index=ungroup?this.parent.children.indexOf(this.group):this.parent.children.length
-  this.worlds=this.entries.map(e=>{e.object.updateWorldMatrix(true,false);return e.object.matrixWorld.clone()})
+  this.worlds=this.entries.map(e=>{const object=e.source||e.object;object.updateWorldMatrix(true,false);return object.matrixWorld.clone()})
  }
  grouped(){
   if(!this.group.parent)this.editor.addObject(this.group,this.parent,this.index)
@@ -31,9 +40,9 @@ export class GroupDrawingObjectsCommand extends Command {
    this.parent.updateWorldMatrix(true,false);const inverse=this.parent.matrixWorld.clone().invert()
    this.entries.forEach((entry,i)=>place(entry.object,this.parent,inverse.clone().multiply(this.worlds[i]),entry.auto,this.index+i))
   }else{
-   for(const entry of this.entries.slice().sort((a,b)=>a.index-b.index))place(entry.object,entry.parent,entry.matrix,entry.auto,entry.index)
+   for(const entry of this.entries.slice().sort((a,b)=>a.index-b.index))if(entry.source)entry.object.removeFromParent();else place(entry.object,entry.parent,entry.matrix,entry.auto,entry.index)
   }
-  this.editor.removeObject(this.group);this.editor.signals.selectionSetRequested.dispatch(this.entries.map(e=>e.object))
+  this.editor.removeObject(this.group);this.editor.signals.selectionSetRequested.dispatch(this.entries.map(e=>e.source||e.object))
  }
  apply(grouped){
   const signal=this.editor.signals.sceneGraphChanged,active=signal.active;signal.active=false

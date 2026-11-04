@@ -2,7 +2,7 @@
 // source artifact; only changed geometry and new objects need serialization.
 export function createWorkspaceState(editor, THREE) {
  const baseline=new Map(),objects=new Map(); let index=0;
- const fields=['color','lineColor','textColor','text','richText','textSize','fontFamily','fontWeight','fontStyle','lineWidth','nativeTextPropertyEdits','editData','nativeTextFrame','nativeTextSourceHandle','nativeTextSourceType','nativeTextOriginalGeometry','nativeTextInitialFrame','cadTreePath','drawType','entityType','odaEditorCreated','cadPersistentTextLabelId','textOpacity','opacity','fontUnderline','textAlign','nativeTextWidth','nativeTextWrapping','richTextLayout','nativeTextPromotedToMText'];
+ const fields=['color','lineColor','textColor','text','richText','textSize','fontFamily','fontWeight','fontStyle','lineWidth','nativeTextPropertyEdits','editData','nativeTextFrame','nativeTextSourceHandle','nativeTextSourceType','nativeTextOriginalGeometry','nativeTextInitialFrame','cadTreePath','drawType','entityType','odaEditorCreated','cadPersistentTextLabelId','cadTextCorners','textOpacity','opacity','fontUnderline','textAlign','nativeTextWidth','nativeTextWrapping','richTextLayout','nativeTextPromotedToMText'];
  const copy=value=>JSON.parse(JSON.stringify(value));
  const key=o=>o===editor.scene?'scene':o.userData.workspaceKey;
  const authored=o=>o?.userData.drawType==='text'&&o.userData.odaEditorCreated;
