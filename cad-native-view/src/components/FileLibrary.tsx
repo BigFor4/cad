@@ -1,6 +1,14 @@
 import { i18n, useTranslation } from '../i18n';
+import { Pagination } from './Pagination';
+import { DEFAULT_PAGE_SIZE, PAGE_SIZES } from '../lib/pagination';
 import { useEffect, useState } from 'react';
-import { ActionsMenu, ManageVersions, DownloadDrawing, DeleteConfirmation } from './DrawingActions';
+import {
+  ActionsMenu,
+  BulkDeleteConfirmation,
+  ManageVersions,
+  DownloadDrawing,
+  DeleteConfirmation,
+} from './DrawingActions';
 import { cadNativeClient } from '../lib/cadNativeClient';
 import { jobEvents } from '../lib/jobEvents';
 import { jobProgressMessage } from '../lib/jobProgress';
@@ -28,6 +36,30 @@ export function FileLibrary({
   const [query, setQuery] = useState('');
   const [status, setStatus] = useState('');
   const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(() => {
+    try {
+      const saved = Number(localStorage.getItem('cad-native-view.libraryPageSize'));
+      return (PAGE_SIZES as readonly number[]).includes(saved) ? saved : DEFAULT_PAGE_SIZE;
+    } catch {
+      return DEFAULT_PAGE_SIZE; // Storage can be unavailable in private sessions.
+    }
+  });
+  // Rows ticked on the current page (cleared whenever the listing changes page or filter).
+  const [selected, setSelected] = useState<Map<string, StoredDrawing>>(() => new Map());
+  const [bulk, setBulk] = useState<{
+    files: StoredDrawing[];
+    done: number;
+    pending: boolean;
+    failed: StoredDrawing[];
+  } | null>(null);
+  const clearSelection = () => setSelected(new Map());
+  const toggle = (file: StoredDrawing, on: boolean) =>
+    setSelected((previous) => {
+      const next = new Map(previous);
+      if (on) next.set(file.id, file);
+      else next.delete(file.id);
+      return next;
+    });
   const [data, setData] = useState<{
     items: StoredDrawing[];
     total: number;
@@ -66,10 +98,13 @@ export function FileLibrary({
           total: number;
           pageSize: number;
         }>(
-          `/v1/drawings?q=${encodeURIComponent(query)}&status=${picker ? 'ready' : status}&page=${page}`,
+          `/v1/drawings?q=${encodeURIComponent(query)}&status=${picker ? 'ready' : status}&page=${page}&pageSize=${pageSize}`,
           { signal: controller.signal },
         );
         setData(result);
+        // Deleting the last rows of the last page must not leave an empty page behind.
+        const last = Math.max(1, Math.ceil(result.total / result.pageSize));
+        if (page > last) setPage(last);
         setError('');
         for (const file of result.items) {
           const version = file.sourceVersionId || file.id;
@@ -130,7 +165,7 @@ export function FileLibrary({
       clearTimeout(refresh);
       clearTimeout(debounce);
     };
-  }, [query, status, page, picker, revision, t]);
+  }, [query, status, page, pageSize, picker, revision, t]);
   async function action(file: StoredDrawing, kind: 'delete' | 'rebuild') {
     setPending(file.id);
     setError('');
@@ -139,6 +174,7 @@ export function FileLibrary({
       if (kind === 'delete') {
         await accountRequest(`/v1/drawings/${file.id}`, { method: 'DELETE' });
         setDeleting(null);
+        toggle(file, false);
       } else {
         const job = await postAccount<NativeJob>(`/v1/drawings/${file.id}/rebuild`);
         changed();
@@ -152,6 +188,25 @@ export function FileLibrary({
     } finally {
       setPending('');
     }
+  }
+  // Delete one at a time: the server reconciles versions and storage per file, and a
+  // failure leaves exactly the undeleted drawings selected for a retry.
+  async function deleteSelected() {
+    if (!bulk || bulk.pending) return;
+    const files = bulk.files;
+    const failed: StoredDrawing[] = [];
+    setBulk({ files, done: 0, pending: true, failed: [] });
+    for (const [index, file] of files.entries()) {
+      try {
+        await accountRequest(`/v1/drawings/${file.id}`, { method: 'DELETE' });
+      } catch {
+        failed.push(file);
+      }
+      setBulk({ files, done: index + 1, pending: true, failed: [...failed] });
+    }
+    changed();
+    setSelected(new Map(failed.map((file) => [file.id, file])));
+    setBulk(failed.length ? { files, done: files.length, pending: false, failed } : null);
   }
   const transferFor = (file: StoredDrawing) =>
     transfers.find(
@@ -199,6 +254,8 @@ export function FileLibrary({
         ? { ...file, status: 'ready' }
         : file,
     ) || [];
+  const selectable = !picker;
+  const pageSelected = visibleFiles.filter((file) => selected.has(file.id)).length;
   const pendingTransfers = transfers.filter(
     (transfer) =>
       !transfer.drawingId ||
@@ -214,6 +271,7 @@ export function FileLibrary({
           onChange={(e) => {
             setQuery(e.target.value);
             setPage(1);
+            clearSelection();
           }}
         />
         {!picker && (
@@ -223,6 +281,7 @@ export function FileLibrary({
             onChange={(e) => {
               setStatus(e.target.value);
               setPage(1);
+              clearSelection();
             }}
           >
             <option value="">{t('account.allStatuses')}</option>
@@ -242,6 +301,27 @@ export function FileLibrary({
           {error}
         </p>
       )}
+      {selectable && selected.size > 0 && (
+        <div
+          className="library-bulk-bar"
+          role="region"
+          aria-label={t('libraryBulk.deleteSelected')}
+        >
+          <span aria-live="polite">{t('libraryBulk.selected', { count: selected.size })}</span>
+          <button className="button secondary" onClick={clearSelection}>
+            {t('libraryBulk.clearSelection')}
+          </button>
+          <button
+            className="button danger-button"
+            disabled={!!pending}
+            onClick={() =>
+              setBulk({ files: [...selected.values()], done: 0, pending: false, failed: [] })
+            }
+          >
+            {t('libraryBulk.deleteSelected')}
+          </button>
+        </div>
+      )}
       {!data ? (
         <p role="status">{t('account.loading')}</p>
       ) : data.items.length === 0 && !transfers.length ? (
@@ -254,6 +334,28 @@ export function FileLibrary({
           <table className="library-table">
             <thead>
               <tr>
+                {selectable && (
+                  <th className="select-cell">
+                    <input
+                      type="checkbox"
+                      aria-label={t('libraryBulk.selectAll')}
+                      disabled={!visibleFiles.length}
+                      checked={visibleFiles.length > 0 && pageSelected === visibleFiles.length}
+                      ref={(element) => {
+                        if (element)
+                          element.indeterminate =
+                            pageSelected > 0 && pageSelected < visibleFiles.length;
+                      }}
+                      onChange={(event) =>
+                        setSelected(
+                          event.target.checked
+                            ? new Map(visibleFiles.map((file) => [file.id, file]))
+                            : new Map(),
+                        )
+                      }
+                    />
+                  </th>
+                )}
                 <th>{t('account.filename')}</th>
                 <th>{t('library.version')}</th>
                 <th>{t('account.status')}</th>
@@ -266,6 +368,7 @@ export function FileLibrary({
             <tbody>
               {pendingTransfers.map((transfer, index) => (
                 <tr key={`${index}:${transfer.filename}`} className="uploading-row">
+                  {selectable && <td className="select-cell" />}
                   <td>
                     <strong>{transfer.filename}</strong>
                     <div className="row-transfer" role="status">
@@ -291,7 +394,17 @@ export function FileLibrary({
                 </tr>
               ))}
               {visibleFiles.map((file) => (
-                <tr key={file.id}>
+                <tr key={file.id} className={selected.has(file.id) ? 'selected-row' : undefined}>
+                  {selectable && (
+                    <td className="select-cell">
+                      <input
+                        type="checkbox"
+                        aria-label={t('libraryBulk.selectFile', { name: file.filename })}
+                        checked={selected.has(file.id)}
+                        onChange={(event) => toggle(file, event.target.checked)}
+                      />
+                    </td>
+                  )}
                   <td>
                     <button
                       className="file-name-link"
@@ -305,7 +418,7 @@ export function FileLibrary({
                   </td>
                   <td>
                     <button className="text-link version-link" onClick={() => setVersions(file)}>
-                      V{file.versionNumber || 1} � {file.versionCount || 1}
+                      V{file.versionNumber || 1} / {file.versionCount || 1}
                     </button>
                   </td>
                   <td>
@@ -372,24 +485,24 @@ export function FileLibrary({
         </div>
       )}
       {data && (
-        <div className="library-pagination">
-          <span>{t('account.total', { count: data.total })}</span>
-          <button
-            className="button secondary"
-            disabled={page <= 1}
-            onClick={() => setPage(page - 1)}
-          >
-            {t('account.previous')}
-          </button>
-          <span>{t('account.page', { page })}</span>
-          <button
-            className="button secondary"
-            disabled={page * data.pageSize >= data.total}
-            onClick={() => setPage(page + 1)}
-          >
-            {t('account.next')}
-          </button>
-        </div>
+        <Pagination
+          page={page}
+          pageSize={data.pageSize}
+          total={data.total}
+          totalLabel={t('account.total', { count: data.total })}
+          onChange={(nextPage, nextSize) => {
+            if (nextSize !== pageSize) {
+              setPageSize(nextSize);
+              try {
+                localStorage.setItem('cad-native-view.libraryPageSize', String(nextSize));
+              } catch {
+                /* Remembering the size is a convenience only. */
+              }
+            }
+            setPage(nextPage);
+            clearSelection();
+          }}
+        />
       )}
       {versions && (
         <ManageVersions
@@ -403,6 +516,16 @@ export function FileLibrary({
         />
       )}
       {download && <DownloadDrawing file={download} onClose={() => setDownload(null)} />}
+      {bulk && (
+        <BulkDeleteConfirmation
+          files={bulk.files}
+          done={bulk.done}
+          pending={bulk.pending}
+          failed={bulk.failed}
+          onClose={() => setBulk(null)}
+          onConfirm={() => void deleteSelected()}
+        />
+      )}
       {deleting && (
         <DeleteConfirmation
           file={deleting}

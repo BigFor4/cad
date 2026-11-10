@@ -1,5 +1,6 @@
 """Original AC1032 database and physical page writer. No source DWG reuse."""
 import binascii
+import math
 import struct
 import zlib
 from .binary import BitWriter,DwgError,crc16
@@ -110,6 +111,14 @@ class Database:
         for target in entries:h.handle(target,code=2)
         for target in extra:h.handle(target,code=3)
         self.store(kind,handle,(r,s,h))
+    def group(self,handle,owner,description,members,selectable=True):
+        """Named AcDbGroup: hard pointers to its top-level member entities."""
+        # Owned by ACAD_GROUP, with that dictionary as its persistent reactor (as AutoCAD writes groups).
+        r,s,h=BitWriter(),BitWriter(),BitWriter()
+        r.bs(0);r.bl(1);r.write(1,1);r.write(0,1);h.handle(owner,code=4);h.handle(owner,code=4)
+        s.tu(description);r.bs(0);r.bs(int(bool(selectable)));r.bl(len(members))
+        for target in members:h.handle(target,code=5)
+        self.store(72,handle,(r,s,h))
     def dictionary(self,handle,entries,owner=0,default=None):
         r,s,h=self.object(42,handle,owner);r.bl(len(entries));r.bs(1);r.u8(1)
         for name,target in entries:s.tu(name);h.handle(target,code=3)
@@ -132,16 +141,42 @@ class Database:
         for value in (0.,1.,0.):r.bd(value)
         r.u8(0);r.bd(1.);s.tu(font);s.tu('');h.handle(0,code=5)
         self.store(53,handle,(r,s,h))
-    def linetype(self,handle,control,name):
-        r,s,h=self.object(57,handle,control);s.tu(name);r.bs(0);s.tu('');r.bd(0.);r.u8(65);r.u8(0);h.handle(0,code=5)
+    def linetype(self,handle,control,name,description='',dashes=()):
+        """LTYPE table record. A dash is a length, or a dict for a text element:
+        {length, text, style (STYLE handle), offset [x,y], scale (height), rotation, flags (2, or 3 = absolute)}.
+        Text lives in the R2007+ 512-byte UTF-16 strings area; its shape code is the character offset."""
+        dashes=[d if isinstance(d,dict) else {'length':d} for d in dashes]
+        def finite(v):return type(v) in (int,float) and math.isfinite(v)
+        area=bytearray();texts=[]
+        for dash in dashes:
+            text=dash.get('text')
+            if text is None:texts.append(None);continue
+            if not isinstance(text,str) or not text or '\0' in text or dash.get('flags',2)&~1!=2:raise DwgError('Invalid DWG linetype text')
+            texts.append(len(area)//2);area.extend((text+'\0').encode('utf-16-le'))
+        if len(dashes)>255 or len(area)>512 or not all(finite(d.get('length')) and finite(d.get('scale',1.)) and finite(d.get('rotation',0.))
+                and len(d.get('offset',[0.,0.]))==2 and all(finite(v) for v in d.get('offset',[0.,0.])) for d in dashes):
+            raise DwgError('Invalid DWG linetype pattern')
+        r,s,h=self.object(57,handle,control);s.tu(name);r.bs(0);s.tu(description);r.bd(float(sum(abs(d['length']) for d in dashes)));r.u8(65);r.u8(len(dashes))
+        for dash,offset in zip(dashes,texts):
+            x,y=dash.get('offset',[0.,0.])
+            r.bd(float(dash['length']));r.bs(offset or 0);r.raw(struct.pack('<2d',float(x),float(y)))
+            r.bd(float(dash.get('scale',1.)));r.bd(float(dash.get('rotation',0.)));r.bs(int(dash.get('flags',2)) if offset is not None else 0)
+        if area:r.raw(bytes(area)+b'\0'*(512-len(area)))
+        h.handle(0,code=5)
+        for dash,offset in zip(dashes,texts):h.handle(dash.get('style',0) if offset is not None else 0,code=5)
         self.store(57,handle,(r,s,h))
-    def block(self,handle,control,name,begin,end,entities,layout):
+    def block(self,handle,control,name,begin,end,entities,layout,base=(0.,0.,0.),inserts=(),anonymous=False,units=0):
         r,s,h=self.object(49,handle,control);s.tu(name);r.bs(0)
-        for _ in range(5):r.write(0,1)
-        r.bl(len(entities));r.point([0.,0.,0.]);s.tu('');r.u8(0);s.tu('');r.bl(0);r.bs(0);r.write(1,1);r.u8(0)
+        r.write(int(anonymous),1)
+        for _ in range(4):r.write(0,1)
+        r.bl(len(entities));r.point(list(base));s.tu('')
+        for _ in inserts:r.u8(1) # one non-zero byte per referencing INSERT handle
+        r.u8(0);s.tu('');r.bl(0);r.bs(units);r.write(1,1);r.u8(0)
         h.handle(0,code=5);h.handle(begin,code=3)
         for target in entities:h.handle(target,code=3)
-        h.handle(end,code=3);h.handle(layout,code=5)
+        h.handle(end,code=3)
+        for target in inserts:h.handle(target,code=4)
+        h.handle(layout,code=5)
         self.store(49,handle,(r,s,h))
     def layout(self,handle,owner,name,block,bounds):
         r,s,h=self.object(82,handle,owner)
@@ -188,7 +223,7 @@ class Database:
         self.store(65,handle,(r,s,h))
 
 
-def header_section(names,handseed,bounds,units=0):
+def header_section(names,handseed,bounds,units=0,number_format=None,linetype_scale=1.):
     """Serialize the R2018 header variable streams for a new model database."""
     r,s,h=BitWriter(),BitWriter(),BitWriter()
     def bits(values):
@@ -205,9 +240,14 @@ def header_section(names,handseed,bounds,units=0):
     def color(aci=256):r.bs(aci);r.bl(-1023410176);r.u8(0) # CMC ByLayer method C3
     r.bll(0);doubles([412148564080.,1.,1.,1.]);strings(['']*4);longs([24,0])
     bits([1,1,0,0,1,1,0,1,0,0,1,0,0,0,0,1,1,0,1,0,0])
-    shorts([1,3020,2,4,0,0,1,0]);longs([0,0,0])
+    numbers=number_format if isinstance(number_format,dict) else {}
+    def setting(key,default,low,high):
+        value=numbers.get(key,default)
+        return value if type(value) is int and low<=value<=high else default
+    shorts([1,3020,setting('linearUnits',2,1,5),setting('linearPrecision',4,0,8),setting('angularUnits',0,0,4),setting('angularPrecision',0,0,8),1,0]);longs([0,0,0])
     shorts([0,0,0,0,0,8,6,6,6,6,6,6,3,70,0,64,4,0,50])
-    doubles([1.,2.5,1.,.1,0.,0.,0.,0.,0.,0.,0.,0.,0.,0.,0.,0.,0.,0.,.5,1.,1.])
+    if type(linetype_scale) not in (int,float) or not 0<linetype_scale<1e12:linetype_scale=1.
+    doubles([float(linetype_scale),2.5,1.,.1,0.,0.,0.,0.,0.,0.,0.,0.,0.,0.,0.,0.,0.,0.,.5,1.,1.])
     s.tu('') # MENUNAME remains in the split Unicode stream in AC1032.
     longs([2461344,0,2461344,0,0,0,0,0,0,0,0]);color();r.handle(handseed,code=0)
     for name in ('layer0','standard','bylayer','material','dimstyle','mlinestyle'):ref(name)

@@ -967,8 +967,12 @@ class State:
         return other
 
 
+EMBEDDED_LAYER='\x00cad-native-embedded'
+
+
 class Reader:
-    def __init__(self,document):
+    def __init__(self,document,embedded=(),frame=None):
+        self.embedded=set(embedded);self.present={};self.page_scale=1.
         self.doc=document;page=self.page=document.first_page();resolve=document.resolve;self.counts={}
         self.layers={'PDF':{'id':'PDF','name':'PDF'}};self.entities=[];self.vertices=0;self.batch=None;self.painted=0;self.operators=0
         self.fonts={};self.functions={};self.run=None;self.subpaths=[];self.cur=None;self.start=None;self.pending=None
@@ -980,7 +984,11 @@ class Reader:
         unit=resolve(page.get('/UserUnit',1.));unit=float(unit) if isinstance(unit,(int,float)) and not isinstance(unit,bool) and 0<unit<=75000 else 1.
         x0,y0,x1,y1=crop;w,h=x1-x0,y1-y0
         base={0:(1.,0.,0.,1.,-x0,-y0),90:(0.,-1.,1.,0.,-y0,x0+w),180:(-1.,0.,0.,-1.,x0+w,y0+h),270:(0.,1.,-1.,0.,y0+h,-x0)}[rotate]
-        self.base=tuple(v*unit for v in base);width,height=((w,h) if rotate in (0,180) else (h,w));width*=unit;height*=unit
+        self.base=tuple(v*unit for v in base)
+        if frame:
+            # CAD Native plot frame: page points back to drawing units for re-import.
+            scale,ox,oy=frame;self.page_scale=scale;self.base=affine(self.base,(1/scale,0.,0.,1/scale,-ox/scale,-oy/scale))
+        width,height=((w,h) if rotate in (0,180) else (h,w));width*=unit;height*=unit
         self.info={'mediaBox':media,'cropBox':crop,'rotate':rotate,'userUnit':unit,'size':[width,height]}
         def corners(b):return {(round(x,3),round(y,3)) for x,y in (self.point(self.base,p) for p in ((b[0],b[1]),(b[2],b[1]),(b[2],b[3]),(b[0],b[3])))}
         self.paper=[corners(media),corners(crop)]
@@ -1121,6 +1129,10 @@ class Reader:
         if word==b'BDC':
             entry=None
             if len(args)>=2 and args[-2]=='/OC':entry=self.optional(args[-1],resources)
+            if len(args)>=2 and args[-2]=='/CadEntity' and isinstance(args[-1],dict) and self.embedded:
+                key=text_string(args[-1].get('/Id',b''))
+                # Paint of an entity restored from the embedded scene is not parsed again.
+                if key in self.embedded:self.present[key]=True;entry=(EMBEDDED_LAYER,False)
             self.push(entry);return
         if word==b'BMC':self.push(None);return
         if word==b'EMC':self.pop();return
@@ -1321,7 +1333,7 @@ class Reader:
             if len(points)>=4:points=simplify(points)
             pieces.extend(dashed(points,dash,gs.phase*scale) if dash else [points])
         if not pieces:return
-        dots=gs.cap!='butt' and width>HAIRLINE;clip=gs.clip;inside=contains(clip,bounds(pieces));segments=[]
+        paper=width*self.page_scale;dots=gs.cap!='butt' and paper>HAIRLINE;clip=gs.clip;inside=contains(clip,bounds(pieces));segments=[]
         for piece in pieces:
             for s,t in zip(piece,piece[1:]):
                 if s==t and not dots:continue
@@ -1331,8 +1343,8 @@ class Reader:
                     s,t=clipped
                 segments.append(s);segments.append(t)
         if not segments:return
-        style=[('rgb',gs.stroke),('linecap',gs.cap),('linejoin',gs.join),('lineweightMm',round(width*25.4/72,6))]
-        if width>HAIRLINE:style.append(('strokeWidth',float(f'{width:.6g}')))
+        style=[('rgb',gs.stroke),('linecap',gs.cap),('linejoin',gs.join),('lineweightMm',round(paper*25.4/72,6))]
+        if paper>HAIRLINE:style.append(('strokeWidth',float(f'{width:.6g}')))
         if gs.sa<1:style.append(('opacity',round(gs.sa,4)))
         self.add('LINE_SEGMENTS',(self.layer,not self.hidden,tuple(style)),segments)
     def add(self,kind,key,points):
@@ -1355,6 +1367,7 @@ class Reader:
         if self.vertices>8000000:raise DwgError('PDF_GEOMETRY_BUDGET_EXCEEDED')
         self.entity(layer,visible,dict(style),geometry,'PDF_VECTOR',{'displayOnly':True,'packetGeometry':'display-only'})
     def entity(self,layer,visible,style,geometry,native,extra=None,matrix=IDENTITY):
+        if layer==EMBEDDED_LAYER:return
         n=len(self.entities)
         self.entities.append({'id':'pdf'+str(n),'handle':str(n),'layerId':layer,'matrix':list(matrix),'geometry':geometry,'style':style,'nativeType':native,
             'decodeStatus':'decoded','visible':visible,**(extra or {})})
@@ -1529,8 +1542,30 @@ PAINT={b'S':(True,False),b's':(True,False,True),b'f':(False,True),b'F':(False,Tr
 TEXT_OPERATORS={b'BT',b'ET',b'Tf',b'Tc',b'Tw',b'Tz',b'TL',b'Ts',b'Tr',b'Td',b'TD',b'Tm',b'T*',b'Tj',b'TJ',b"'",b'"'}
 
 
+def embedded_scene(document):
+    """Embedded CAD scene of a CAD Native PDF export, or None."""
+    from .embedded_scene import unpack
+    node=document.resolve(document.catalog.get('/CadNativeScene'))
+    if not isinstance(node,dict) or '_stream' not in node:return None
+    try:return unpack(document.decode(node,256*1024*1024))
+    except DwgError as error:
+        if 'LIMIT' in str(error):raise
+        return None
+
+
 def read(path):
-    document=Document(path);reader=Reader(document);reader.read()
+    document=Document(path);scene=embedded_scene(document)
+    if scene is not None:
+        frame=(scene.get('display') or {}).get('plotFrame')
+        frame=frame if isinstance(frame,list) and len(frame)==3 and all(isinstance(v,(int,float)) and not isinstance(v,bool) for v in frame) and frame[0]>0 else None
+        reader=Reader(document,scene['emitted'],frame);reader.read()
+        from .embedded_scene import merge
+        return merge(scene,reader.present,parse_result(path,document,reader),'PDF')
+    reader=Reader(document);reader.read()
+    return parse_result(path,document,reader)
+
+
+def parse_result(path,document,reader):
     issues=[{'code':code,**({'count':count} if count>1 else {})} for code,count in sorted(reader.counts.items())]
     issues+=[{'code':code} for code in sorted(document.issues)]
     if getattr(reader,'backdrop',None) is not None:

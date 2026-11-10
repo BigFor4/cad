@@ -27,12 +27,14 @@ test('real ECS text snapshot preserves its frame when the editor recenters meshe
     return after.map((entity, i) => ({
       id: entity.id,
       alignment: entity.geometry.alignmentPoint,
+      before: before[i].geometry.alignmentPoint,
       delta: Math.max(...entity.matrix.map((v, k) => Math.abs(v - before[i].matrix[k]))),
     }));
   }, manifest);
   expect(result).toHaveLength(3);
   for (const item of result) {
-    expect(item.alignment).toEqual([0, 0, 0]);
+    // The exported text keeps its own frame: re-centring render geometry must not move it.
+    expect(item.alignment).toEqual(item.before);
     expect(item.delta).toBeLessThan(0.002);
   }
 });

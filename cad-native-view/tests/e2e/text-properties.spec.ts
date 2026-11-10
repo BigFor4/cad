@@ -78,11 +78,12 @@ test('drawn text keeps mixed sizes when justified; context Resize and panel drag
   for(const [locale,labels] of Object.entries(textRuntimeTranslations)){
     await page.locator('.locale-selector').selectOption(locale);
     await expect(page.getByRole('textbox',{name:labels['textRuntime.drawingText'],exact:true})).toBeAttached();
-    await expect(page.getByRole('button',{name:labels['textRuntime.save'],exact:true})).toBeVisible();
+    // The text editor's own Save (aria-label), not the drawing's Save (Ctrl S) in the header.
+    await expect(page.getByLabel(labels['textRuntime.save'],{exact:true})).toBeVisible();
   }
   await page.locator('.locale-selector').selectOption('en');
   await expect(text.locator('[data-cad-size="600"]')).toBeAttached();
-  await page.getByRole('button',{name:'Save',exact:true}).click();
+  await page.getByLabel('Save',{exact:true}).click();
   await expect(text).toHaveCount(0);await page.keyboard.press('Enter');
   await page.getByRole('button',{name:'SELECT',exact:true}).click();
   const before=await page.evaluate(()=>{

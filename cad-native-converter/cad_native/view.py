@@ -180,17 +180,41 @@ def read_snapshot(path):
         elif kind=='Points':geometries=[{'kind':'POINT','point':vertices[i]} for i in indices]
         else:raise DwgError('VIEW_SNAPSHOT_INVALID: unsupported object kind')
         if obj.get('groups'):raise DwgError('VIEW_SNAPSHOT_INVALID: material groups require source-range decomposition by collector')
+        group_ids=names(obj.get('groupIds',[]),'groupIds')
         for i,g in enumerate(geometries):entities.append({'id':f'{oid}:{i}','handle':f'{oid}:{i}',
             'sourceId':'viewport','layerId':obj['layerId'],'matrix':list(m),'geometry':g,
             'style':obj.get('style',{}),'visible':bool(obj.get('visible',True)),
-            'decodeStatus':'decoded','nativeType':g['kind'],'origin':'viewport-geometry-recovery'})
+            'decodeStatus':'decoded','nativeType':g['kind'],'origin':'viewport-geometry-recovery',**({'groupIds':group_ids} if group_ids else {})})
         if len(entities)>1000000:raise DwgError('VIEW_SNAPSHOT_INVALID: expanded entity limit')
     scene={'schemaVersion':'cad-scene-0.2','source':{'format':'THREEJSVIEW'},
         'units':manifest.get('units',{'unit':'drawing-unit','status':'unknown'}),
         'layers':layers,'entities':entities,'linetypes':manifest.get('linetypes',[]),'display':manifest.get('display',{}),
         'issues':issues+[{'code':'VIEWPORT_GEOMETRY_RECOVERY_NATIVE_SEMANTICS_UNAVAILABLE'}],
         'complete':False,'autocadComparisonVerified':False}
+    inserts,groups=block_structure(manifest)
+    if inserts:scene['inserts']=inserts
+    if groups:scene['groups']=groups
     return validate_scene(scene)
+
+
+def names(value,label):
+    if not isinstance(value,list) or len(value)>64 or any(not isinstance(v,str) or len(v)>512 for v in value):raise DwgError('VIEW_SNAPSHOT_INVALID: '+label)
+    return value
+
+
+def block_structure(manifest):
+    """Block references and editor groups carried by a snapshot, validated."""
+    inserts=manifest.get('inserts',[]);groups=manifest.get('groups',[])
+    if not isinstance(inserts,list) or len(inserts)>200000 or not isinstance(groups,list) or len(groups)>100000:raise DwgError('VIEW_SNAPSHOT_INVALID: block structure limit')
+    result=[]
+    for item in inserts:
+        if not isinstance(item,dict) or not isinstance(item.get('handle'),str) or not isinstance(item.get('geometry'),dict):raise DwgError('VIEW_SNAPSHOT_INVALID: insert')
+        names(item.get('instancePath',[]),'insert path');matrix(item.get('matrix'))
+        if item.get('basePoint') is not None:finite(item['basePoint'],3)
+        result.append(item)
+    for group in groups:
+        if not isinstance(group,dict) or not isinstance(group.get('id'),str) or not isinstance(group.get('name',''),str):raise DwgError('VIEW_SNAPSHOT_INVALID: group')
+    return result,groups
 
 
 def build_view(scene,tolerance=1.,static_snaps=False,compile_text=True,primitive_cache=None,fixed_origin=None,skip_metrics=False,compact_display_entities=False,analysis=None):

@@ -116,8 +116,9 @@ class FileVersions:
         parts=path.strip('/').split('/')
         query=parse_qs(url.query)
         if method=='GET' and path=='/v1/drawings':
-            try:page=max(1,min(100000,int(query.get('page',['1'])[0])))
+            try:page=max(1,min(100000,int(query.get('page',['1'])[0])));size=int(query.get('pageSize',['10'])[0])
             except ValueError:fail(400,'INVALID_PAGE','Invalid page.')
+            if size not in (10,20,50,100):fail(400,'INVALID_PAGE_SIZE','Page size must be 10, 20, 50 or 100.')
             match={'ownerId':owner,'status':'live'}
             search=query.get('q',[''])[0][:200]
             pipeline=[{'$match':match},{'$lookup':{'from':'drawings','localField':'activeVersionId','foreignField':'id','as':'active'}},{'$unwind':'$active'}]
@@ -125,9 +126,9 @@ class FileVersions:
             status=query.get('status',[''])[0]
             pipeline.append({'$match':{'active.status':status or {'$ne':'deleted'}}})
             result=list(self.db.files.aggregate([*pipeline,{'$sort':{'createdAt':-1,'id':-1}},
-                {'$facet':{'items':[{'$skip':(page-1)*20},{'$limit':20}],'count':[{'$count':'total'}]}}]))[0]
+                {'$facet':{'items':[{'$skip':(page-1)*size},{'$limit':size}],'count':[{'$count':'total'}]}}]))[0]
             handler.json_response(200,{'items':[self.file_summary(f,f['active']) for f in result['items']],
-                'total':result['count'][0]['total'] if result['count'] else 0,'page':page,'pageSize':20})
+                'total':result['count'][0]['total'] if result['count'] else 0,'page':page,'pageSize':size})
             return True
         if len(parts)<3 or parts[:2]!=['v1','drawings']:return False
         # Upload completion and legacy conversion routes use immutable version IDs.

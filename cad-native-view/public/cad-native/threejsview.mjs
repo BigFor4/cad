@@ -43,6 +43,8 @@ export function createView(decoded,THREE,{paper=false,fontFamily=family=>JSON.st
   const {manifest,values}=decoded,root=new THREE.Group();const readOnly=Boolean(manifest.largeDisplay||manifest.scene.source?.largeDetailTile);root.name='CAD Native view';
   const origin=manifest.coordinates.origin;root.position.fromArray(origin);
   root.userData.cadCoordinates=manifest.coordinates;root.userData.cadLayers=manifest.scene.layers;root.userData.cadSnapData=manifest.snapData;
+  // Block references (no display of their own) so an export can keep BLOCK/INSERT structure.
+  root.userData.cadInserts=manifest.scene.inserts||manifest.scene.entities.filter(e=>['INSERT','MINSERT'].includes(e.geometry?.kind)).map(e=>({id:e.id,handle:e.handle,sourceId:e.sourceId,instancePath:e.instancePath||[],layerId:e.layerId,matrix:e.matrix,geometry:e.geometry,style:e.style,blockName:e.blockName,basePoint:e.basePoint,blockInsertUnits:e.blockInsertUnits,nativeLayerId:e.nativeLayerId}));
   root.userData.cadSource=manifest.scene.source;root.userData.cadUnits=manifest.scene.units;root.userData.cadLinetypes=manifest.scene.linetypes||[];root.userData.cadDisplay=manifest.scene.display||{};
   const entities=new Map(manifest.scene.entities.map(e=>[e.id,e]));
   const glyphs=new Map();
@@ -83,7 +85,7 @@ export function createView(decoded,THREE,{paper=false,fontFamily=family=>JSON.st
       object.userData.cadDisplayOnly=true;object.userData.locked=true;
     }
     object.userData.cadOriginalDisplayColor=object.material.color.getHex();object.userData.cadOriginalStyle=item.style;object.userData.cadSourceColor='#'+rgb(item.style,paper).toString(16).padStart(6,'0');
-    if(!readOnly&&(item.kind==='Line'||item.kind==='LineSegments')&&entities.has(item.entityId)&&entities.get(item.entityId).packetGeometry!=='display-only'){object.userData.cadAnalytic=entities.get(item.entityId);object.userData.cadOriginalPositions=Array.from(data);}
+    if(!readOnly&&!item.role&&entities.has(item.entityId)&&entities.get(item.entityId).packetGeometry!=='display-only'){object.userData.cadAnalytic=entities.get(item.entityId);object.userData.cadOriginalPositions=item.kind==='Line'||item.kind==='LineSegments'?Array.from(data):data.slice();}
     if(item.kind==='Line'||item.kind==='LineSegments')attachStroke(object,item.style,THREE);
     root.add(object);
   }
@@ -118,7 +120,25 @@ export function createView(decoded,THREE,{paper=false,fontFamily=family=>JSON.st
     }else root.add(object);
   }
   attachTextSelection(root,manifest,THREE);
-  root.updateMatrixWorld(true);root.traverse(object=>{if(object.geometry)object.userData.cadInitialWorld=object.matrixWorld.clone();});return root;
+  restoreEditorGroups(root,manifest.scene,THREE);
+  root.updateMatrixWorld(true);root.traverse(object=>{if(!object.geometry)return;object.userData.cadInitialWorld=object.matrixWorld.clone();
+    // First vertex as loaded: tells a later pivot rebase (geometry translated, matrix compensated) from an edit.
+    const position=object.geometry.getAttribute?.('position');if(position?.count)object.userData.cadInitialVertex=[position.getX(0),position.getY(0),position.getZ(0)];});return root;
+}
+
+// Editor GROUPs are UI grouping (not blocks): rebuild the drawing-group nodes captureSnapshot
+// recorded as groupIds (outermost first) so a re-imported view groups the same members.
+function restoreEditorGroups(root,scene,THREE){
+  const chains=new Map();for(const entity of scene.entities||[])if(Array.isArray(entity.groupIds)&&entity.groupIds.length)chains.set(entity.id,entity.groupIds.map(String));
+  if(!chains.size)return;
+  const names=new Map((scene.groups||[]).map(group=>[String(group.id),String(group.name||'Group layer')])),nodes=new Map();
+  const node=chain=>{let parent=root;
+    for(let depth=1;depth<=chain.length;depth++){const key=JSON.stringify(chain.slice(0,depth)),id=chain[depth-1];let group=nodes.get(key);
+      if(!group){group=new THREE.Group();group.name=names.get(id)||'Group layer';
+        group.userData={drawType:'drawing-group',entityType:'GROUP',layerName:'0',drawingLayerName:'0',drawingEntityId:id};nodes.set(key,group);parent.add(group);}
+      parent=group;}
+    return parent;};
+  for(const object of [...root.children]){const id=object.userData.cadExportText?.id??object.userData.cadTextGroup?.entityId??object.userData.cadEntityId,chain=id&&chains.get(id);if(chain)node(chain).add(object);}
 }
 
 const strokeKeys=new Set(['lineweightCode','resolvedLineweightMm','lineweightMm','strokeWidth','linecap','linejoin','linetypeMode','linetypeHandle','resolvedLinetypeHandle','linetypeScale']);
@@ -128,11 +148,42 @@ function inkStyle(hex){return (hex&0xffffff)===0xffffff?{aci:7,resolvedAci:7}:{r
 export function captureSnapshot(root,THREE,{includeHidden=true}={}) {
   root.updateMatrixWorld(true);const objects=[],entities=[],layers=new Map((root.userData.cadLayers||[]).map(l=>[l.id,{...l}]));
   const worldFromView=root.userData.cadCoordinates?.viewToWcs||[1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1];
-  const replaced=new Set(),nativeTextCohorts=new Map(),exportedText=new Set();
+  const replaced=new Set(),nativeTextCohorts=new Map(),exportedText=new Set(),pathDeltas=new Map(),groups=new Map();
+  // An INSERT stays a block only while every exported member moved with one rigid delta.
+  const noteDelta=(path,delta)=>{for(let depth=1;depth<=(path||[]).length;depth++){const key=JSON.stringify(path.slice(0,depth)),entry=pathDeltas.get(key);
+    if(!entry)pathDeltas.set(key,{delta,consistent:true});else if(entry.consistent&&!entry.delta.elements.every((v,i)=>Math.abs(v-delta.elements[i])<1e-8))entry.consistent=false;}};
+  // Editor GROUPs (drawing-group nodes) are UI groups, kept apart from block structure.
+  const groupIds=object=>{const ids=[];for(let p=object.parent;p;p=p.parent)if(p.userData?.drawType==='drawing-group'&&!p.userData.cadTextGroup){const id=String(p.userData.drawingEntityId||'group:'+p.uuid);ids.unshift(id);if(!groups.has(id))groups.set(id,{id,name:p.name||'Group'});}return ids;};
   root.traverse(object=>{for(const source of object.odaImportedTextEdit?.sources || [])replaced.add(source);});
+  // A recolour changes ink only: keep the source lineweight/linetype. White editor
+  // ink is the background-following ACI 7, not true-colour white that vanishes on paper.
   const initialMatrix=object=>{const value=object.userData.cadInitialWorld;return value?.clone?value.clone():value?.elements?new THREE.Matrix4().fromArray(value.elements):null;};
+  // The editor may re-centre a picked object's pivot: geometry moves by -c and the matrix by +c.
+  // The source geometry then sits at matrixWorld*T(-c); c is how far the first vertex moved.
+  const rebase=object=>{const first=object.userData.cadInitialVertex,position=object.geometry?.getAttribute?.('position');
+    return first&&position?.count?[first[0]-position.getX(0),first[1]-position.getY(0),first[2]-position.getZ(0)]:[0,0,0];};
+  const sourceWorld=object=>{const c=rebase(object),world=object.matrixWorld.clone();return c.some(v=>v)?world.multiply(new THREE.Matrix4().makeTranslation(-c[0],-c[1],-c[2])):world;};
+  const sameShape=(original,array,c)=>original?.length===array.length&&original.every((v,i)=>{const d=v-c[i%3]-array[i];return d===0||Math.abs(d)<=1e-6+2e-7*Math.abs(v);});
+  const exportStyle=object=>{const currentColor=object.material?.color?.getHex?.()??0xffffff,explicit=object.userData.textColor||object.userData.lineColor,sourceStyle=object.userData.cadOriginalStyle;
+    const recolor=hex=>({...strokeStyle(sourceStyle),...inkStyle(hex)});
+    return explicit&&explicit!==object.userData.cadSourceColor?recolor(parseInt(explicit.replace("#",""),16)):currentColor===object.userData.cadOriginalDisplayColor?sourceStyle:recolor(currentColor);};
+  const shown=object=>{let visible=drawn(object);for(let p=object.parent;p;p=p.parent)visible=visible&&p.visible;return visible;};
+  // One entity may be drawn by several objects (outline, fill, wide-polyline ribbon). It is
+  // exported once, as its analytic source, only while every one of those objects is unedited
+  // and shares one rigid transform, ink and visibility; otherwise each object exports as drawn.
+  const analyticCohorts=new Map();
+  root.traverse(object=>{const analytic=object.userData?.cadAnalytic;if(!analytic||object.userData.odaMergedRender||replaced.has(object))return;
+    if(object.odaMergedRecord)object.updateWorldMatrix(true,false);
+    const position=object.geometry?.getAttribute?.('position'),original=object.userData.cadOriginalPositions,initial=initialMatrix(object);
+    const entry=analyticCohorts.get(analytic.id)||{consistent:true};analyticCohorts.set(analytic.id,entry);
+    if(!entry.consistent)return;
+    if(!position||!initial||!sameShape(original,position.array,rebase(object))){entry.consistent=false;return;}
+    const delta=sourceWorld(object).multiply(initial.invert()),style=JSON.stringify(exportStyle(object)),visible=shown(object);
+    if(!entry.delta)Object.assign(entry,{delta,style,visible});
+    else if(style!==entry.style||visible!==entry.visible||!delta.elements.every((v,i)=>Math.abs(v-entry.delta.elements[i])<1e-8))entry.consistent=false;
+  });
   root.traverse(object=>{const native=object.userData.cadExportText,initial=initialMatrix(object);if(!native||!initial)return;
-    const key=native.id,cohort=nativeTextCohorts.get(key)||[];cohort.push({object,native,delta:object.matrixWorld.clone().multiply(initial.invert())});nativeTextCohorts.set(key,cohort);
+    const key=native.id,cohort=nativeTextCohorts.get(key)||[];cohort.push({object,native,delta:sourceWorld(object).multiply(initial.invert())});nativeTextCohorts.set(key,cohort);
   });
   root.traverse(object=>{
     if(replaced.has(object))return;
@@ -156,42 +207,48 @@ export function captureSnapshot(root,THREE,{includeHidden=true}={}) {
     // GPU render batches are a display cache of their hidden, still-present sources.
     if(object.userData?.odaMergedRender||object.userData?.cadDecoration||!object.geometry||(!includeHidden&&!drawn(object))||object.userData?.cadRole==='helper'||object.isTransformControls)return;
     const layer=String(object.userData.cadLayerId||'viewport-default');if(!layers.has(layer))layers.set(layer,{id:layer,name:layer});
-    let visible=drawn(object);for(let p=object.parent;p;p=p.parent)visible=visible&&p.visible;
+    const visible=shown(object);
     // Batched sources skip per-frame matrix updates; resolve the current transform now.
     if(object.odaMergedRecord)object.updateWorldMatrix(true,false);
-    const id=object.uuid,currentColor=object.material?.color?.getHex?.()??0xffffff,explicit=object.userData.textColor||object.userData.lineColor,sourceStyle=object.userData.cadOriginalStyle;
-    // A recolour changes ink only: keep the source lineweight/linetype. White editor
-    // ink is the background-following ACI 7, not true-colour white that vanishes on paper.
-    const recolor=hex=>({...strokeStyle(sourceStyle),...inkStyle(hex)});
-    const style=explicit&&explicit!==object.userData.cadSourceColor?recolor(parseInt(explicit.replace("#",""),16)):currentColor===object.userData.cadOriginalDisplayColor?sourceStyle:recolor(currentColor);
+    const id=object.uuid,style=exportStyle(object);
     const wcs=new THREE.Matrix4().fromArray(transpose(worldFromView));
     const sourceText=object.userData.cadExportText,cohort=sourceText&&nativeTextCohorts.get(sourceText.id);
     if(cohort?.length&&cohort.every(entry=>!replaced.has(entry.object)&&entry.object.visible===object.visible&&entry.delta.elements.every((v,i)=>Math.abs(v-cohort[0].delta.elements[i])<1e-8)&&JSON.stringify(entry.object.userData.cadOriginalStyle)===JSON.stringify(object.userData.cadOriginalStyle)&&(!entry.object.userData.textColor||entry.object.userData.textColor===entry.object.userData.cadSourceColor)&&(!entry.object.userData.lineColor||entry.object.userData.lineColor===entry.object.userData.cadSourceColor))){
       if(!exportedText.has(sourceText.id)){
         exportedText.add(sourceText.id);
-        entities.push({...sourceText,layerId:layer,matrix:transpose(wcs.clone().multiply(cohort[0].delta).multiply(new THREE.Matrix4().fromArray(transpose(sourceText.matrix))).toArray()),visible,style,origin:'viewport-native-text'});
+        noteDelta(sourceText.instancePath,cohort[0].delta);
+        entities.push({...sourceText,layerId:layer,matrix:transpose(wcs.clone().multiply(cohort[0].delta).multiply(new THREE.Matrix4().fromArray(transpose(sourceText.matrix))).toArray()),visible,style,groupIds:groupIds(object),origin:'viewport-native-text'});
       }return;
     }
     if(object.userData.cadText){
       const textFrame=object.matrixWorld.clone(),raster=object.userData.cadTextRaster || object.userData.cadTextFrameBounds;
       if(raster){object.geometry.computeBoundingBox();const bounds=object.geometry.boundingBox;
         textFrame.multiply(new THREE.Matrix4().makeTranslation(bounds.min.x-raster.left,bounds.max.y-raster.top,0));}
-      entities.push({...object.userData.cadText,layerId:layer,matrix:transpose(wcs.clone().multiply(textFrame).toArray()),visible,style,origin:'viewport-geometry-recovery'});return;}
+      entities.push({...object.userData.cadText,layerId:layer,matrix:transpose(wcs.clone().multiply(textFrame).toArray()),visible,style,groupIds:groupIds(object),origin:'viewport-geometry-recovery'});return;}
     const position=object.geometry.getAttribute('position');if(!position)return;
-    const original=object.userData.cadOriginalPositions,analytic=object.userData.cadAnalytic;
-    if(analytic&&original?.length===position.array.length&&original.every((v,i)=>v===position.array[i])&&object.userData.cadInitialWorld){
-      const delta=object.matrixWorld.clone().multiply(object.userData.cadInitialWorld.clone().invert());
-      const matrix=wcs.clone().multiply(delta).multiply(new THREE.Matrix4().fromArray(transpose(analytic.matrix)));
-      entities.push({...analytic,layerId:layer,matrix:transpose(matrix.toArray()),visible,style,origin:'viewport-geometry-recovery'});return;
+    const analytic=object.userData.cadAnalytic,analyticCohort=analytic&&analyticCohorts.get(analytic.id);
+    if(analyticCohort?.consistent&&analyticCohort.delta){
+      if(analyticCohort.exported)return;
+      analyticCohort.exported=true;
+      const matrix=wcs.clone().multiply(analyticCohort.delta).multiply(new THREE.Matrix4().fromArray(transpose(analytic.matrix)));
+      noteDelta(analytic.instancePath,analyticCohort.delta);
+      entities.push({...analytic,layerId:layer,matrix:transpose(matrix.toArray()),visible,style,groupIds:groupIds(object),origin:'viewport-geometry-recovery'});return;
     }
     if(object.geometry.groups?.length)throw Error('Decompose material groups before snapshot; implicit layer mapping is not allowed');
     if(object.isInstancedMesh)throw Error('InstancedMesh snapshot requires explicit instance decomposition');
     const positions=[];for(let i=0;i<position.count;i++)positions.push(position.getX(i),position.getY(i),position.getZ(i));
     const indices=object.geometry.index?Array.from(object.geometry.index.array):null;
     const total=indices?.length??position.count,start=object.geometry.drawRange.start,count=Math.min(object.geometry.drawRange.count,total-start);
-    objects.push({id,role:'drawing',kind:object.isMesh?'Mesh':object.isLineSegments?'LineSegments':object.isLineLoop?'LineLoop':object.isLine?'Line':object.isPoints?'Points':'unsupported',layerId:layer,visible,matrix:object.matrixWorld.toArray(),matrixStorage:'column-major',positions,indices,drawRange:{start,count},style});
+    objects.push({id,role:'drawing',kind:object.isMesh?'Mesh':object.isLineSegments?'LineSegments':object.isLineLoop?'LineLoop':object.isLine?'Line':object.isPoints?'Points':'unsupported',layerId:layer,visible,matrix:object.matrixWorld.toArray(),matrixStorage:'column-major',positions,indices,drawRange:{start,count},style,groupIds:groupIds(object)});
   });
-  return {schemaVersion:'threejsview-snapshot-v1',linetypes:root.userData.cadLinetypes||[],display:root.userData.cadDisplay||{},units:root.userData.cadUnits||{unit:'drawing-unit',status:'unknown'},coordinates:{viewToWcs:worldFromView},layers:[...layers.values()],objects,entities};
+  const wcs=new THREE.Matrix4().fromArray(transpose(worldFromView)),inserts=[],sources=[];
+  root.traverse(object=>{if(object.userData.cadInserts)sources.push(...object.userData.cadInserts);});
+  for(const insert of sources){
+    const entry=pathDeltas.get(JSON.stringify([...(insert.instancePath||[]),String(insert.handle)]));
+    if(!entry?.consistent||!insert.geometry)continue;
+    inserts.push({...insert,matrix:transpose(wcs.clone().multiply(entry.delta).multiply(new THREE.Matrix4().fromArray(transpose(insert.matrix))).toArray())});
+  }
+  return {schemaVersion:'threejsview-snapshot-v1',linetypes:root.userData.cadLinetypes||[],display:root.userData.cadDisplay||{},units:root.userData.cadUnits||{unit:'drawing-unit',status:'unknown'},coordinates:{viewToWcs:worldFromView},layers:[...layers.values()],objects,entities,inserts,groups:[...groups.values()]};
 }
 
 export function createStaticSnapIndex(data) {

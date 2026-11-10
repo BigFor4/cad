@@ -88,6 +88,9 @@ def _read_native(path, max_input=128*1024*1024, progress=None, compact=False):
         report['display']=read_display_header(container)
     except DwgError as error:
         report['display']={'status':'unavailable','reason':str(error)}
+    if 'insertUnits' in report['display']:
+        # Header INSUNITS (block auto-scaling units) only; coordinates stay unit-less drawing units.
+        report['units']['insertUnits']=report['display'].pop('insertUnits')
     report['display']['annotationScale']=annotation_scale
     return report
 

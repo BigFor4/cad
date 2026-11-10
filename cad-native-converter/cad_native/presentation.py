@@ -31,6 +31,12 @@ def analytic_paths(scene,tolerance):
     return result
 
 
+def gzip_payload(data):
+    """Raw JSON of a gzip member; the PDF stream applies its own FlateDecode."""
+    import gzip
+    return gzip.decompress(data)
+
+
 def pdf_number(value):
     # ISO 32000 real numbers do not support exponent notation. Tiny rotation
     # residues formatted with %g otherwise corrupt the operand stack of Tm.
@@ -152,20 +158,23 @@ def plot_report(frame,paper,painted):
 def svg(scene,destination,tolerance=1.,paper=True):
     manifest,operations,texts,bounds,frame=paint(scene,tolerance,paper);x,y,X,Y=bounds
     scale,_,_,page_width,page_height=frame;margin=MARGIN/scale
-    fragments=[];font_css={};issues=[issue for item in texts for issue in item['layout']['issues']]
+    fragments=[];font_css={};issues=[issue for item in texts for issue in item['layout']['issues']];signatures={}
     def p(point):return f'{point[0]:.12g},{-point[1]:.12g}'
+    def sign(entity,*values):signatures.setdefault(entity,[]).append('|'.join(values))
     def identity(key):
         layer,entity,role=key
         return f'data-cad-layer="{html.escape(layer,quote=True)}" data-cad-entity-id="{html.escape(entity,quote=True)}"'+(f' data-cad-role="{role}"' if role else '')
     for op in operations:
         if op[0]=='fill':
             d=' '.join('M'+' L'.join(p(v) for v in polygon)+' Z' for polygon in op[2])
+            sign(op[1][1],'path',d,f'#{op[3]:06x}','','')
             fragments.append(f'<path {identity(op[1])} d="{d}" fill="#{op[3]:06x}"/>');continue
         if op[0]=='stroke':
             _,key,commands,value,points,cap,join=op
             d=' '.join(name+' '.join(p(v) for v in vertices) for name,vertices in commands)
             # A 0 mm lineweight is the thinnest line the device can draw, not an absent stroke.
             width=' stroke-width="1" vector-effect="non-scaling-stroke"' if points<=0 else f' stroke-width="{points/scale:.12g}"'
+            sign(key[1],'path',d,'none',f'#{value:06x}','1' if points<=0 else f'{points/scale:.12g}')
             fragments.append(f'<path {identity(key)} d="{d}" fill="none" stroke="#{value:06x}"{width} stroke-linecap="{cap}" stroke-linejoin="{join}"'+(' stroke-miterlimit="10"' if join=='miter' else '')+'/>');continue
         _,item,base=op;m=item['matrix']
         for line in item['layout']['lines']:
@@ -178,13 +187,18 @@ def svg(scene,destination,tolerance=1.,paper=True):
                 else:issues.append('FONT_NOT_EMBEDDED')
                 v=transform(m,[c['x'],c['y'],0]);w=c['widthFactor']
                 affine=[m[0]*w,-m[4]*w,-m[1],m[5],v[0],-v[1]];fill=ink(c['rgb'],paper) if c.get('rgb') is not None else base
-                fragments.append(f'<text transform="matrix({" ".join(format(a,".12g") for a in affine)})" font-family="{family}" font-size="{c["fontSize"]:.12g}" fill="#{fill:06x}">{html.escape(c["char"])}</text>')
+                transform_text='matrix('+' '.join(format(a,'.12g') for a in affine)+')'
+                sign(item['entityId'],'text',transform_text,f'#{fill:06x}',c['char'])
+                fragments.append(f'<text {identity((item["layerId"],item["entityId"],None))} transform="{transform_text}" font-family="{family}" font-size="{c["fontSize"]:.12g}" fill="#{fill:06x}">{html.escape(c["char"])}</text>')
     report=plot_report(frame,paper,not paper)
     # Paper output stays a transparent canvas (no white sheet rectangle in the content).
     # Model colours need their dark background, carried by CSS so it never becomes geometry.
     backdrop='' if paper else f' style="background-color:{report["background"]["color"]}"'
     metadata=html.escape(json.dumps({'complete':False,'unsupported':manifest['metrics']['unsupportedTypes'],'plot':report}))
-    Path(destination).write_text(f'<svg xmlns="http://www.w3.org/2000/svg" width="{page_width:.8g}pt" height="{page_height:.8g}pt" viewBox="{x-margin:.12g} {-Y-margin:.12g} {X-x+2*margin:.12g} {Y-y+2*margin:.12g}"{backdrop}><metadata>{metadata}</metadata><style>{"".join(font_css.values())}</style>{"".join(fragments)}</svg>',encoding='utf-8')
+    from .embedded_scene import pack,fingerprint
+    # Source entities for lossless re-import by CAD Native; other SVG tools ignore metadata.
+    embedded=base64.b64encode(pack(scene,{key:fingerprint(values) for key,values in signatures.items()})).decode('ascii')
+    Path(destination).write_text(f'<svg xmlns="http://www.w3.org/2000/svg" width="{page_width:.8g}pt" height="{page_height:.8g}pt" viewBox="{x-margin:.12g} {-Y-margin:.12g} {X-x+2*margin:.12g} {Y-y+2*margin:.12g}"{backdrop}><metadata>{metadata}</metadata><metadata id="cad-native-scene">{embedded}</metadata><style>{"".join(font_css.values())}</style>{"".join(fragments)}</svg>',encoding='utf-8')
     return {'profile':'static-2d-subset','objects':len(manifest['objects']),'textRuns':len(texts),'issues':sorted(set(issues)),'plot':report,
         'limitations':['Top-view projection; complete plot layouts, clipping, plot style tables and native replay are not preserved.']}
 
@@ -199,7 +213,15 @@ def pdf(scene,destination,tolerance=1.):
         return b'<< /Length '+str(len(compressed)).encode()+b' /Filter /FlateDecode '+extra.encode()+b' >>\nstream\n'+compressed+b'\nendstream'
     def point(p):return pdf_number(p[0]*scale+ox)+' '+pdf_number(p[1]*scale+oy)
     def channels(value):return ' '.join(f'{((value>>k)&255)/255:.5g}' for k in (16,8,0))
+    # Each entity's paint is tagged so a CAD Native re-import can restore the source entity.
+    tagged=[None];emitted={}
+    def tag(entity):
+        if entity==tagged[0]:return
+        if tagged[0] is not None:contents.append('EMC')
+        tagged[0]=entity
+        if entity is not None:contents.append('/CadEntity << /Id <'+str(entity).encode('utf-8').hex()+'> >> BDC');emitted[entity]=None
     for op in operations:
+        tag(op[1][1] if op[0]!='text' else op[1]['entityId'])
         if op[0]=='fill':
             contents.append(channels(op[3])+' rg\n'+' '.join(point(polygon[0])+' m '+' '.join(point(p)+' l' for p in polygon[1:])+' h' for polygon in op[2])+' f');continue
         if op[0]=='stroke':
@@ -220,6 +242,7 @@ def pdf(scene,destination,tolerance=1.):
                 p=transform(m,[c['x'],c['y'],0]);w=c['widthFactor']
                 matrix=[scale*m[0]*w,scale*m[4]*w,scale*m[1],scale*m[5],p[0]*scale+ox,p[1]*scale+oy]
                 contents.append(f'BT /{entry["name"]} '+pdf_number(c['fontSize'])+' Tf '+ ' '.join(pdf_number(v) for v in matrix)+f' Tm <{gid:04X}> Tj ET')
+    tag(None)
     catalog=add('');pages=add('');page=add('');resources=[]
     for entry in fonts.values():
         face=entry['face'];name=entry['name'];font_file=add(stream(face.data,f'/Length1 {len(face.data)}'))
@@ -235,7 +258,11 @@ def pdf(scene,destination,tolerance=1.):
         resource=add(f'<< /Type /Font /Subtype /Type0 /BaseFont /CAD{name} /Encoding /Identity-H /DescendantFonts [{cid} 0 R] /ToUnicode {unicode} 0 R >>')
         resources.append(f'/{name} {resource} 0 R')
     content=add(stream('\n'.join(contents).encode()))
-    objects_pdf[catalog-1]=f'<< /Type /Catalog /Pages {pages} 0 R >>'.encode()
+    from .embedded_scene import pack
+    # Plot frame maps page points back to drawing units for re-import.
+    packed=pack({**scene,'display':{**scene.get('display',{}),'plotFrame':[scale,ox,oy]}},emitted)
+    embedded=add(stream(gzip_payload(packed),'/Type /CadNativeScene'))
+    objects_pdf[catalog-1]=f'<< /Type /Catalog /Pages {pages} 0 R /CadNativeScene {embedded} 0 R >>'.encode()
     objects_pdf[pages-1]=f'<< /Type /Pages /Kids [{page} 0 R] /Count 1 >>'.encode()
     objects_pdf[page-1]=f'<< /Type /Page /Parent {pages} 0 R /MediaBox [0 0 {page_width:.8g} {page_height:.8g}] /Resources << /Font << {" ".join(resources)} >> >> /Contents {content} 0 R >>'.encode()
     output=bytearray(b'%PDF-1.7\n%\xe2\xe3\xcf\xd3\n');offsets=[0]

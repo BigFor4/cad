@@ -87,7 +87,16 @@ class PresentationTests(unittest.TestCase):
             self.assertTrue(font_resources)
             face=document.resolve(next(iter(font_resources.values())))
             cmap=document.stream(face['/ToUnicode']);self.assertIn('ế'.encode('utf-16-be').hex().encode(),cmap)
+            # Our own export carries the CAD scene: native entities come back, not plotted paths.
             result=read_pdf(path)
+            self.assertEqual(sorted(e['geometry']['kind'] for e in result['entities']),['LINE','TEXT'])
+            self.assertEqual(sorted(l['name'] for l in result['layers']),['Test'])
+            self.assertTrue(any(i['code']=='PDF_EMBEDDED_CAD_SCENE_RESTORED' for i in result['issues']))
+            # Without the embedded scene (another producer's PDF) the vector content is parsed.
+            data=path.read_bytes();marker=data.index(b'/CadNativeScene ')
+            end=data.index(b' R',marker)+2;plain=Path(directory)/'plain.pdf'
+            plain.write_bytes(data[:marker]+b' '*(end-marker)+data[end:])
+            result=read_pdf(plain)
             self.assertTrue(any(e['geometry']['kind']=='LINE_SEGMENTS' for e in result['entities']))
             self.assertTrue(any('Tj' in i['code'] for i in result['issues']))
             svg_path=Path(directory)/'output.svg';svg(scene(),svg_path)

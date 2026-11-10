@@ -9,6 +9,12 @@ from .scene import analyze, add, scale, dot
 UNITS={'drawing-unit':0,'inch':1,'feet':2,'mm':4,'cm':5,'m':6}
 
 
+def insertion_units(units):
+    """Header INSUNITS: the decoded source value, else the code of a known drawing unit."""
+    value=units.get('insertUnits')
+    return value if type(value) is int and 0<=value<=24 else UNITS.get(units.get('unit'),0)
+
+
 def read(path):
     data=Path(path).read_bytes()
     if len(data)>128*1024*1024:raise DwgError('DXF input limit')
@@ -21,7 +27,8 @@ def read(path):
     for i in range(0,len(lines),2):
         try:code=int(lines[i].strip())
         except ValueError:raise DwgError('Invalid DXF group code')
-        pairs.append((code,lines[i+1].strip()))
+        # Text content (1: string, 3: continuation chunk) keeps its spaces; other values are trimmed.
+        pairs.append((code,lines[i+1] if code in (1,3) else lines[i+1].strip()))
     if not pairs or pairs[-1]!=(0,'EOF'):raise DwgError('Missing DXF EOF')
     records=[];section=None;current=None;i=0;version=None;unit=0
     while i<len(pairs):
@@ -99,7 +106,28 @@ def read(path):
         # 370: -1 ByLayer, -2 ByBlock (no block here: default), -3 Default (LWDEFAULT), else 1/100 mm.
         weight=int(num(r,370,-1));style['lineweightCode']=lineweight_index(weight)
         style['lineweightMm']=layers[layer].get('lineweightMm',DEFAULT_MM) if weight==-1 else DEFAULT_MM if weight<0 else enumerated(weight/100)/100
-    return {'schemaVersion':'cad-scene-0.2','source':{'format':'DXF','version':version},'units':{'unit':next((k for k,v in UNITS.items() if v==unit),'drawing-unit'),'status':'header'},
+    # GROUP objects (OBJECTS section): members are entity handles (340); names come from ACAD_GROUP.
+    names_by_handle={}
+    for r in records:
+        if r['section']=='OBJECTS' and r['type']=='DICTIONARY':
+            pending=None
+            for code,value in r['pairs']:
+                if code==3:pending=value
+                elif code in (350,360) and pending is not None:names_by_handle[value.upper()]=pending;pending=None
+    groups=[];membership={}
+    for r in records:
+        if r['section']!='OBJECTS' or r['type']!='GROUP':continue
+        handle=str(get(r,5,'')).upper();members={str(v).upper() for c,v in r['pairs'] if c==340}
+        description=string(get(r,300,'')).strip();name=names_by_handle.get(handle)
+        if name and description and re.sub(r'\s+','_',description).casefold()==name.split('$')[0].casefold():name,description=description,''
+        groups.append({'id':'group:dxf:'+handle,'name':name or description or 'Group','description':description,
+                       'selectable':bool(int(num(r,71,1))),'origin':'native-group','size':len(members)})
+        for member in members:membership.setdefault(member,[]).append(groups[-1])
+    for entity in entities:
+        chain=membership.get(str(entity.get('handle','')).upper())
+        if chain:entity['groupIds']=[g['id'] for g in sorted(chain,key=lambda g:(-g['size'],g['id']))]
+    for group in groups:group.pop('size')
+    return {'schemaVersion':'cad-scene-0.2','source':{'format':'DXF','version':version},**({'groups':groups} if groups else {}),'units':{'unit':next((k for k,v in UNITS.items() if v==unit),'drawing-unit'),'status':'header','insertUnits':unit if 0<=unit<=24 else 0},
         'layers':list(layers.values()),'entities':entities,'issues':issues,'complete':False,'autocadComparisonVerified':False}
 
 
@@ -135,13 +163,21 @@ def write(scene,path,tolerance=1.):
         name=re.sub(r'[<>/\\":;?*=|,`]','_',str(layer.get('name','Layer')))[:255].strip() or 'Layer'
         if name.casefold() in used:name+='_'+str(len(used))
         used.add(name.casefold());layer_names[layer['id']]=name
-    ms,ps=handle(),handle();active={'style':{},'visible':True,'layer':None}
+    ms,ps=handle(),handle();active={'style':{},'visible':True,'layer':None,'groups':()}
+    # Editor/native GROUPs: every record written for a grouped entity is a member with a reactor.
+    named={str(g.get('id')):g for g in scene.get('groups') or [] if isinstance(g,dict) and isinstance(g.get('id'),str)}
+    group_ids=list(dict.fromkeys([*named,*(g for e in scene['entities'] for g in e.get('groupIds') or [])]))
+    group_handles={g:handle() for g in group_ids};group_members={g:[] for g in group_ids};group_dictionary=handle()
     def aci_of(style):
         value=style.get('resolvedAci',style.get('aci',7))
         value=abs(int(value)) if type(value) in (int,float) and math.isfinite(value) else 7
         return value if 0<value<256 else 7
     def start(kind,subclass):
-        put((0,kind),(5,handle()),(330,ms),(100,'AcDbEntity'),(8,layer_names[active['layer']]))
+        record=handle();put((0,kind),(5,record))
+        if active['groups']:
+            put((102,'{ACAD_REACTORS'),*((330,group_handles[g]) for g in active['groups']),(102,'}'))
+            for g in active['groups']:group_members[g].append(record)
+        put((330,ms),(100,'AcDbEntity'),(8,layer_names[active['layer']]))
         if not active['visible']:put((60,1))
         style=active['style'];value=style.get('resolvedRgb',style.get('rgb'));put((62,aci_of(style)))
         if value is not None:put((420,int(value)&0xFFFFFF))
@@ -170,7 +206,8 @@ def write(scene,path,tolerance=1.):
             if i<len(bulges) and bulges[i]:put((42,float(bulges[i])))
         put((210,normal[0]),(220,normal[1]),(230,normal[2]))
     for entity,p in compiled:
-        active.update(style=entity.get('style',{}),visible=entity.get('visible',True),layer=entity['layerId'])
+        active.update(style=entity.get('style',{}),visible=entity.get('visible',True),layer=entity['layerId'],
+                      groups=tuple(g for g in entity.get('groupIds') or () if g in group_handles))
         if p['status']=='unsupported':issues.append({'code':'DXF_ENTITY_OMITTED','id':entity['id'],'type':entity.get('nativeType')});continue
         g=entity.get('geometry') or {};m=entity.get('matrix',IDENTITY);style=active['style']
         if g.get('kind')=='WIPEOUT':issues.append({'code':'DXF_WIPEOUT_MASK_NOT_WRITTEN','id':entity['id']})
@@ -246,7 +283,17 @@ def write(scene,path,tolerance=1.):
             issues.append({'code':'TEXT_STYLE_TRANSFORM_SUBSET','id':entity['id']})
         if g.get('kind')=='POINT':start('POINT','AcDbPoint');pt(10,transform(m,g['point']))
     # AC1024 structure AutoCAD requires: owned tables, model/paper block records, root dictionary.
-    pairs=[];root,group,plot_styles,normal=handle(),handle(),handle(),handle()
+    pairs=[];root,plot_styles,normal=handle(),handle(),handle();group=group_dictionary
+    group_entries=[];group_objects=[];names=set()
+    for g in group_ids:
+        source=named.get(g,{});label=str(source.get('name') or 'Group')
+        # AutoCAD group names are typed at the command line: no spaces; the editor name rides in 300.
+        key=re.sub(r'[<>/\\":;?*=|,`\s]+','_',label)[:200] or 'Group';base,index=key,1
+        while key.casefold() in names:index+=1;key=f'{base}${index}'
+        names.add(key.casefold());group_entries+=[(3,key),(350,group_handles[g])]
+        group_objects+=[(0,'GROUP'),(5,group_handles[g]),(102,'{ACAD_REACTORS'),(330,group),(102,'}'),(330,group),(100,'AcDbGroup'),
+            (300,str(source.get('description') or (label if label!=key else ''))),(70,0),(71,int(bool(source.get('selectable',True)))),
+            *((340,member) for member in group_members[g])]
     put((0,'SECTION'),(2,'CLASSES'),(0,'ENDSEC'),(0,'SECTION'),(2,'TABLES'))
     def table(name,records,extra=()):
         owner=handle();put((0,'TABLE'),(2,name),(5,owner),(330,0),(100,'AcDbSymbolTable'),(70,len(records)),*extra)
@@ -274,11 +321,11 @@ def write(scene,path,tolerance=1.):
         put((0,'ENDBLK'),(5,handle()),(330,record),(100,'AcDbEntity'),*paper,(8,'0'),(100,'AcDbBlockEnd'))
     put((0,'ENDSEC'),(0,'SECTION'),(2,'ENTITIES'));pairs.extend(body)
     put((0,'ENDSEC'),(0,'SECTION'),(2,'OBJECTS'),(0,'DICTIONARY'),(5,root),(330,0),(100,'AcDbDictionary'),(281,1),(3,'ACAD_GROUP'),(350,group),(3,'ACAD_PLOTSTYLENAME'),(350,plot_styles),
-        (0,'DICTIONARY'),(5,group),(330,root),(100,'AcDbDictionary'),(281,1),
+        (0,'DICTIONARY'),(5,group),(330,root),(100,'AcDbDictionary'),(281,1),*group_entries,
         (0,'ACDBDICTIONARYWDFLT'),(5,plot_styles),(330,root),(100,'AcDbDictionary'),(281,1),(3,'Normal'),(350,normal),(100,'AcDbDictionaryWithDefault'),(340,normal),
-        (0,'ACDBPLACEHOLDER'),(5,normal),(330,plot_styles),(0,'ENDSEC'),(0,'EOF'))
+        (0,'ACDBPLACEHOLDER'),(5,normal),(330,plot_styles),*group_objects,(0,'ENDSEC'),(0,'EOF'))
     tables=pairs;pairs=[]
-    put((0,'SECTION'),(2,'HEADER'),(9,'$ACADVER'),(1,'AC1024'),(9,'$HANDSEED'),(5,handle()),(9,'$INSUNITS'),(70,UNITS.get(scene['units'].get('unit'),0)),(0,'ENDSEC'))
+    put((0,'SECTION'),(2,'HEADER'),(9,'$ACADVER'),(1,'AC1024'),(9,'$HANDSEED'),(5,handle()),(9,'$INSUNITS'),(70,insertion_units(scene['units'])),(0,'ENDSEC'))
     Path(path).write_text('\n'.join(pairs+tables)+'\n',encoding='utf-8')
     return {'profile':'ascii-ac1024-geometry-subset','complete':False,'autocadComparisonVerified':False,
             'issues':issues,'layerNameMap':layer_names,'metrics':metrics,

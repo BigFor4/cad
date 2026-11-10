@@ -244,9 +244,6 @@ export default function AccountApp() {
             <LocaleSelector />
             {user && (
               <nav>
-                <button className="text-link" onClick={() => navigate('/files')}>
-                  {t('account.library')}
-                </button>
                 <button className="text-link" onClick={() => navigate('/viewer')}>
                   {t('account.viewer')}
                 </button>

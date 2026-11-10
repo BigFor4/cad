@@ -283,15 +283,47 @@ def read(path):
     try:root=ET.fromstring(data)
     except ET.ParseError as error:raise DwgError('SVG_XML_INVALID') from error
     if root.tag.rsplit('}',1)[-1]!='svg':raise DwgError('SVG_ROOT_INVALID')
-    return Reader(root,Path(path).name).read()
+    document,present=embedded(root)
+    if document is None:return Reader(root,Path(path).name).read()
+    from .embedded_scene import merge
+    emitted=document['emitted']
+    consumed={key for key,value in present.items() if key in emitted and (emitted[key] is None or emitted[key]==value)}
+    # Our own export: untagged or edited elements are read in the drawing frame it was written in.
+    parsed=Reader(root,Path(path).name,consumed,True).read()
+    return merge(document,present,parsed,'SVG')
+
+
+def element_signature(node):
+    """Same per-element signature the CAD Native SVG writer fingerprints."""
+    if local(node.tag)=='text':
+        return '|'.join(('text',node.get('transform',''),node.get('fill',''),''.join(node.itertext())))
+    return '|'.join(('path',node.get('d',''),node.get('fill',''),node.get('stroke',''),node.get('stroke-width','') if node.get('stroke','none')!='none' else ''))
+
+
+def embedded(root):
+    """Embedded CAD scene of a CAD Native export and fingerprints of its tagged elements."""
+    import base64,binascii
+    from .embedded_scene import unpack,fingerprint
+    node=next((n for n in root.iter() if local(n.tag)=='metadata' and n.get('id')=='cad-native-scene'),None)
+    if node is None or not (node.text or '').strip():return None,{}
+    try:raw=base64.b64decode(''.join(node.text.split()),validate=True)
+    except (binascii.Error,ValueError):return None,{}
+    document=unpack(raw)
+    if document is None:return None,{}
+    groups={}
+    for item in root.iter():
+        key=item.get('data-cad-entity-id')
+        if key is not None and local(item.tag) in ('path','text'):groups.setdefault(key,[]).append(element_signature(item))
+    return document,{key:fingerprint(values) for key,values in groups.items()}
 
 
 def local(tag):return tag.rsplit('}',1)[-1] if isinstance(tag,str) else ''
 
 
 class Reader:
-    def __init__(self,root,source):
+    def __init__(self,root,source,skip=(),drawing_frame=False):
         self.root=root;self.source=source;self.entities=[];self.counts={};self.layers={'svg':{'id':'svg','name':'SVG'}};self.linetypes={}
+        self.skip=set(skip);self.drawing_frame=drawing_frame
         self.ids={};self.visits=0
         for node in root.iter():
             if node.get('id'):self.ids.setdefault(node.get('id'),node)
@@ -315,9 +347,14 @@ class Reader:
         view=viewbox(box,width,height,root.get('preserveAspectRatio')) if box else IDENTITY
         # SVG is y-down from the viewport top; the scene is y-up from its bottom.
         flip=list(IDENTITY);flip[0]=scale;flip[5]=-scale;flip[7]=height*scale
-        self.base=multiply(tuple(flip),view);self.size=(width*scale,height*scale);self.viewport=box or [0.,0.,width,height]
+        self.base=multiply(tuple(flip),view)
+        # CAD Native writes drawing X,-Y user coordinates; read them back unscaled.
+        if self.drawing_frame:flip=list(IDENTITY);flip[5]=-1.;self.base=tuple(flip)
+        self.size=(width*scale,height*scale);self.viewport=box or [0.,0.,width,height]
         self.world=max(self.size)*1e-4;self.units={'unit':'mm','status':'SVG-viewport-physical'} if mm else {'unit':'px' if absolute(raw_w) else 'drawing-unit','status':'SVG-viewport-user-units'}
         self.visit(root,self.base,{},[],'svg',True,0,root=True)
+        merged=merge_glyph_runs(self.entities)
+        if merged:self.issue('SVG_TEXT_GLYPHS_JOINED',merged)
         issues=[{'code':c,**({'count':n} if n>1 else {})} for c,n in sorted(self.counts.items())]
         return {'schemaVersion':'cad-scene-0.2','source':{'format':'SVG','name':self.source,'viewport':{'size':list(self.size),'viewBox':box}},'units':self.units,
             'layers':list(self.layers.values()),'entities':self.entities,'linetypes':list(self.linetypes.values()),
@@ -355,6 +392,7 @@ class Reader:
         self.visits+=1
         if self.visits>500000:raise DwgError('SVG_ELEMENT_LIMIT')
         tag=local(node.tag)
+        if self.skip and node.get('data-cad-entity-id') in self.skip:return
         if tag in ('defs','symbol','clipPath','mask','marker','pattern','linearGradient','radialGradient','filter','style','script','title','desc','metadata','font','font-face','foreignObject','cursor','view') and not referenced:
             if tag=='foreignObject':self.issue('SVG_FOREIGN_OBJECT_OMITTED')
             if tag=='script':self.issue('SVG_SCRIPT_IGNORED')
@@ -609,3 +647,52 @@ class Reader:
         self.entities.append({'id':'svg'+str(n),'handle':str(n),'layerId':layer,'matrix':list(m),'geometry':geometry,'style':style,
             'nativeType':geometry['kind'],'decodeStatus':'decoded','visible':visible,**(extra or {})})
         if n>=200000:raise DwgError('SVG_ENTITY_LIMIT')
+
+
+def merge_glyph_runs(entities):
+    """Join consecutive one-run TEXT entities that continue one baseline into one TEXT.
+
+    Many SVG producers (PDF converters, plotters, our own glyph-positioned export) write every
+    glyph as its own <text>. As separate entities each glyph would be selected, snapped and
+    edited alone; a line of text is one entity in CAD. Glyphs join only when they are adjacent
+    in drawing order with the same layer, paint, font, height and orientation, and the next
+    origin lies on the baseline within about one em after the previous glyph's advance.
+    Returns the number of entities joined away.
+    """
+    from .text_layout import layout,font as system_font
+    def linear(m):return (m[0],m[1],m[4],m[5])
+    def em(entity):
+        # SVG font-size is the em; TEXT height is the cap height (as the reader computed it).
+        face,_,_=system_font(entity.get('textStyle',{}).get('fontName','Arial'))
+        return entity['geometry']['height']/(face.cap/face.units if face else 1/1.4)
+    def width(entity):
+        g=entity['geometry'];font=entity.get('textStyle',{}).get('fontName','Arial')
+        text=g['text'];core=text.rstrip(' ')
+        return layout({'kind':'TEXT','text':core,'height':g['height']},{'fontName':font})['width']+(len(text)-len(core))*system_advance(font,' ')*em(entity)
+    result=[];joined=0;run=None
+    for entity in entities:
+        g=entity.get('geometry') or {}
+        simple=g.get('kind')=='TEXT' and not g.get('horizontalAlign') and g.get('rotation',0.)==0. and g.get('widthFactor',1.)==1.
+        if simple and run is not None:
+            head=run['entity'];h=g['height'];a,b,c,d=linear(head['matrix'])
+            same=(entity['layerId']==head['layerId'] and entity.get('visible',True)==head.get('visible',True) and entity['style']==head['style']
+                  and entity.get('textStyle')==head.get('textStyle') and abs(h-head['geometry']['height'])<=1e-9*max(1.,h)
+                  and g.get('verticalAlign',0)==head['geometry'].get('verticalAlign',0)
+                  and all(abs(x-y)<=1e-9*max(1.,abs(x)) for x,y in zip(linear(entity['matrix']),(a,b,c,d))))
+            det=a*d-b*c
+            if same and abs(det)>1e-18:
+                # Origin of this glyph in the run's text frame (x along the baseline).
+                dx,dy=entity['matrix'][3]-head['matrix'][3],entity['matrix'][7]-head['matrix'][7]
+                local_x,local_y=(d*dx-b*dy)/det,(-c*dx+a*dy)/det
+                gap=local_x-run['advance']
+                if abs(local_y)<=.05*h and -.3*h<=gap<=1.2*h:
+                    space=system_advance(entity.get('textStyle',{}).get('fontName','Arial'),' ')*em(entity)
+                    spaces=' '*max(0,min(8,round(gap/space))) if space>0 and gap>.5*space else ''
+                    head['geometry']['text']+=spaces+g['text'];run['advance']=local_x+width(entity)
+                    joined+=1;continue
+        if simple:
+            entity={**entity,'geometry':dict(g)};run={'entity':entity,'advance':width(entity)}
+        else:run=None
+        result.append(entity)
+    entities[:]=result
+    return joined

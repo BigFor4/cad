@@ -195,6 +195,12 @@ def decode(frame, modern=True):
     elif kind in ('BLOCK','ENDBLK','SEQEND'):
         if kind == 'BLOCK':
             value['name'] = s.tu()
+    elif kind == 'APPID':
+        # Registered xdata application (e.g. AcDbDynamicBlockTrueName).
+        value['name'] = s.tu()
+        value['nativeXrefFlags'] = r.bs()
+        value['unknownFlag'] = r.u8()
+        value['xrefBlockHandle'] = frame.reference()
     elif kind == 'LAYER':
         value['name'] = s.tu()
         value['nativeXrefFlags'] = r.bs()

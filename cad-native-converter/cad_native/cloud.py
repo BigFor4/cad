@@ -715,15 +715,18 @@ class CloudStore(FileVersions):
             status = query.get('status', [''])[0]
             try:
                 page = max(1, min(100000, int(query.get('page', ['1'])[0])))
+                size = int(query.get('pageSize', ['10'])[0])
             except ValueError:
                 fail(400, 'INVALID_PAGE', 'Invalid page.')
+            if size not in (10, 20, 50, 100):
+                fail(400, 'INVALID_PAGE_SIZE', 'Page size must be 10, 20, 50 or 100.')
             match = {'ownerId': owner, 'kind': 'drawing', 'status': {'$ne': 'deleted'}}
             if status:
                 match['status'] = status if status != 'deleted' else {'$ne': 'deleted'}
             if search:
                 match['filename'] = {'$regex': re.escape(search), '$options': 'i'}
-            values = [clean(v) for v in self.db.drawings.find(match).sort([('createdAt', -1), ('id', -1)]).skip((page-1)*20).limit(20)]
-            handler.json_response(200, {'items': values, 'total': self.db.drawings.count_documents(match), 'page': page, 'pageSize': 20})
+            values = [clean(v) for v in self.db.drawings.find(match).sort([('createdAt', -1), ('id', -1)]).skip((page-1)*size).limit(size)]
+            handler.json_response(200, {'items': values, 'total': self.db.drawings.count_documents(match), 'page': page, 'pageSize': size})
             return
         if method == 'POST' and path == '/v1/drawings/uploads':
             self.limit('upload:'+owner, 100, 3600)

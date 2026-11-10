@@ -1,5 +1,6 @@
 """Original analytic scene, occurrence metrics and snap generation shared by exporters."""
 import math
+import re
 from collections import OrderedDict
 from .binary import DwgError
 from .geometry import IDENTITY, transform, cross, normalize
@@ -47,6 +48,46 @@ def occurrence_geometry(record, occurrence):
     return geometry
 
 
+def representation_source(definition,database):
+    """Block an anonymous *B/*U representation was generated from (AcDbBlockRepBTag), or None."""
+    for item in definition.get('extendedData',[]):
+        if database.get(item.get('appHandle'),{}).get('name')!='AcDbBlockRepBTag':continue
+        try:payload=bytes.fromhex(item.get('rawHex',''))
+        except ValueError:return None
+        # Code 70 (version, int16) then code 5: an 8-byte big-endian handle.
+        at=payload.find(b'\x05',3)
+        if at>=0 and len(payload)>=at+9:
+            target=database.get(format(int.from_bytes(payload[at+1:at+9],'big'),'X'),{})
+            if target.get('nativeType')=='BLOCK_HEADER' and target is not definition:return target
+    return None
+
+
+def dynamic_block_name(definition,database,depth=0):
+    """Name of the dynamic block an anonymous representation was generated from."""
+    if not str(definition.get('name','')).startswith('*'):return None
+    for item in definition.get('extendedData',[]):
+        if database.get(item.get('appHandle'),{}).get('name')!='AcDbDynamicBlockTrueName':continue
+        try:payload=bytes.fromhex(item.get('rawHex',''))
+        except ValueError:return None
+        # Xdata string (code 0): R2007+ RS character count, then UTF-16LE.
+        if len(payload)>=3 and payload[0]==0:
+            count=int.from_bytes(payload[1:3],'little')
+            if len(payload)>=3+2*count:return payload[3:3+2*count].decode('utf-16-le',errors='replace') or None
+    source=representation_source(definition,database) if depth<4 else None
+    if source is None:return None
+    return dynamic_block_name(source,database,depth+1) or (None if str(source.get('name','')).startswith('*') else source.get('name'))
+
+
+def block_insert_units(definition,database):
+    """Insertion units of a block; a representation without its own uses its source block's."""
+    for _ in range(4):
+        if definition.get('insertUnits') or not str(definition.get('name','')).startswith('*'):break
+        source=representation_source(definition,database)
+        if source is None:break
+        definition=source
+    return definition.get('insertUnits',0)
+
+
 def from_drawing(report):
     documents=[report,*report.get('xrefDrawings',[])]
     maps={d['source']['sha256']:{o['handle']:o for o in d['objects']} for d in documents}
@@ -82,16 +123,56 @@ def from_drawing(report):
             'decodeStatus':record['decodeStatus'],'nativeType':record['nativeType'],
             'worldInsertion':occurrence.get('worldInsertion')})
         parent=entities[-1]
+        # Block structure for writers that keep BLOCK/INSERT: the definition, and the
+        # member's own layer when it inherits the INSERT's layer (layer 0 in a block).
+        if record['nativeType'] in ('INSERT','MINSERT'):
+            definition=maps[source].get(record.get('blockHandle'),{})
+            if definition.get('nativeType')=='BLOCK_HEADER':
+                parent.update(blockName=dynamic_block_name(definition,maps[source]) or definition.get('name',''),basePoint=definition.get('basePoint',[0.,0.,0.]),blockInsertUnits=block_insert_units(definition,maps[source]))
+        native_layer=record.get('layerHandle')
+        if occurrence['instancePath'] and native_layer and str(native_layer)!=str(occurrence['effectiveLayerHandle']):
+            parent['nativeLayerId']=source+':'+str(native_layer)
         for index,part in enumerate(record.get('proxyDisplay',{}).get('parts',[])):
             entities.append({**parent,'id':parent['id']+f':proxy:{index}','geometry':part['geometry'],
                 'style':{**parent['style'],**part['style']},'nativeType':'PROXY_GRAPHICS','decodeStatus':'decoded',
                 'displayOnly':True,'displayProvenance':'native-cached-proxy','proxyOf':record['handle']})
     linetypes=linetype_resources(maps)
+    groups=native_groups(report,entities)
     display_issues=[{'code':'ACIS_EDGE_DISPLAY_ONLY','entities':sum(bool(e.get('acisDisplay')) for e in entities),
                      'message':'Native edges and analytic isocurves only; BRep surfaces and solid editing are not implemented.'}] if any(e.get('acisDisplay') for e in entities) else []
     return {'schemaVersion':'cad-scene-0.2','idScope':report['source']['sha256'],'source':report['source'],'units':report['units'],'linetypes':linetypes,
         'layers':layers,'entities':entities,'issues':[*report['graphIssues'],*display_issues],'display':report.get('display',{}),
-            'nativeCoverage':report['summary'],'complete':False,'autocadComparisonVerified':False}
+            **({'groups':groups} if groups else {}),'nativeCoverage':report['summary'],'complete':False,'autocadComparisonVerified':False}
+
+
+def native_groups(report,entities):
+    """Native GROUP objects of the main drawing as scene groups; members get groupIds.
+
+    A GROUP lists top-level entity/INSERT handles; every occurrence under a member INSERT is
+    in the group too. Groups whose member sets nest are ordered outermost (largest) first.
+    """
+    source=report['source']['sha256'];objects={o['handle']:o for o in report['objects']}
+    found=[o for o in report['objects'] if o.get('nativeType')=='GROUP' and o.get('decodeStatus')=='decoded']
+    if not found:return []
+    result=[];membership={}
+    for group in found:
+        owner=objects.get(group.get('ownerHandle'),{})
+        name=next((entry['name'] for entry in owner.get('entries',[]) if entry.get('handle')==group['handle']),None)
+        identity='group:'+source[:16]+':'+group['handle']
+        members={str(h).upper() for h in group.get('memberHandles',[]) if h}
+        description=str(group.get('description') or '')
+        if name and description and re.sub(r'\s+','_',description).casefold()==name.split('$')[0].casefold():name,description=description,''  # editor name kept by the writer
+        result.append({'id':identity,'name':name or description or 'Group','description':description,
+                       'selectable':bool(group.get('selectable',True)),'origin':'native-group','size':len(members)})
+        for handle in members:membership.setdefault(handle,[]).append(result[-1])
+    for entity in entities:
+        if entity.get('sourceId')!=source:continue
+        path=entity.get('instancePath') or []
+        top=str(path[0] if path else entity.get('handle','')).upper()
+        chain=membership.get(top)
+        if chain:entity['groupIds']=[g['id'] for g in sorted(chain,key=lambda g:(-g['size'],g['id']))]
+    for group in result:group.pop('size')
+    return result
 
 
 def frame_point(frame,t):

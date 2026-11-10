@@ -14,6 +14,8 @@ import { libraryTranslations } from './library';
 import { jobTranslations } from './jobs';
 import { editorParityTranslations } from './editorParity';
 import { textRuntimeTranslations } from './textRuntime';
+import { paginationTranslations } from './pagination';
+import { libraryBulkTranslations } from './libraryBulk';
 
 export const locales = [
   { code: 'vi', label: 'Vietnamese', nativeLabel: 'Tiếng Việt' },
@@ -69,6 +71,8 @@ void i18n.use(initReactI18next).init({
           ...libraryTranslations[code],
           ...jobTranslations[code],
           ...textRuntimeTranslations[code],
+          ...paginationTranslations[code],
+          ...libraryBulkTranslations[code],
           'workspace.save': code === 'vi' ? 'Lưu' : 'Save',
           'workspace.saving': code === 'vi' ? 'Đang lưu…' : 'Saving…',
           'workspace.saved': code === 'vi' ? 'Đã lưu lên cloud' : 'Saved to cloud',

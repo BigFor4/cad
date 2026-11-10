@@ -52,13 +52,7 @@ export function RibbonTools({
                 icon: 'download',
                 run: () => onExport(),
                 disabled: snapshot.readOnlyDisplay,
-              },
-              {
-                label: 'ribbon.exportPdf',
-                icon: 'file',
-                run: () => onExport('PDF'),
-                disabled: snapshot.readOnlyDisplay,
-              },
+              }
             ]
           : [{ label: 'workspace.tools', icon: 'info', run: onHelp }];
   return (

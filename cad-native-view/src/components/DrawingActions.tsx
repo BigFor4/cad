@@ -62,6 +62,64 @@ export function ActionsMenu({ label, actions }: { label: string; actions: MenuAc
   );
 }
 
+export function BulkDeleteConfirmation({
+  files,
+  done,
+  pending,
+  failed,
+  onConfirm,
+  onClose,
+}: {
+  files: StoredDrawing[];
+  done: number;
+  pending: boolean;
+  failed: StoredDrawing[];
+  onConfirm: () => void;
+  onClose: () => void;
+}) {
+  const { t } = useTranslation();
+  const shown = files.slice(0, 8);
+  return (
+    <Modal
+      title={t('libraryBulk.deleteTitle', { count: files.length })}
+      onClose={() => {
+        if (!pending) onClose();
+      }}
+    >
+      <p className="modal-description">{t('libraryBulk.deleteConfirm')}</p>
+      <ul className="bulk-delete-list">
+        {shown.map((file) => (
+          <li key={file.id} className={failed.some((f) => f.id === file.id) ? 'failed' : ''}>
+            {file.filename}
+          </li>
+        ))}
+        {files.length > shown.length && (
+          <li className="more">{t('libraryBulk.more', { count: files.length - shown.length })}</li>
+        )}
+      </ul>
+      {pending && (
+        <p role="status" className="bulk-delete-progress">
+          {t('libraryBulk.progress', { done, count: files.length })}
+          <progress max={files.length} value={done} />
+        </p>
+      )}
+      {failed.length > 0 && !pending && (
+        <p role="alert" className="portal-error">
+          {t('libraryBulk.failed', { count: failed.length })}
+        </p>
+      )}
+      <div className="dialog-actions">
+        <button className="button secondary" disabled={pending} onClick={onClose}>
+          {t('common.cancel')}
+        </button>
+        <button className="button danger-button" disabled={pending} onClick={onConfirm}>
+          {t(pending ? 'account.processing' : 'account.delete')}
+        </button>
+      </div>
+    </Modal>
+  );
+}
+
 export function DeleteConfirmation({
   file,
   version,
