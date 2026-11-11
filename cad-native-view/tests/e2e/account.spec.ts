@@ -1,5 +1,6 @@
 import { expect, test } from '@playwright/test';
 import { accountTranslations } from '../../src/i18n/account';
+import { authTranslations } from '../../src/i18n/auth';
 
 test('switches all account pages across every supported locale and persists the choice', async ({
   page,
@@ -8,7 +9,9 @@ test('switches all account pages across every supported locale and persists the 
   for (const [code, texts] of Object.entries(accountTranslations)) {
     await page.locator('.locale-selector').selectOption(code);
     await expect(page.getByRole('heading', { level: 1 })).toHaveText(texts['account.login']);
-    await expect(page.getByLabel(texts['account.email'], { exact: true })).toBeVisible();
+    await expect(
+      page.getByLabel(authTranslations[code]['auth.emailOrUsername'], { exact: true }),
+    ).toBeVisible();
     await page.getByRole('button', { name: texts['account.register'], exact: true }).click();
     await expect(page.getByRole('heading', { level: 1 })).toHaveText(texts['account.register']);
     await expect(page.getByLabel(texts['account.confirm'], { exact: true })).toBeVisible();
@@ -36,7 +39,7 @@ test('registers, signs in, uploads, opens the library modal and reopens after re
   await page.getByLabel('Confirm password', { exact: true }).fill('test-password-123');
   await page.getByRole('button', { name: 'Create account', exact: true }).click();
   await expect(page).toHaveURL(/\/login$/);
-  await page.getByLabel('Email', { exact: true }).fill(email);
+  await page.getByLabel('Email or username', { exact: true }).fill(email);
   await page.getByLabel('Password', { exact: true }).fill('test-password-123');
   await page.getByRole('button', { name: 'Sign in', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Drawing library' })).toBeVisible();

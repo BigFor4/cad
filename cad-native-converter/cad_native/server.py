@@ -203,10 +203,24 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header('Content-Type', 'application/json; charset=utf-8')
         self.send_header('Content-Length', str(len(payload)))
         self.send_header('Cache-Control', 'no-store')
-        if getattr(self, 'response_cookie', None):
-            self.send_header('Set-Cookie', self.response_cookie)
+        self.send_cookies()
         self.end_headers()
         self.wfile.write(payload)
+
+    def send_cookies(self):
+        cookies = getattr(self, 'response_cookie', None)
+        for cookie in ([cookies] if isinstance(cookies, str) else cookies or []):
+            self.send_header('Set-Cookie', cookie)
+
+    def redirect_response(self, location):
+        self.response_status = 302
+        self.send_response(302)
+        self.send_header('Location', location)
+        self.send_header('Cache-Control', 'no-store')
+        self.send_header('Referrer-Policy', 'no-referrer')
+        self.send_header('Content-Length', '0')
+        self.send_cookies()
+        self.end_headers()
 
     def authorized(self):
         if self.server.token and not hmac.compare_digest(

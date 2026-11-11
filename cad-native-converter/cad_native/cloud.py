@@ -71,8 +71,16 @@ def fail(status, code, message):
     raise ApiError(status, code, message)
 
 
+USERNAME = re.compile(r'[a-z0-9][a-z0-9._-]{2,31}')
+
+
 def public_user(user):
-    return {key: user[key] for key in ('id', 'name', 'email', 'verified')}
+    result = {key: user[key] for key in ('id', 'name', 'email', 'verified')}
+    result['username'] = user.get('username')
+    result['hasPassword'] = bool(user.get('passwordHash'))
+    result['identities'] = [{'provider': i['provider'], 'email': i.get('email'), 'linkedAt': i.get('linkedAt')}
+                            for i in user.get('identities', [])]
+    return result
 
 
 def clean(record):
@@ -122,6 +130,10 @@ class CloudStore(FileVersions):
             ]))
         db.users.create_index('email', unique=True)
         db.users.create_index('id', unique=True)
+        # One provider account signs in to at most one user; usernames are optional and unique.
+        db.users.create_index([('identities.provider', 1), ('identities.subject', 1)], unique=True,
+                              partialFilterExpression={'identities.subject': {'$type': 'string'}})
+        db.users.create_index('username', unique=True, partialFilterExpression={'username': {'$type': 'string'}})
         db.sessions.create_index('expiresAt', expireAfterSeconds=0)
         db.tokens.create_index('expiresAt', expireAfterSeconds=0)
         db.limits.create_index('expiresAt', expireAfterSeconds=0)
@@ -211,19 +223,15 @@ class CloudStore(FileVersions):
             fail(400, 'INVALID_JSON', 'Expected JSON object.')
         return result
 
-    def mail_token(self, user, kind):
+    def send_mail(self, to, subject, text):
         host = os.environ.get('CAD_SMTP_HOST')
         if not host:
             fail(503, 'EMAIL_UNAVAILABLE', 'Chưa cấu hình SMTP để gửi email.')
-        token = secrets.token_urlsafe(32)
-        self.db.tokens.insert_one({'_id': digest(token), 'userId': user['id'], 'kind': kind,
-                                   'expiresAt': utc()+timedelta(minutes=30)})
-        page = 'verify-email' if kind == 'verify' else 'reset-password'
         message = EmailMessage()
         message['From'] = os.environ.get('CAD_SMTP_FROM', 'cad@localhost')
-        message['To'] = user['email']
-        message['Subject'] = 'CAD Native - Xác minh email' if kind == 'verify' else 'CAD Native - Đặt lại mật khẩu'
-        message.set_content(f'Mở liên kết trong 30 phút:\n{self.origin}/{page}?token={quote(token)}\n')
+        message['To'] = to
+        message['Subject'] = subject
+        message.set_content(text)
         try:
             with smtplib.SMTP(host, int(os.environ.get('CAD_SMTP_PORT', '587')), timeout=10) as smtp:
                 if os.environ.get('CAD_SMTP_TLS', 'true').lower() == 'true':
@@ -232,14 +240,46 @@ class CloudStore(FileVersions):
                     smtp.login(os.environ['CAD_SMTP_USERNAME'], os.environ['CAD_SMTP_PASSWORD'])
                 smtp.send_message(message)
         except Exception:
-            self.db.tokens.delete_one({'_id': digest(token)})
             logging.error('SMTP delivery failed')
             fail(503, 'EMAIL_UNAVAILABLE', 'Chưa gửi được email. Vui lòng thử lại.')
+
+    def notify(self, user, subject, text):
+        """Security notice (password, sign-in methods); never blocks the change it reports."""
+        if not os.environ.get('CAD_SMTP_HOST'):
+            return
+        try:
+            self.send_mail(user['email'], 'CAD Native - ' + subject,
+                           f'{text}\n\nNếu không phải bạn thực hiện, hãy đặt lại mật khẩu ngay: {self.origin}/forgot-password\n')
+        except ApiError:
+            logging.warning('Security notification email not delivered')
+
+    def mail_token(self, user, kind):
+        if not os.environ.get('CAD_SMTP_HOST'):
+            fail(503, 'EMAIL_UNAVAILABLE', 'Chưa cấu hình SMTP để gửi email.')
+        token = secrets.token_urlsafe(32)
+        self.db.tokens.insert_one({'_id': digest(token), 'userId': user['id'], 'kind': kind,
+                                   'expiresAt': utc()+timedelta(minutes=30)})
+        page = 'verify-email' if kind == 'verify' else 'reset-password'
+        try:
+            self.send_mail(user['email'], 'CAD Native - Xác minh email' if kind == 'verify' else 'CAD Native - Đặt lại mật khẩu',
+                           f'Mở liên kết trong 30 phút:\n{self.origin}/{page}?token={quote(token)}\n')
+        except ApiError:
+            self.db.tokens.delete_one({'_id': digest(token)})
+            raise
+
+    def sign_in(self, user, days):
+        token = secrets.token_urlsafe(32)
+        self.db.sessions.insert_one({'_id': digest(token), 'userId': user['id'], 'expiresAt': utc()+timedelta(days=days)})
+        return self.session_cookie(token, days)
 
     def auth(self, handler, action):
         method = handler.command
         if action == 'me' and method == 'GET':
             handler.json_response(200, public_user(self.user(handler)))
+            return
+        if action == 'providers' and method == 'GET':
+            from .oauth import enabled
+            handler.json_response(200, {'providers': enabled()})
             return
         if method != 'POST':
             fail(405, 'METHOD_NOT_ALLOWED', 'POST required.')
@@ -247,11 +287,20 @@ class CloudStore(FileVersions):
         self.limit('auth-ip:'+handler.client_address[0], 60)
         if action in ('register', 'login', 'forgot-password'):
             email = body.get('email', '')
-            if not isinstance(email, str) or not re.fullmatch(r'[^\s@]{1,64}@[^\s@]{1,190}\.[^\s@]{2,}', email.strip()):
+            if action == 'login' and isinstance(email, str) and '@' not in email:
+                # Sign in with the username chosen in account settings instead of the email.
+                username = email.strip().lower()
+                if not USERNAME.fullmatch(username):
+                    fail(401, 'INVALID_CREDENTIALS', 'Email hoặc mật khẩu không đúng.')
+                self.limit('auth-email:'+username, 15)
+                user = self.db.users.find_one({'username': username})
+                email = None
+            elif not isinstance(email, str) or not re.fullmatch(r'[^\s@]{1,64}@[^\s@]{1,190}\.[^\s@]{2,}', email.strip()):
                 fail(400, 'INVALID_EMAIL', 'Email không hợp lệ.')
-            email = email.strip().lower()
-            self.limit('auth-email:'+email, 15)
-            user = self.db.users.find_one({'email': email})
+            else:
+                email = email.strip().lower()
+                self.limit('auth-email:'+email, 15)
+                user = self.db.users.find_one({'email': email})
             if action == 'register':
                 name = body.get('name', '')
                 if not isinstance(name, str) or not 1 <= len(name.strip()) <= 100:
@@ -279,13 +328,11 @@ class CloudStore(FileVersions):
                     self.mail_token(user, 'reset')
                 handler.json_response(200, {'message': 'Nếu email đã đăng ký, bạn sẽ nhận được liên kết đặt lại mật khẩu.'})
                 return
-            valid = password_matches(body.get('password'), user['passwordHash'] if user else self.dummy_hash)
-            if not user or not valid:
+            # Accounts created through Google/GitHub/Facebook have no password until one is set.
+            valid = password_matches(body.get('password'), (user or {}).get('passwordHash') or self.dummy_hash)
+            if not user or not user.get('passwordHash') or not valid:
                 fail(401, 'INVALID_CREDENTIALS', 'Email hoặc mật khẩu không đúng.')
-            token = secrets.token_urlsafe(32)
-            days = 30 if body.get('remember') is True else 1
-            self.db.sessions.insert_one({'_id': digest(token), 'userId': user['id'], 'expiresAt': utc()+timedelta(days=days)})
-            handler.response_cookie = self.session_cookie(token, days)
+            handler.response_cookie = self.sign_in(user, 30 if body.get('remember') is True else 1)
             handler.json_response(200, public_user(user))
             return
         if action in ('verify-email', 'reset-password'):
@@ -300,6 +347,9 @@ class CloudStore(FileVersions):
             if hashed:
                 self.db.sessions.delete_many({'userId': record['userId']})
                 self.db.tokens.delete_many({'userId': record['userId'], 'kind': 'reset'})
+                owner = self.db.users.find_one({'id': record['userId']})
+                if owner:
+                    self.notify(owner, 'Mật khẩu đã được đặt lại', 'Mật khẩu tài khoản CAD Native của bạn vừa được đặt lại qua email.')
             handler.json_response(200, {'message': 'Đã cập nhật. Bạn có thể đăng nhập.'})
             return
         user = self.user(handler)
@@ -307,11 +357,61 @@ class CloudStore(FileVersions):
             self.db.sessions.delete_one({'_id': handler.account_session['_id']})
             handler.response_cookie = self.session_cookie('', 0)
         elif action == 'change-password':
+            if not user.get('passwordHash'):
+                fail(400, 'PASSWORD_NOT_SET', 'Tài khoản chưa có mật khẩu. Hãy đặt mật khẩu trước.')
             if not password_matches(body.get('currentPassword'), user['passwordHash']):
-                fail(400, 'INVALID_PASSWORD', 'Mật khẩu hiện tại không đúng.')
+                fail(400, 'WRONG_PASSWORD', 'Mật khẩu hiện tại không đúng.')
             self.db.users.update_one({'id': user['id']}, {'$set': {'passwordHash': password_hash(body.get('password'))}})
             self.db.sessions.delete_many({'userId': user['id']})
             handler.response_cookie = self.session_cookie('', 0)
+            self.notify(user, 'Mật khẩu đã thay đổi', 'Mật khẩu tài khoản CAD Native của bạn vừa được thay đổi. Mọi phiên đăng nhập cũ đã bị đăng xuất.')
+        elif action == 'set-password':
+            # First password for an account created with Google/GitHub/Facebook: both ways then sign in.
+            if user.get('passwordHash'):
+                fail(400, 'PASSWORD_ALREADY_SET', 'Tài khoản đã có mật khẩu. Hãy dùng đổi mật khẩu.')
+            self.db.users.update_one({'id': user['id']}, {'$set': {'passwordHash': password_hash(body.get('password'))}})
+            self.notify(user, 'Đã đặt mật khẩu', 'Bạn có thể đăng nhập bằng email hoặc tên đăng nhập và mật khẩu, ngoài tài khoản liên kết.')
+            handler.json_response(200, public_user(self.db.users.find_one({'id': user['id']})))
+            return
+        elif action == 'profile':
+            changes = {}
+            if 'name' in body:
+                name = body['name']
+                if not isinstance(name, str) or not 1 <= len(name.strip()) <= 100:
+                    fail(400, 'INVALID_NAME', 'Nhập họ tên tối đa 100 ký tự.')
+                changes['name'] = name.strip()
+            unset = {}
+            if 'username' in body:
+                username = body['username']
+                if username in (None, ''):
+                    unset['username'] = ''
+                elif not isinstance(username, str) or not USERNAME.fullmatch(username.strip().lower()):
+                    fail(400, 'INVALID_USERNAME', 'Tên đăng nhập gồm 3–32 ký tự a-z, 0-9, dấu chấm, gạch ngang hoặc gạch dưới.')
+                else:
+                    changes['username'] = username.strip().lower()
+            update = {**({'$set': changes} if changes else {}), **({'$unset': unset} if unset else {})}
+            if update:
+                try:
+                    self.db.users.update_one({'id': user['id']}, update)
+                except DuplicateKeyError:
+                    fail(409, 'USERNAME_EXISTS', 'Tên đăng nhập đã được dùng.')
+                if changes.get('username') and changes['username'] != user.get('username'):
+                    self.notify(user, 'Tên đăng nhập đã đặt', f'Bạn có thể đăng nhập bằng tên "{changes["username"]}" và mật khẩu.')
+            handler.json_response(200, public_user(self.db.users.find_one({'id': user['id']})))
+            return
+        elif action == 'unlink':
+            provider = body.get('provider')
+            identities = [i for i in user.get('identities', []) if i['provider'] != provider]
+            if len(identities) == len(user.get('identities', [])):
+                fail(404, 'NOT_FOUND', 'Tài khoản liên kết không tồn tại.')
+            if not identities and not user.get('passwordHash'):
+                fail(400, 'LAST_SIGN_IN_METHOD', 'Hãy đặt mật khẩu hoặc liên kết tài khoản khác trước khi gỡ cách đăng nhập cuối cùng.')
+            self.db.users.update_one({'id': user['id']}, {'$pull': {'identities': {'provider': provider}}})
+            from .oauth import PROVIDERS
+            label = PROVIDERS.get(provider, {}).get('label', provider)
+            self.notify(user, f'Đã gỡ liên kết {label}', f'Tài khoản {label} không còn dùng để đăng nhập CAD Native.')
+            handler.json_response(200, public_user(self.db.users.find_one({'id': user['id']})))
+            return
         elif action == 'resend-verification':
             if not user['verified']:
                 self.limit('verify:'+user['id'], 3)
@@ -319,6 +419,118 @@ class CloudStore(FileVersions):
         else:
             fail(404, 'NOT_FOUND', 'Unknown auth route.')
         handler.json_response(200, {'message': 'Đã thực hiện.'})
+
+    def oauth_redirect_uri(self, provider, site):
+        # The callback must reach the same host that set the state cookie: by default the
+        # web app origin the user started from (one of CAD_ALLOWED_ORIGINS), via its API proxy.
+        base = os.environ.get('CAD_OAUTH_REDIRECT_BASE', site + '/cad-api').rstrip('/')
+        return f'{base}/auth/oauth/{provider}/callback'
+
+    def oauth_state_cookie(self, value, seconds):
+        name = '__Host-cad_oauth' if self.secure_cookie else 'cad_oauth'
+        secure = '; Secure' if self.secure_cookie else ''
+        return f'{name}={value}; Path=/; HttpOnly; SameSite=Lax; Max-Age={seconds}{secure}'
+
+    def oauth(self, handler, url):
+        """GET /auth/oauth/<provider>/start?mode=login|link&next=/path and .../callback.
+
+        The state is single use, expires in 10 minutes and is bound to this browser by a cookie,
+        so a callback URL from someone else's sign-in cannot log this browser in (login CSRF).
+        """
+        from .oauth import OAuthError, PROVIDERS, authorize_url, config, profile
+        from urllib.parse import parse_qs
+        if handler.command != 'GET':
+            fail(405, 'METHOD_NOT_ALLOWED', 'GET required.')
+        parts = url.path.strip('/').split('/')
+        if len(parts) != 4 or parts[3] not in ('start', 'callback') or parts[2] not in PROVIDERS:
+            fail(404, 'NOT_FOUND', 'Unknown sign-in route.')
+        provider, step, query = parts[2], parts[3], parse_qs(url.query)
+        def arg(name):
+            value = query.get(name, [''])[0]
+            return value if len(value) <= 2048 else ''
+        def finish(location, cookies=(), site=None):
+            handler.response_cookie = [self.oauth_state_cookie('', 0), *cookies]
+            handler.redirect_response((site or self.origin) + location)
+        if step == 'start':
+            self.limit('oauth-ip:'+handler.client_address[0], 30)
+            mode = 'link' if arg('mode') == 'link' else 'login'
+            target = arg('next')
+            target = target if target.startswith('/') and not target.startswith('//') and '\\' not in target else ('/account' if mode == 'link' else '/files')
+            site = arg('origin') if arg('origin') in self.allowed_origins else self.origin
+            if not config(provider):
+                return finish(('/account' if mode == 'link' else '/login') + '?oauthError=OAUTH_DISABLED', site=site)
+            owner = self.user(handler)['id'] if mode == 'link' else None
+            state, redirect_uri = secrets.token_urlsafe(32), self.oauth_redirect_uri(provider, site)
+            self.db.tokens.insert_one({'_id': digest(state), 'kind': 'oauth-state', 'provider': provider, 'mode': mode,
+                                       'userId': owner, 'next': target, 'site': site, 'redirectUri': redirect_uri,
+                                       'expiresAt': utc()+timedelta(minutes=10)})
+            handler.response_cookie = [self.oauth_state_cookie(state, 600)]
+            handler.redirect_response(authorize_url(provider, state, redirect_uri))
+            return
+        state = arg('state')
+        cookie = SimpleCookie()
+        try:
+            cookie.load(handler.headers.get('Cookie', ''))
+        except Exception:
+            pass
+        held = cookie.get('__Host-cad_oauth' if self.secure_cookie else 'cad_oauth')
+        record = None
+        if state and held and hmac.compare_digest(held.value, state):
+            record = self.db.tokens.find_one_and_delete({'_id': digest(state), 'kind': 'oauth-state', 'provider': provider,
+                                                         'expiresAt': {'$gt': utc()}})
+        back = '/account' if record and record.get('mode') == 'link' else '/login'
+        site = record.get('site') if record else None
+        try:
+            if not record:
+                raise OAuthError('OAUTH_STATE_INVALID')
+            if arg('error'):
+                raise OAuthError('OAUTH_CANCELLED')
+            if not arg('code'):
+                raise OAuthError('OAUTH_PROVIDER_ERROR')
+            person = profile(provider, arg('code'), record['redirectUri'])
+            identity = {'provider': provider, 'subject': person['subject'], 'email': person['email'], 'linkedAt': stamp()}
+            label = PROVIDERS[provider]['label']
+            owner = self.db.users.find_one({'identities': {'$elemMatch': {'provider': provider, 'subject': person['subject']}}})
+            if record['mode'] == 'link':
+                user = self.db.users.find_one({'id': record['userId']})
+                if not user:
+                    raise OAuthError('OAUTH_STATE_INVALID')
+                if owner and owner['id'] != user['id']:
+                    raise OAuthError('OAUTH_LINKED_ELSEWHERE')
+                if not owner:
+                    self.db.users.update_one({'id': user['id']}, {'$pull': {'identities': {'provider': provider}}})
+                    self.db.users.update_one({'id': user['id']}, {'$push': {'identities': identity}})
+                    self.notify(user, f'Đã liên kết {label}', f'Bạn có thể đăng nhập CAD Native bằng tài khoản {label} ({person["email"] or person["subject"]}).')
+                return finish(f'{record["next"]}?oauthLinked={provider}', site=site)
+            user = owner
+            if user is None and person['email']:
+                existing = self.db.users.find_one({'email': person['email']})
+                if existing:
+                    if not person['emailVerified'] or any(i['provider'] == provider for i in existing.get('identities', [])):
+                        # Only a provider-verified address may join an existing account; otherwise
+                        # the owner signs in with the password and links from account settings.
+                        raise OAuthError('OAUTH_EMAIL_IN_USE')
+                    changes = {'$push': {'identities': identity}, '$set': {'verified': True}}
+                    if not existing.get('verified'):
+                        # The address was never confirmed: whoever chose that password cannot keep access.
+                        changes['$unset'] = {'passwordHash': ''}
+                        self.db.sessions.delete_many({'userId': existing['id']})
+                        self.db.tokens.delete_many({'userId': existing['id']})
+                    self.db.users.update_one({'id': existing['id']}, changes)
+                    user = self.db.users.find_one({'id': existing['id']})
+                    self.notify(user, f'Đã liên kết {label}', f'Tài khoản {label} có cùng email đã được liên kết để đăng nhập.')
+            if user is None:
+                if not person['email']:
+                    raise OAuthError('OAUTH_EMAIL_REQUIRED')
+                user = {'id': uuid.uuid4().hex, 'name': person['name'], 'email': person['email'],
+                        'verified': person['emailVerified'], 'identities': [identity], 'createdAt': stamp()}
+                try:
+                    self.db.users.insert_one(user)
+                except DuplicateKeyError:
+                    raise OAuthError('OAUTH_EMAIL_IN_USE')
+            return finish(record['next'], [self.sign_in(user, 30)], site=site)
+        except OAuthError as error:
+            return finish(f'{back}?oauthError={error.code}', site=site)
 
     def drawing(self, owner, identifier):
         record = self.db.drawings.find_one({'id': identifier, 'ownerId': owner, 'status': {'$ne': 'deleted'}})
@@ -693,6 +905,9 @@ class CloudStore(FileVersions):
             origin = handler.headers.get('Origin')
             if origin and origin not in self.allowed_origins:
                 fail(403, 'CSRF_REJECTED', 'Origin is not allowed.')
+        if path.startswith('/auth/oauth/'):
+            self.oauth(handler, url)
+            return
         if path.startswith('/auth/'):
             self.auth(handler, path.split('/')[-1])
             return

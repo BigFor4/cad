@@ -1,3 +1,4 @@
+import { tr } from './DrawingI18n.mjs';
 export const DRAWING_COMMAND_GUIDE = [
  {category:'Modify',name:'Copy with base point',command:'COPYBASE',alias:'',syntax:'Select objects → COPYBASE → base point → Ctrl+V → insertion point.',description:'Keep an explicit clipboard base point.'},
  {category:'Modify',name:'Native properties',command:'PROPERTIES',alias:'CHPROP',syntax:'Select one native entity → PROPERTIES → Preview / Apply / Cancel.',description:'Edit exact supported native parameters.'},
@@ -108,13 +109,13 @@ export function resolveCommand(token) {const text=String(token).trim().toUpperCa
 export function getTransformPrompt(state) {
  if(!state)return null
  const options=[]
- if(state.phase==='base') {if(state.mode==='move')options.push({id:'D',label:'Displacement'})}
+ if(state.phase==='base') {if(state.mode==='move')options.push({id:'D',label:tr('transform.displacement','Displacement')})}
  else if(state.phase!=='selecting') {
-  options.push({id:'B',label:'Base point'})
-  if(!state.copy)options.push({id:'C',label:'Copy'})
-  if(state.mode!=='move')options.push({id:'R',label:'Reference'})
-  if(state.phase==='referenceTarget')options.push({id:'P',label:'Points'})
-  if(state.copy&&state.mode==='move')options.push({id:state.multiple?'S':'M',label:state.multiple?'Single':'Multiple'})
+  options.push({id:'B',label:tr('transform.basePoint','Base point')})
+  if(!state.copy)options.push({id:'C',label:tr('transform.copy','Copy')})
+  if(state.mode!=='move')options.push({id:'R',label:tr('transform.reference','Reference')})
+  if(state.phase==='referenceTarget')options.push({id:'P',label:tr('transform.points','Points')})
+  if(state.copy&&state.mode==='move')options.push({id:state.multiple?'S':'M',label:state.multiple?tr('transform.single','Single'):tr('transform.multiple','Multiple')})
  }
  return {commandId:state.copy&&state.mode==='move'?'COPY':state.mode.toUpperCase(),step:state.phase,options,accepts:state.phase==='selecting'?'selection':state.mode==='move'||state.phase==='base'?'point':'number'}
 }

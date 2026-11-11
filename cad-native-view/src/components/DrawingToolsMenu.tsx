@@ -4,47 +4,47 @@ import { useTranslation } from '../i18n';
 import type { ThreeEditorHandle } from '../types/editor';
 
 const drawTools = [
-  ['ESC', 'Select', 'cursor'],
-  ['LINE', 'Line', 'line-segment'],
-  ['PLINE', 'Polyline', 'chart-line'],
-  ['ARC', 'Arc', 'bezier-curve'],
-  ['CIRCLE', 'Circle', 'circle'],
-  ['RECTANGLE', 'Box', 'rectangle'],
-  ['POLYGON', 'Polygon', 'polygon'],
-  ['ELLIPSE', 'Ellipse', 'circle'],
-  ['SPLINE', 'Spline', 'wave-sine'],
-  ['ARROW', 'Arrow', 'arrow-up-right'],
-  ['LEADER', 'Leader', 'arrow-bend-up-right'],
-  ['REVCLOUD', 'Revision cloud', 'cloud'],
-  ['PENCIL', 'Pencil', 'pencil'],
-  ['TEXT', 'Text', 'text-t'],
+  ['ESC', 'drawTool.select', 'cursor'],
+  ['LINE', 'drawTool.line', 'line-segment'],
+  ['PLINE', 'drawTool.polyline', 'chart-line'],
+  ['ARC', 'drawTool.arc', 'bezier-curve'],
+  ['CIRCLE', 'drawTool.circle', 'circle'],
+  ['RECTANGLE', 'drawTool.box', 'rectangle'],
+  ['POLYGON', 'drawTool.polygon', 'polygon'],
+  ['ELLIPSE', 'drawTool.ellipse', 'circle'],
+  ['SPLINE', 'drawTool.spline', 'wave-sine'],
+  ['ARROW', 'drawTool.arrow', 'arrow-up-right'],
+  ['LEADER', 'drawTool.leader', 'arrow-bend-up-right'],
+  ['REVCLOUD', 'drawTool.revisionCloud', 'cloud'],
+  ['PENCIL', 'drawTool.pencil', 'pencil'],
+  ['TEXT', 'drawTool.text', 'text-t'],
 ] as const;
 
 const planSymbols = [
-  ['WALL', 'Wall', 'wall'],
-  ['WINDOW', 'Window', 'frame-corners'],
-  ['DOOR', 'Door swing', 'door-open'],
-  ['DIM', 'Dimension', 'ruler'],
-  ['BED', 'Bed', 'bed'],
-  ['SOFA', 'Sofa', 'couch'],
-  ['TABLE', 'Table', 'table'],
-  ['STAIRS', 'Stairs', 'stairs'],
-  ['TOILET', 'Toilet', 'toilet'],
-  ['SINK', 'Sink', 'drop'],
-  ['BATHTUB', 'Bathtub', 'bathtub'],
+  ['WALL', 'drawTool.wall', 'wall'],
+  ['WINDOW', 'drawTool.window', 'frame-corners'],
+  ['DOOR', 'drawTool.door', 'door-open'],
+  ['DIM', 'drawTool.dimension', 'ruler'],
+  ['BED', 'drawTool.bed', 'bed'],
+  ['SOFA', 'drawTool.sofa', 'couch'],
+  ['TABLE', 'drawTool.table', 'table'],
+  ['STAIRS', 'drawTool.stairs', 'stairs'],
+  ['TOILET', 'drawTool.toilet', 'toilet'],
+  ['SINK', 'drawTool.sink', 'drop'],
+  ['BATHTUB', 'drawTool.bathtub', 'bathtub'],
 ] as const;
 
 const arcMethods = [
-  { value: '3p', label: '3 points', points: [[4, 23], [16, 8], [28, 23]] },
-  { value: 'sce', label: 'Start, center, end', points: [[4, 23], [16, 18], [28, 23]] },
-  { value: 'sca', label: 'Start, center, angle', points: [[4, 23], [16, 18]] },
-  { value: 'scl', label: 'Start, center, length', points: [[4, 23], [16, 18]] },
-  { value: 'sea', label: 'Start, end, angle', points: [[4, 23], [28, 23]] },
-  { value: 'sed', label: 'Start, end, direction', points: [[4, 23], [28, 23], [9, 14]] },
-  { value: 'ser', label: 'Start, end, radius', points: [[4, 23], [28, 23], [16, 8]] },
-  { value: 'cse', label: 'Center, start, end', points: [[16, 18], [4, 23], [28, 23]] },
-  { value: 'csa', label: 'Center, start, angle', points: [[16, 18], [4, 23]] },
-  { value: 'csl', label: 'Center, start, length', points: [[16, 18], [4, 23]] },
+  { value: '3p', label: 'arcMethod.3p', points: [[4, 23], [16, 8], [28, 23]] },
+  { value: 'sce', label: 'arcMethod.sce', points: [[4, 23], [16, 18], [28, 23]] },
+  { value: 'sca', label: 'arcMethod.sca', points: [[4, 23], [16, 18]] },
+  { value: 'scl', label: 'arcMethod.scl', points: [[4, 23], [16, 18]] },
+  { value: 'sea', label: 'arcMethod.sea', points: [[4, 23], [28, 23]] },
+  { value: 'sed', label: 'arcMethod.sed', points: [[4, 23], [28, 23], [9, 14]] },
+  { value: 'ser', label: 'arcMethod.ser', points: [[4, 23], [28, 23], [16, 8]] },
+  { value: 'cse', label: 'arcMethod.cse', points: [[16, 18], [4, 23], [28, 23]] },
+  { value: 'csa', label: 'arcMethod.csa', points: [[16, 18], [4, 23]] },
+  { value: 'csl', label: 'arcMethod.csl', points: [[16, 18], [4, 23]] },
 ] as const;
 
 interface DrawingToolsMenuProps {
@@ -140,17 +140,17 @@ export function DrawingToolsMenu({ editor, disabled, onCommand, activeCommand = 
         aria-haspopup="menu"
         aria-expanded={open}
         disabled={disabled}
-        title="Drawing tools"
+        title={t('drawMenu.title')}
         onClick={toggleMenu}
       >
         <i className="ph ph-shapes drawing-tool-icon" aria-hidden="true" />
-        <span>Draw</span>
+        <span>{t('drawMenu.draw')}</span>
         <i className="ph ph-caret-down drawing-tool-icon" aria-hidden="true" />
       </button>
       {open &&
         createPortal(
           <div ref={menu} className="drawing-tools-popup" style={rootPosition}>
-            <nav className="drawing-tools-list" role="menu" aria-label="Drawing tools">
+            <nav className="drawing-tools-list" role="menu" aria-label={t('drawMenu.title')}>
               {drawTools.map(([command, label, icon]) =>
                 command === 'ARC' ? (
                   <button
@@ -165,7 +165,7 @@ export function DrawingToolsMenu({ editor, disabled, onCommand, activeCommand = 
                     onClick={() => openSubmenu('arc')}
                   >
                     <i className={`ph ph-${icon} drawing-tool-icon`} aria-hidden="true" />
-                    <span>{label}</span>
+                    <span>{t(label)}</span>
                     <i className="ph ph-caret-right drawing-tool-icon menu-chevron" aria-hidden="true" />
                   </button>
                 ) : (
@@ -179,7 +179,7 @@ export function DrawingToolsMenu({ editor, disabled, onCommand, activeCommand = 
                     onClick={() => chooseCommand(command)}
                   >
                     <i className={`ph ph-${icon} drawing-tool-icon`} aria-hidden="true" />
-                    <span>{label}</span>
+                    <span>{t(label)}</span>
                   </button>
                 ),
               )}
@@ -193,7 +193,7 @@ export function DrawingToolsMenu({ editor, disabled, onCommand, activeCommand = 
                 onClick={() => openSubmenu('symbols')}
               >
                 <i className="ph ph-shapes drawing-tool-icon" aria-hidden="true" />
-                <span>Plan symbols</span>
+                <span>{t('drawMenu.planSymbols')}</span>
                 <i className="ph ph-caret-right drawing-tool-icon menu-chevron" aria-hidden="true" />
               </button>
               <button
@@ -223,7 +223,7 @@ export function DrawingToolsMenu({ editor, disabled, onCommand, activeCommand = 
               <nav
                 className="drawing-tools-submenu"
                 role="menu"
-                aria-label={submenu === 'arc' ? 'Arc construction methods' : 'Plan symbols'}
+                aria-label={t(submenu === 'arc' ? 'drawMenu.arcMethods' : 'drawMenu.planSymbols')}
                 style={submenuPosition}
               >
                 {submenu === 'arc' ? (
@@ -241,7 +241,7 @@ export function DrawingToolsMenu({ editor, disabled, onCommand, activeCommand = 
                             <circle key={index} cx={x} cy={y} r="2.2" />
                           ))}
                         </svg>
-                        {label}
+                        {t(label)}
                       </button>
                     ))}
                     <button
@@ -271,7 +271,7 @@ export function DrawingToolsMenu({ editor, disabled, onCommand, activeCommand = 
                       aria-current={activeCommand === command ? 'true' : undefined}
                     >
                       <i className={`ph ph-${icon} drawing-tool-icon`} aria-hidden="true" />
-                      <span>{label}</span>
+                      <span>{t(label)}</span>
                     </button>
                   ))
                 )}

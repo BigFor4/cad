@@ -25,11 +25,23 @@ export function localizedError(code: string): string {
   return i18n.t('account.genericError');
 }
 
+export interface AccountIdentity {
+  provider: string;
+  email?: string | null;
+  linkedAt?: string;
+}
 export interface Account {
   id: string;
   name: string;
   email: string;
   verified: boolean;
+  username?: string | null;
+  hasPassword?: boolean;
+  identities?: AccountIdentity[];
+}
+export interface SignInProvider {
+  id: string;
+  label: string;
 }
 export interface StoredDrawing {
   id: string;
@@ -76,6 +88,15 @@ export async function accountRequest<T>(path: string, init: RequestInit = {}): P
 }
 export function postAccount<T>(path: string, body: unknown = {}): Promise<T> {
   return accountRequest<T>(path, { method: 'POST', body: JSON.stringify(body) });
+}
+// A full-page navigation: the provider's consent screen and the callback are server redirects.
+export function oauthStartUrl(provider: string, mode: 'login' | 'link', next?: string) {
+  const query = new URLSearchParams({
+    mode,
+    origin: window.location.origin,
+    ...(next ? { next } : {}),
+  });
+  return `${apiBase}/auth/oauth/${encodeURIComponent(provider)}/start?${query}`;
 }
 export function navigate(path: string) {
   window.history.pushState(null, '', path);

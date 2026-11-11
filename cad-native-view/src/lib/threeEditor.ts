@@ -1015,8 +1015,8 @@ export async function createThreeEditor(
       else {
         const parts = await structure.explodeDrawingText(object);
         if (!object.parent || selectedObjects()[0] !== object)
-          throw new Error('Selection changed while preparing Explode.');
-        if (parts.length < 2) throw new Error('This text has no separate lines to explode.');
+          throw new Error(i18n.t('message.selectionChanged'));
+        if (parts.length < 2) throw new Error(i18n.t('message.textNoLines'));
         editor.execute(
           new MultiCmdsCommand(editor, [
             new RemoveObjectCommand(editor, object),
@@ -1025,7 +1025,7 @@ export async function createThreeEditor(
         );
         editor.selectObjects(parts);
       }
-      options.onMessage?.('Explode completed');
+      options.onMessage?.(i18n.t('message.explodeDone'));
     } catch (error) {
       options.onMessage?.(error instanceof Error ? error.message : String(error));
     } finally {
@@ -1602,7 +1602,7 @@ export async function createThreeEditor(
         weight: resource.bold ? '700' : '400',
         style: resource.italic ? 'italic' : 'normal',
       }).load();
-      if (disposed) throw new Error('The editor has been closed.');
+      if (disposed) throw new Error(i18n.t('message.editorClosed'));
       globalThis.document.fonts.add(face);
       packetFontFaces.add(face);
       packetFonts.set(digest, `"${name}"`);
@@ -1616,7 +1616,7 @@ export async function createThreeEditor(
       ),
     );
     await Promise.all([...families].map((family) => fontModule.loadDrawingFonts(family)));
-    if (disposed) throw new Error('The editor has been closed.');
+    if (disposed) throw new Error(i18n.t('message.editorClosed'));
     const darkInk = ['DWF', 'PDF', 'SVG'].includes(decoded.manifest.scene.source?.format || '');
     const root = bridge.createView(decoded, THREE, {
       displayColor: (color: number) => (darkInk && color === 0 ? 0xe1e6eb : color),
@@ -1858,7 +1858,7 @@ export async function createThreeEditor(
       editor.scene.userData.cadLargeSuppressedKeys=[];
       editor.scene.userData.cadLargeSourceIdentities={};
       tileLoader = loadArtifact;
-      if (disposed) throw new Error('The editor has been closed.');
+      if (disposed) throw new Error(i18n.t('message.editorClosed'));
       for (const face of packetFontFaces) globalThis.document.fonts.delete(face);
       packetFontFaces.clear();
       fontCssCache.clear();
@@ -2026,7 +2026,7 @@ export async function createThreeEditor(
       }
     },
     snapshot() {
-      if (!importedRoot) throw new Error('Open a drawing before exporting.');
+      if (!importedRoot) throw new Error(i18n.t('message.openBeforeExport'));
       if (largeDisplay) {
         const edits=new THREE.Group();edits.userData={...editor.scene.userData};
         editor.scene.updateMatrixWorld(true);
@@ -2192,7 +2192,7 @@ export async function createThreeEditor(
         if (definition.tool === 'arc')
           editor.signals.drawingArcMethodChanged.dispatch(drafting.arcMethod);
         options.onMessage?.(
-          `${definition.command}: pick points in the drawing · Enter to finish · Esc to cancel`,
+          i18n.t('message.pickPoints', { command: definition.command }),
         );
         return true;
       }
@@ -2273,11 +2273,11 @@ export async function createThreeEditor(
       }
       if (command === 'OFFSET') {
         pendingCommand = 'OFFSET';
-        options.onMessage?.('OFFSET: specify a distance greater than zero');
+        options.onMessage?.(i18n.t('message.offsetDistance'));
         return true;
       }
       if (command === 'ARRAY') {
-        options.onMessage?.('ARRAY count,dx,dy · count 1–50');
+        options.onMessage?.(i18n.t('message.arrayUsage'));
         return true;
       }
       if (['ZOOM IN', 'ZOOM OUT', 'ZI', 'ZO'].includes(command)) {
@@ -2328,7 +2328,7 @@ export async function createThreeEditor(
               segments++;
             }
           });
-        options.onMessage?.(`Length: ${length.toLocaleString()} units · ${segments} segments`);
+        options.onMessage?.(i18n.t('message.length', { length: length.toLocaleString(i18n.language), segments }));
         return true;
       }
       if (command === 'AREA') {
@@ -2345,7 +2345,7 @@ export async function createThreeEditor(
               points[(i + 1) % points.length].x * point.z,
             0,
           );
-          options.onMessage?.(`Area: ${Math.abs(twiceArea / 2).toLocaleString()} square units`);
+          options.onMessage?.(i18n.t('message.area', { area: Math.abs(twiceArea / 2).toLocaleString(i18n.language) }));
         } else editor.setDrawingMode('area');
         return true;
       }
@@ -2375,7 +2375,7 @@ export async function createThreeEditor(
         return true;
       }
       options.onMessage?.(
-        `Unknown or unavailable command: ${raw}. Try LINE, PLINE, CIRCLE, MOVE, FIT, UNDO.`,
+        i18n.t('message.unknownCommand', { command: raw }),
       );
       return false;
     },
@@ -2451,7 +2451,7 @@ export async function createThreeEditor(
         mode = active ? 'paint' : 'select';
         scheduleSnapshot();
         options.onMessage?.(
-          'Paint: click an edge to change its color, or click inside a closed region to fill. Esc exits.',
+          i18n.t('message.paintHint'),
         );
         return true;
       }
@@ -2527,7 +2527,7 @@ export async function createThreeEditor(
       if (upper === 'MIRROR' || action.startsWith('mirror-')) {
         if (!selectedObjects().length) {
           pendingMirror = action;
-          options.onMessage?.('MIRROR: select objects first');
+          options.onMessage?.(i18n.t('message.mirrorSelect'));
           return true;
         }
         editor.setDrawingMode('select');
@@ -2545,7 +2545,7 @@ export async function createThreeEditor(
       );
       if (['ISOLATEOBJECTS', 'ISOLATE', 'LAYISO'].includes(upper)) {
         if (!targets.length) {
-          options.onMessage?.('Select objects first');
+          options.onMessage?.(i18n.t('message.selectFirst'));
           return true;
         }
         recordVisibility('Isolate drawing objects', () => {
@@ -2582,7 +2582,7 @@ export async function createThreeEditor(
       if (['HIDEOBJECTS', 'HIDE', 'LAYOFF'].includes(upper)) {
         if (!targets.length) {
           pendingCommand = 'HIDE';
-          options.onMessage?.('HIDE: select objects to hide');
+          options.onMessage?.(i18n.t('message.hideSelect'));
           return true;
         }
         recordVisibility('Hide drawing objects', () => {
@@ -2705,7 +2705,7 @@ export async function createThreeEditor(
     setTextBoundsEditMode(enabled) {
       if (largeDisplay && enabled && !textCapability()?.canResize) return;
       if (enabled && !textCapability()?.canResize)
-        throw new Error('Resize is available only for one editable text box.');
+        throw new Error(i18n.t('message.resizeOneText'));
       editor.setTextBoundsEditMode?.(enabled);
       scheduleSnapshot();
     },
@@ -2715,7 +2715,7 @@ export async function createThreeEditor(
     },
     async setSelectionProperty(key, value) {
       let targets = selectedObjects();
-      if (!targets.length) throw new Error('Select an object first.');
+      if (!targets.length) throw new Error(i18n.t('message.selectObject'));
       const persistentText = largeDisplay && targets.length === 1 && isPersistentTextSelection(targets[0]);
       if (largeDisplay && !persistentText) targets=largeEdits.prepare(targets);
       for (const object of targets)
@@ -2725,7 +2725,7 @@ export async function createThreeEditor(
             (!persistentText && node.userData.locked) ||
             (persistentText && node === object && node.userData.locked && !node.userData.cadSelectionOnly)
           )
-            throw new Error('The entity or its layer is locked.');
+            throw new Error(i18n.t('message.locked'));
       if (targets.length === 1 && isTextObject(targets[0])) {
         const object = targets[0];
         const authored = isAuthoredTextObject(object);
@@ -2755,9 +2755,9 @@ export async function createThreeEditor(
           if (key === 'textHeight' && !(Number(value) > 0))
             throw new RangeError('Text height must be greater than zero.');
           const apply = editor.applyAuthoredTextProperty;
-          if (!apply) throw new Error('Authored text editing is unavailable.');
+          if (!apply) throw new Error(i18n.t('message.authoredTextUnavailable'));
           const applied = await apply.call(editor, object, key, value);
-          if (!applied) throw new Error('The text changed while applying this property.');
+          if (!applied) throw new Error(i18n.t('message.textChanged'));
           preparedTextProperties.delete(object);
           scheduleSnapshot();
           return;
@@ -2766,17 +2766,17 @@ export async function createThreeEditor(
           if (key === 'textHeight' && !(Number(value) > 0))
             throw new RangeError('Text height must be greater than zero.');
           if (key !== 'contents' && imported.type !== 'MTEXT')
-            throw new Error('Single-line native text does not support this layout property.');
+            throw new Error(i18n.t('message.singleLineLayout'));
           if (key === 'contents') {
             if (!editor.applyImportedTextContents)
-              throw new Error('Native text editing is unavailable.');
+              throw new Error(i18n.t('message.nativeTextUnavailable'));
             const applied = await editor.applyImportedTextContents(object, String(value));
-            if (!applied) throw new Error('The text changed while applying this property.');
+            if (!applied) throw new Error(i18n.t('message.textChanged'));
           } else {
             if (!editor.applyImportedTextProperty)
-              throw new Error('Native text editing is unavailable.');
+              throw new Error(i18n.t('message.nativeTextUnavailable'));
             const applied = await editor.applyImportedTextProperty(object, key, value);
-            if (!applied) throw new Error('The text changed while applying this property.');
+            if (!applied) throw new Error(i18n.t('message.textChanged'));
           }
           preparedTextProperties.delete(object);
           scheduleSnapshot();
@@ -2785,7 +2785,7 @@ export async function createThreeEditor(
       }
       const changes: unknown[] = [];
       if (key === 'name' && targets.length !== 1)
-        throw new Error('Rename a single selected object at a time.');
+        throw new Error(i18n.t('message.renameOne'));
       for (const object of targets) {
         if (key === 'name') {
           const name = String(value).trim();
@@ -2950,6 +2950,7 @@ export async function createThreeEditor(
       editor.focusTop(group);
     },
     getCommandGuide() {
+      // English source entries; components localize them with localizeCommandGuide.
       return registry.DRAWING_COMMAND_GUIDE.map((item) => ({ ...item }));
     },
     dispose() {

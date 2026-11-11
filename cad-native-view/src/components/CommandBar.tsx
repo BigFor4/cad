@@ -4,6 +4,7 @@ import { useTranslation } from '../i18n';
 import { commandHistoryAtom } from '../state/workspace';
 import type { DrawingCommandGuide, ThreeEditorHandle } from '../types/editor';
 import { Icon } from './Icon';
+import { localizeCommandGuide } from '../lib/commandGuide';
 
 export function CommandBar({
   disabled,
@@ -22,7 +23,10 @@ export function CommandBar({
   const history = useAtomValue(commandHistoryAtom);
   const historyIndex = useRef(-1);
   const { t } = useTranslation();
-  const guide = useMemo(() => editor?.getCommandGuide() || [], [editor]);
+  const guide = useMemo(
+    () => localizeCommandGuide(editor?.getCommandGuide() || [], t),
+    [editor, t],
+  );
   const query = value.trim().toLocaleLowerCase();
   const suggestions = useMemo(() => {
     if (!query || /^[#@+-]?(?:\d|\.)/.test(query)) return [];

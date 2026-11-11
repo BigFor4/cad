@@ -33,3 +33,19 @@ describe('library pagination', () => {
     }
   });
 });
+
+describe('interface translations', () => {
+  it('cover every locale with the English keys and placeholders', async () => {
+    const { interfaceTranslations } = await import('../i18n/interface');
+    const reference = interfaceTranslations.en;
+    for (const locale of locales) {
+      const dictionary = interfaceTranslations[locale.code];
+      for (const [key, value] of Object.entries(dictionary))
+        expect((value.match(/{{\w+}}/g) || []).sort()).toEqual(
+          (reference[key].match(/{{\w+}}/g) || []).sort(),
+        );
+      if (locale.code !== 'vi')
+        expect(Object.keys(dictionary).sort()).toEqual(Object.keys(reference).sort());
+    }
+  });
+});

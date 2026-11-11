@@ -1,4 +1,5 @@
 import { getDrawingFontCss, loadDrawingFonts } from './TextFontFamilies.mjs'
+import { tr } from './DrawingI18n.mjs';
 
 let nextId = 0
 // Native select retains form binding; its browser popup is replaced because
@@ -54,8 +55,8 @@ export function enhanceDrawingFontSelect (select) {
     observer?.disconnect()
     observer = new IntersectionObserver(entries => {
       for (const entry of entries) if (entry.isIntersecting) {
-        const row = entry.target; row.dataset.loading = 'true'; row.title = 'Loading font preview…'
-        loadDrawingFonts(row.dataset.font).then(() => { row.dataset.loading = 'false'; row.title = ''; row.querySelector('.oda-font-option-preview').style.visibility = 'visible' }).catch(() => { row.dataset.loading = 'error'; row.title = 'Font could not be loaded' })
+        const row = entry.target; row.dataset.loading = 'true'; row.title = tr('runtime.fontLoading','Loading font preview…')
+        loadDrawingFonts(row.dataset.font).then(() => { row.dataset.loading = 'false'; row.title = ''; row.querySelector('.oda-font-option-preview').style.visibility = 'visible' }).catch(() => { row.dataset.loading = 'error'; row.title = tr('runtime.fontFailed','Font could not be loaded') })
         observer.unobserve(row)
       }
     }, { root: popup, rootMargin: '50px' })

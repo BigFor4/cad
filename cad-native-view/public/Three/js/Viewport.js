@@ -83,6 +83,7 @@ import { MultiCmdsCommand } from './commands/MultiCmdsCommand.js';
 
 import { RoomEnvironment } from '../examples/jsm/environments/RoomEnvironment.js';
 import { ViewportPathtracer } from './Viewport.Pathtracer.js';
+import { tr, snapName, bindText, relabel } from './DrawingI18n.mjs';
 
 const SNAP_GLYPHS = {
 	endpoint: '<rect x="2" y="2" width="10" height="10"/>',
@@ -173,10 +174,10 @@ function Viewport( editor ) {
 	let selectionSnapGripCandidateKey = '', selectionSnapGripCandidates = [], selectionSnapGripViewKey = '', selectionSnapGripFastKey = null;
 	const transformBaseMarker = document.createElement( 'div' );
 	transformBaseMarker.className = 'oda-transform-base';
-	transformBaseMarker.setAttribute( 'aria-label', 'Transform base point' );
-	transformBaseMarker.title = 'Base point';
+	transformBaseMarker.setAttribute( 'aria-label', tr( 'runtime.basePoint', 'Base point' ) );
+	transformBaseMarker.title = tr( 'runtime.basePoint', 'Base point' );
 	const baseLabel = document.createElement( 'span' );
-	baseLabel.textContent = 'Base';
+	baseLabel.textContent = tr( 'runtime.base', 'Base' );
 	baseLabel.style.cssText = 'position:absolute;top:12px;left:7px;padding:2px 4px;background:#17212a;color:#c8dce8;font:10px Arial;white-space:nowrap';
 	transformBaseMarker.appendChild( baseLabel );
 	transformBaseMarker.style.cssText = 'position:absolute;width:10px;height:10px;border:1px solid #d9f7ff;pointer-events:none;z-index:9;display:none;transform:translate(-50%,-50%)';
@@ -599,6 +600,8 @@ function Viewport( editor ) {
 	editor.requestDrawingRender = () => render();
 	editor.commitTextInput = async () => {if(textInputSaveAction)await textInputSaveAction();return !textInput;};
 	let richTextEditor = null;
+	// Labels on screen (text editor, grips, actions) follow a language change at once.
+	editor.refreshTextTranslations = () => relabel( container.dom.ownerDocument || document );
 	let textEditorObject = null;
 	let textEditButton = null;
 	let textWidthGrip = null, textBoundsFrame = null;
@@ -1050,7 +1053,7 @@ function Viewport( editor ) {
 			}
 			marker.dataset.snapType = candidate.type;
 			marker.dataset.sourceId = candidate.sourceId || '';
-			marker.title = `${candidate.readOnly?'Snap point':'Move from'} ${ SNAP_LABELS[ candidate.type ] || candidate.type }`;
+			marker.title = candidate.readOnly ? tr( 'runtime.snapPoint', 'Snap point {{name}}', { name: snapName( candidate.type ) } ) : tr( 'runtime.moveFrom', 'Move from {{name}}', { name: snapName( candidate.type ) } );
 			marker.setAttribute( 'aria-label', marker.title );
 			marker.style.display = 'grid';
 			marker.style.left = `${ projected.x - rect.left }px`;
@@ -1957,7 +1960,7 @@ function Viewport( editor ) {
 				passiveSnapPreview.appendChild( marker );
 				passiveSnapMarkers.set( id, marker );
 			}
-			marker.title = `${ SNAP_LABELS[ candidate.type ] || candidate.type } snap`;
+			marker.title = tr( 'runtime.snapNamed', '{{name}} snap', { name: snapName( candidate.type ) } );
 			marker.dataset.snapType = candidate.type;
 			marker.style.left = `${screen.x - rect.left}px`;
 			marker.style.top = `${screen.y - rect.top}px`;
@@ -2134,8 +2137,8 @@ function Viewport( editor ) {
 			const type = nearestCandidate.type;
 			objectSnapMarker.dataset.snapType = type;
 			objectSnapMarker.dataset.candidateId = nearestCandidate.id;
-			objectSnapMarker.title = type;
-			objectSnapMarker.setAttribute( 'aria-label', `${type} snap` );
+			objectSnapMarker.title = snapName( type );
+			objectSnapMarker.setAttribute( 'aria-label', tr( 'runtime.snapNamed', '{{name}} snap', { name: snapName( type ) } ) );
 			objectSnapMarker.style.borderRadius = type === 'center' ? '50%' : '0';
 			objectSnapMarker.style.clipPath = type === 'midpoint' ? 'polygon(50% 0,100% 100%,0 100%)' : 'none';
 			objectSnapMarker.style.transform = 'translate(-50%,-50%)';
@@ -2145,8 +2148,8 @@ function Viewport( editor ) {
 			label.textContent = SNAP_LABELS[ type ] || type;
 			label.style.cssText = 'position:absolute;left:15px;top:7px;padding:1px 4px;border-radius:2px;background:#17212a;color:#34d399;white-space:nowrap;font:10px/14px Arial,sans-serif;box-shadow:0 1px 3px #0008';
 			objectSnapMarker.appendChild( label );
-			objectSnapMarker.title = `${ SNAP_LABELS[ type ] || type } snap`;
-			objectSnapMarker.setAttribute( 'aria-label', `${ SNAP_LABELS[ type ] || type } snap` );
+			objectSnapMarker.title = tr( 'runtime.snapNamed', '{{name}} snap', { name: snapName( type ) } );
+			objectSnapMarker.setAttribute( 'aria-label', objectSnapMarker.title );
 		} else {
 			objectSnapMarker.style.display = 'none';
 		}
@@ -2450,8 +2453,8 @@ function Viewport( editor ) {
 			data.nativeTextWrapping=true;data.nativeTextOriginalEntityType='TEXT';data.entityType='MTEXT';data.dwgEntityType='AcDbMText';
 			delete data.nativeTextPropertyEdits.justify;
 			const properties=(data.nativeTextProperties?.properties || []).filter(p=>!['justify','attachment','width'].includes(p.nativeKey));
-			properties.push({label:'Justify',value:['Top','Middle','Bottom'][Math.floor((result.attachment-1)/3)]+' '+['left','center','right'][(result.attachment-1)%3],nativeKey:'attachment',nativeValue:result.attachment,editor:'select',supported:true,editable:true,readOnly:false,options:Array.from({length:9},(_,i)=>({value:i+1,label:['Top','Middle','Bottom'][Math.floor(i/3)]+' '+['left','center','right'][i%3]}))});
-			properties.push({label:'Defined width',value:data.nativeTextPropertyEdits.width,nativeKey:'width',nativeValue:data.nativeTextPropertyEdits.width,editor:'number',supported:true,editable:true,readOnly:false});
+			properties.push({label:tr('runtime.justify','Justify'),value:['Top','Middle','Bottom'][Math.floor((result.attachment-1)/3)]+' '+['left','center','right'][(result.attachment-1)%3],nativeKey:'attachment',nativeValue:result.attachment,editor:'select',supported:true,editable:true,readOnly:false,options:Array.from({length:9},(_,i)=>({value:i+1,label:['Top','Middle','Bottom'][Math.floor(i/3)]+' '+['left','center','right'][i%3]}))});
+			properties.push({label:tr('runtime.definedWidth','Defined width'),value:data.nativeTextPropertyEdits.width,nativeKey:'width',nativeValue:data.nativeTextPropertyEdits.width,editor:'number',supported:true,editable:true,readOnly:false});
 			data.nativeTextProperties={entityType:'MTEXT',properties};
 		}
 		if(refresh){flushSelectionCenter();updateSelectionHighlight(selectedObjects);render();}
@@ -3528,8 +3531,7 @@ function Viewport( editor ) {
 			textWidthGrip = document.createElement( 'button' );
 			textWidthGrip.className = 'oda-text-width-grip';
 			textWidthGrip.type = 'button';
-			textWidthGrip.title = 'Change MTEXT width';
-			textWidthGrip.setAttribute( 'aria-label', 'Change MTEXT width' );
+			bindText( textWidthGrip, { title: [ 'textRuntime.resizeWidth', 'Resize text width' ], 'aria-label': [ 'textRuntime.resizeWidth', 'Resize text width' ] } );
 			textWidthGrip.style.cssText = 'position:absolute;z-index:11;width:12px;height:12px;padding:0;border:0;color:#bfe9ff;background:transparent;transform:translate(-50%,-50%);cursor:ew-resize;pointer-events:auto;';
 			textWidthGrip.innerHTML = `<svg viewBox="0 0 14 14" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round">${SNAP_GLYPHS.midpoint}</svg>`;
 			textWidthGrip.addEventListener( 'mousedown', async event => {
@@ -3616,13 +3618,12 @@ function Viewport( editor ) {
 				textEditButton = document.createElement( 'div' );
 				textEditButton.dataset.mode = 'edit-actions';
 				textEditButton.setAttribute( 'role', 'group' );
-				textEditButton.setAttribute( 'aria-label', 'Text edit actions' );
+				bindText( textEditButton, { 'aria-label': [ 'textRuntime.actions', 'Text edit actions' ] } );
 				textEditButton.style.cssText = 'position:absolute;z-index:1007;display:flex;gap:6px;pointer-events:auto;';
 				const makeAction = ( label, action, color ) => {
 					const button = document.createElement( 'button' );
 					button.type = 'button';
-					button.textContent = label;
-					button.setAttribute( 'aria-label', label );
+					bindText( button, { textContent: label, 'aria-label': label } );
 					button.style.cssText = `min-width:56px;height:30px;padding:0 10px;border:1px solid ${ color };border-radius:4px;background:${ color };color:#fff;cursor:pointer;font:12px Arial,sans-serif;`;
 					button.addEventListener( 'mousedown', event => { event.preventDefault(); event.stopPropagation(); } );
 					button.addEventListener( 'click', event => {
@@ -3633,7 +3634,7 @@ function Viewport( editor ) {
 					} );
 					return button;
 				};
-				textEditButton.append( makeAction( 'Save', 'save', '#087e8b' ), makeAction( 'Cancel', 'cancel', '#63717d' ) );
+				textEditButton.append( makeAction( [ 'textRuntime.save', 'Save' ], 'save', '#087e8b' ), makeAction( [ 'textRuntime.cancel', 'Cancel' ], 'cancel', '#63717d' ) );
 				for ( const eventName of [ 'pointerdown', 'mousedown', 'touchstart' ] ) textEditButton.addEventListener( eventName, event => event.stopPropagation() );
 				container.dom.appendChild( textEditButton );
 			}
@@ -3657,8 +3658,8 @@ function Viewport( editor ) {
 			textEditButton = document.createElement( 'button' );
 			textEditButton.dataset.mode = 'edit';
 			textEditButton.type = 'button';
-			textEditButton.textContent = 'Edit';
-			textEditButton.setAttribute( 'aria-label', 'Edit text' );
+			bindText( textEditButton, { textContent: [ 'runtime.edit', 'Edit' ] } );
+			bindText( textEditButton, { 'aria-label': [ 'textRuntime.edit', 'Edit text' ] } );
 			textEditButton.style.cssText = 'position:absolute;z-index:1005;pointer-events:auto;min-width:44px;height:30px;padding:0 10px;border:1px solid #c7d1da;border-radius:4px;background:#fff;color:#263845;cursor:pointer;font:12px Arial,sans-serif;';
 			textEditButton.style.transformOrigin = 'top left';
 			for ( const eventName of [ 'pointerdown', 'mousedown', 'touchstart' ] ) {
@@ -4305,7 +4306,7 @@ function Viewport( editor ) {
 		const wasSelectedBeforeTextEdit = Boolean( object && editor.selected === object );
 
 		textInput = document.createElement( 'div' );
-		textInput.placeholder = 'Type text';
+		bindText( textInput, { placeholder: [ 'runtime.typeText', 'Type text' ] } );
 		const objectNameIsEntityType = /^(?:M?TEXT|ANNOTATION)$/i.test( object?.name || '' );
 		const initialText = object?.userData.text || ( object?.name && ! objectNameIsEntityType ? object.name : '' );
 		textInput.readOnly = false;
@@ -4409,12 +4410,12 @@ function Viewport( editor ) {
 		if ( object && String( object.userData.entityType || '' ).toUpperCase().includes( 'MTEXT' ) ) {
 			const layout = textBoxLayout( object );
 			const label = document.createElement( 'label' );
-			label.textContent = 'Width ';
+			label.textContent = tr( 'runtime.width', 'Width' ) + ' ';
 			label.style.cssText = 'display:inline-flex;align-items:center;gap:4px;color:#dce6eb;';
 			const input = document.createElement( 'input' );
 			input.type = 'number'; input.min = '0.001'; input.step = 'any';
-			input.setAttribute( 'aria-label', 'Text box width' );
-			input.title = 'Paragraph width in drawing units';
+			input.setAttribute( 'aria-label', tr( 'textRuntime.width', 'Text box width' ) );
+			input.title = tr( 'textRuntime.widthHelp', 'Paragraph width in drawing units' );
 			input.value = String( Number( layout.width.toFixed( 6 ) ) );
 			input.style.cssText = 'width:80px;background:#161e24;color:#fff;border:1px solid #52636e;padding:3px;';
 			input.addEventListener( 'change', () => {

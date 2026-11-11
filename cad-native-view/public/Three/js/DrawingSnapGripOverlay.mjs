@@ -1,8 +1,9 @@
+import { tr } from './DrawingI18n.mjs';
 // Dense selections use five shared SVG paths instead of thousands of DOM
 // nodes. Hit testing continues to use the complete spatial snap index.
 export function createDrawingSnapGripOverlay(parent) {
  const ns='http://www.w3.org/2000/svg',svg=document.createElementNS(ns,'svg'),paths=new Map(),commands=new Map()
- svg.classList.add('oda-selection-grip-overlay');svg.setAttribute('aria-label','Selection snap points')
+ svg.classList.add('oda-selection-grip-overlay');svg.setAttribute('aria-label',tr('runtime.selectionSnapPoints','Selection snap points'))
  svg.style.cssText='position:absolute;inset:0;width:100%;height:100%;pointer-events:none;display:none'
  svg.setAttribute('fill','none');svg.setAttribute('stroke','#bfe9ff');svg.setAttribute('stroke-width','1.4')
  for(const type of ['endpoint','midpoint','center','geometricCenter','quadrant']){

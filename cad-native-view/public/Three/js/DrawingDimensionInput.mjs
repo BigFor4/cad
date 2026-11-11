@@ -1,3 +1,4 @@
+import { tr } from './DrawingI18n.mjs';
 // Only the pending endpoint changes. No scene entity exists until confirmation.
 export function getDimensionEndpoint( anchor, length, angle ) {
 	if ( ! Number.isFinite( length ) || length <= 0 || ! Number.isFinite( angle ) ) return null;
@@ -23,7 +24,7 @@ export function createDrawingDimensionInput( container, { onChange, onConfirm, o
 		return input;
 	} );
 	const hint = document.createElement( 'small' );
-	hint.textContent = 'Enter / next point: accept · Esc: cancel';
+	hint.textContent = tr( 'runtime.dimensionHint', 'Enter / next point: accept · Esc: cancel' );
 	hint.style.cssText = 'display:block;padding-top:4px;color:#bdc9d4;font-size:10px;';
 	panel.appendChild( hint ); container.appendChild( panel );
 	const [ length, angle ] = fields;

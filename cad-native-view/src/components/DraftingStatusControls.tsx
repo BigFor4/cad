@@ -56,7 +56,7 @@ export function DraftingStatusControls({
         aria-pressed={settings.ortho}
         onClick={() => update({ ortho: !settings.ortho })}
         disabled={disabled}
-        title="Ortho (F8)"
+        title={t('drafting.ortho')}
       >
         ORTHO
       </button>
@@ -66,14 +66,14 @@ export function DraftingStatusControls({
           aria-pressed={settings.snap}
           onClick={() => update({ snap: !settings.snap })}
           disabled={disabled}
-          title="Object snap (F3)"
+          title={t('drafting.objectSnap')}
         >
           OSNAP
         </button>
         <button
           type="button"
           className="status-menu-toggle"
-          aria-label="Object snap settings"
+          aria-label={t('drafting.snapSettings')}
           aria-expanded={openMenu === 'osnap'}
           onClick={() => setOpenMenu(openMenu === 'osnap' ? null : 'osnap')}
           disabled={disabled}
@@ -84,7 +84,7 @@ export function DraftingStatusControls({
           <div
             className="status-popover snap-status-popover"
             role="menu"
-            aria-label="Object snap modes"
+            aria-label={t('drafting.snapModes')}
           >
             {snapModes.map((mode, index) => (
               <Fragment key={mode}>
@@ -105,7 +105,7 @@ export function DraftingStatusControls({
               </Fragment>
             ))}
             <label className="status-aperture">
-              <span>Snap aperture</span>
+              <span>{t('drafting.snapAperture')}</span>
               <input
                 type="range"
                 min={6}
@@ -123,7 +123,7 @@ export function DraftingStatusControls({
         aria-pressed={settings.tracking}
         onClick={() => update({ tracking: !settings.tracking })}
         disabled={disabled}
-        title="Object snap tracking (F11)"
+        title={t('drafting.tracking')}
       >
         OTRACK
       </button>
@@ -132,7 +132,7 @@ export function DraftingStatusControls({
         aria-pressed={settings.dynamicInput}
         onClick={() => update({ dynamicInput: !settings.dynamicInput })}
         disabled={disabled}
-        title="Dynamic input (F12)"
+        title={t('drafting.dynamicInput')}
       >
         DYN
       </button>
@@ -141,7 +141,7 @@ export function DraftingStatusControls({
         aria-pressed={settings.lengthInput}
         onClick={() => update({ lengthInput: !settings.lengthInput })}
         disabled={disabled}
-        title="Length input"
+        title={t('drafting.lengthInput')}
       >
         LEN
       </button>
@@ -150,7 +150,7 @@ export function DraftingStatusControls({
         aria-pressed={settings.navigation === 'pan'}
         onClick={() => editor?.setNavigation('pan')}
         disabled={disabled}
-        title="Pan navigation"
+        title={t('drafting.panNavigation')}
       >
         PAN
       </button>
@@ -159,7 +159,7 @@ export function DraftingStatusControls({
         aria-pressed={settings.navigation === 'orbit'}
         onClick={() => editor?.setNavigation('orbit')}
         disabled={disabled}
-        title="Orbit navigation"
+        title={t('drafting.orbitNavigation')}
       >
         ORBIT
       </button>
@@ -169,14 +169,14 @@ export function DraftingStatusControls({
           aria-pressed={settings.polar}
           onClick={() => update({ polar: !settings.polar })}
           disabled={disabled}
-          title="Polar tracking (F10)"
+          title={t('drafting.polar')}
         >
           POLAR {settings.polarAngle}°
         </button>
         <button
           type="button"
           className="status-menu-toggle"
-          aria-label="Polar angle settings"
+          aria-label={t('drafting.polarSettings')}
           aria-expanded={openMenu === 'polar'}
           onClick={() => setOpenMenu(openMenu === 'polar' ? null : 'polar')}
           disabled={disabled}
@@ -187,7 +187,7 @@ export function DraftingStatusControls({
           <div
             className="status-popover polar-status-popover"
             role="menu"
-            aria-label="Polar angle increment"
+            aria-label={t('drafting.polarIncrement')}
           >
             {polarAngles.map((angle) => (
               <button

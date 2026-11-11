@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react';
 import { useTranslation } from '../i18n';
 import type { ThreeEditorHandle } from '../types/editor';
 import { Icon } from './Icon';
+import { localizeCommandGuide } from '../lib/commandGuide';
 
 export function CommandPalette({
   editor,
@@ -16,7 +17,10 @@ export function CommandPalette({
 }) {
   const { t } = useTranslation();
   const [query, setQuery] = useState('');
-  const commands = useMemo(() => editor?.getCommandGuide() || [], [editor]);
+  const commands = useMemo(
+    () => localizeCommandGuide(editor?.getCommandGuide() || [], t),
+    [editor, t],
+  );
   const filtered = commands.filter((command) =>
     `${command.command} ${command.alias} ${command.name}`
       .toLocaleLowerCase()

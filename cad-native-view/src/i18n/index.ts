@@ -16,6 +16,8 @@ import { editorParityTranslations } from './editorParity';
 import { textRuntimeTranslations } from './textRuntime';
 import { paginationTranslations } from './pagination';
 import { libraryBulkTranslations } from './libraryBulk';
+import { interfaceTranslations } from './interface';
+import { authTranslations } from './auth';
 
 export const locales = [
   { code: 'vi', label: 'Vietnamese', nativeLabel: 'Tiếng Việt' },
@@ -67,19 +69,14 @@ void i18n.use(initReactI18next).init({
           ...translation,
           ...editorParityTranslations.en,
           ...editorParityTranslations[code],
+          ...interfaceTranslations[code],
           ...accountTranslations[code as LocaleCode],
           ...libraryTranslations[code],
           ...jobTranslations[code],
           ...textRuntimeTranslations[code],
           ...paginationTranslations[code],
           ...libraryBulkTranslations[code],
-          'workspace.save': code === 'vi' ? 'Lưu' : 'Save',
-          'workspace.saving': code === 'vi' ? 'Đang lưu…' : 'Saving…',
-          'workspace.saved': code === 'vi' ? 'Đã lưu lên cloud' : 'Saved to cloud',
-          'workspace.paint': code === 'vi' ? 'Đổ màu / tô vùng kín' : 'Paint / solid fill',
-          'workspace.paintShort': code === 'vi' ? 'Tô màu' : 'Fill',
-          'library.uploadingBytes': code === 'vi' ? 'Đang tải lên' : 'Uploading',
-          'library.updatedAt': code === 'vi' ? 'Cập nhật' : 'Updated',
+          ...authTranslations[code],
         },
       },
     ]),
@@ -93,6 +90,11 @@ void i18n.use(initReactI18next).init({
   interpolation: { escapeValue: false },
   react: { useSuspense: false },
 });
+
+// The legacy drawing runtime (public/Three/js) reads UI text through this hook.
+(
+  globalThis as { cadNativeTranslate?: (key: string, options?: Record<string, unknown>) => string }
+).cadNativeTranslate = (key, options) => i18n.t(key, options);
 
 function updateLocale(code: string) {
   if (typeof document !== 'undefined') document.documentElement.lang = code;

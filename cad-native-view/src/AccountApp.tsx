@@ -1,10 +1,18 @@
 import { lazy, Suspense, useEffect, useRef, useState, type FormEvent } from 'react';
-import { useTranslation } from './i18n';
+import { i18n, useTranslation } from './i18n';
 import { LocaleSelector } from './components/LocaleSelector';
 import { PasswordField } from './components/PasswordField';
+import { AccountSettings } from './components/AccountSettings';
+import { OAuthButtons } from './components/OAuthButtons';
 import { FileLibrary } from './components/FileLibrary';
 import { ConversionNotifications } from './components/ConversionNotifications';
-import { accountRequest, navigate, postAccount, type Account } from './lib/accountClient';
+import {
+  accountRequest,
+  localizedError,
+  navigate,
+  postAccount,
+  type Account,
+} from './lib/accountClient';
 import { CadNativeError, cadNativeClient } from './lib/cadNativeClient';
 import type { NativeProgress } from './types/converter';
 import './styles/account.scss';
@@ -26,6 +34,27 @@ async function enqueueConversion(id: string, signal: AbortSignal) {
   }
 }
 
+// Google/GitHub/Facebook sign-in returns with ?oauthError=CODE or ?oauthLinked=provider:
+// read it once, then drop it from the address bar so a reload does not repeat the message.
+function takeSignInResult() {
+  const query = new URLSearchParams(window.location.search);
+  const failed = query.get('oauthError'),
+    linked = query.get('oauthLinked');
+  if (!failed && !linked) return null;
+  query.delete('oauthError');
+  query.delete('oauthLinked');
+  const rest = query.toString();
+  window.history.replaceState(null, '', window.location.pathname + (rest ? `?${rest}` : ''));
+  const label = linked
+    ? { google: 'Google', github: 'GitHub', facebook: 'Facebook' }[linked] || linked
+    : '';
+  return {
+    error: failed ? localizedError(failed) : '',
+    message: linked ? i18n.t('auth.linkedDone', { provider: label }) : '',
+    refresh: Boolean(linked),
+  };
+}
+
 export default function AccountApp() {
   const { t } = useTranslation();
   const [path, setPath] = useState(window.location.pathname);
@@ -41,12 +70,23 @@ export default function AccountApp() {
   const uploadRef = useRef<HTMLInputElement>(null);
   const uploadOperation = useRef<AbortController | null>(null);
   useEffect(() => {
+    const showSignInResult = () => {
+      const result = takeSignInResult();
+      if (!result) return;
+      if (result.error) setError(result.error);
+      if (result.message) setMessage(result.message);
+      if (result.refresh)
+        void accountRequest<Account>('/auth/me')
+          .then(setUser)
+          .catch(() => {});
+    };
     const changed = () => {
       uploadOperation.current?.abort();
       setPath(window.location.pathname);
       setRouteKey(window.location.pathname + window.location.search);
       setError('');
       setMessage('');
+      showSignInResult();
     };
     const expired = () => {
       setUser(null);
@@ -54,6 +94,7 @@ export default function AccountApp() {
     };
     window.addEventListener('popstate', changed);
     window.addEventListener('cad-session-expired', expired);
+    showSignInResult();
     const controller = new AbortController();
     void accountRequest<Account>('/auth/me', { signal: controller.signal })
       .then(setUser)
@@ -86,10 +127,7 @@ export default function AccountApp() {
     const form = new FormData(event.currentTarget);
     const password = String(form.get('password') || '');
     try {
-      if (
-        ['/register', '/reset-password', '/account'].includes(path) &&
-        password !== form.get('confirm')
-      )
+      if (['/register', '/reset-password'].includes(path) && password !== form.get('confirm'))
         throw new Error(t('account.passwordMismatch'));
       const token = new URLSearchParams(window.location.search).get('token');
       if (path === '/login') {
@@ -119,14 +157,6 @@ export default function AccountApp() {
         await postAccount<{ message: string }>('/auth/verify-email', { token });
         setMessage(t('account.updated'));
         if (user) setUser({ ...user, verified: true });
-      } else if (path === '/account') {
-        await postAccount('/auth/change-password', {
-          currentPassword: form.get('currentPassword'),
-          password,
-        });
-        setUser(null);
-        navigate('/login');
-        setMessage(t('account.passwordChanged'));
       } else {
         await postAccount<{ message: string }>('/auth/reset-password', { token, password });
         setMessage(t('account.updated'));
@@ -292,56 +322,45 @@ export default function AccountApp() {
                 }}
               />
             </>
+          ) : path === '/account' && user ? (
+            <AccountSettings
+              user={user}
+              onUser={setUser}
+              onSignedOut={(text) => {
+                setUser(null);
+                navigate('/login');
+                setMessage(text);
+              }}
+            />
           ) : (
             <form key={path} onSubmit={(event) => void submit(event)}>
-              {path === '/account' && user && (
-                <>
-                  <p>
-                    {user.email} · {user.verified ? t('account.verified') : t('account.unverified')}
-                  </p>
-                  {!user.verified && (
-                    <button
-                      type="button"
-                      className="text-link"
-                      onClick={() => {
-                        void postAccount('/auth/resend-verification')
-                          .then(() => setMessage(t('account.verifySent')))
-                          .catch((cause: Error) => setError(cause.message));
-                      }}
-                    >
-                      {t('account.resend')}
-                    </button>
-                  )}
-                </>
-              )}
               {path === '/register' && (
                 <label>
                   {t('account.name')}
                   <input name="name" autoComplete="name" maxLength={100} required />
                 </label>
               )}
-              {['/login', '/register', '/forgot-password'].includes(path) && (
+              {path === '/login' && (
+                <label>
+                  {t('auth.emailOrUsername')}
+                  <input name="email" autoComplete="username" maxLength={254} required />
+                </label>
+              )}
+              {['/register', '/forgot-password'].includes(path) && (
                 <label>
                   {t('account.email')}
                   <input type="email" name="email" autoComplete="email" maxLength={254} required />
                 </label>
               )}
-              {path === '/account' && (
-                <PasswordField
-                  label={t('account.currentPassword')}
-                  name="currentPassword"
-                  autoComplete="current-password"
-                />
-              )}
               {!['/forgot-password', '/verify-email'].includes(path) && (
                 <PasswordField
-                  label={path === '/account' ? t('account.newPassword') : t('account.password')}
+                  label={t('account.password')}
                   name="password"
                   autoComplete={path === '/login' ? 'current-password' : 'new-password'}
                   minLength={path === '/login' ? 1 : 10}
                 />
               )}
-              {['/register', '/reset-password', '/account'].includes(path) && (
+              {['/register', '/reset-password'].includes(path) && (
                 <PasswordField
                   label={t('account.confirm')}
                   name="confirm"
@@ -355,12 +374,9 @@ export default function AccountApp() {
                 </label>
               )}
               <button className="button primary auth-submit" disabled={pending}>
-                {pending
-                  ? t('account.processing')
-                  : path === '/account'
-                    ? t('account.changePassword')
-                    : titles[path]}
+                {pending ? t('account.processing') : titles[path]}
               </button>
+              {['/login', '/register'].includes(path) && <OAuthButtons />}
               <div className="auth-links">
                 {path === '/login' ? (
                   <>

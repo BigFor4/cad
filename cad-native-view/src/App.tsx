@@ -781,10 +781,10 @@ export default function App() {
               />
             </div>
             <div className="toolbar-group modify-group">
-              <label className="drawing-color-control" title="Drawing color">
-                <span>Color</span>
+              <label className="drawing-color-control" title={t('workspace.drawingColor')}>
+                <span>{t('workspace.color')}</span>
                 <ColorPicker
-                  label="Drawing color"
+                  label={t('workspace.drawingColor')}
                   value={drawingColor}
                   alpha={drawingAlpha}
                   disabled={!document || busy}
