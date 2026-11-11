@@ -83,6 +83,9 @@ interface LegacyEditor {
   setCameraNavigationMode?: (mode: 'pan' | 'orbit') => void;
   setOneShotSnap?: (mode: string) => void;
   startCopyBase?: () => void;
+  startModifyTool?: (mode: string, args?: string) => boolean;
+  handleModifyToolInput?: (input: string) => boolean;
+  runSelectionModify?: (command: string, values?: number[]) => string;
   cancelSelectionGesture?: () => void;
   cancelGizmoPreview?: () => boolean;
   cancelClipboardPreview?: () => void;
@@ -2102,6 +2105,19 @@ export async function createThreeEditor(
         return true;
       }
       if (editor.getCadTransformPrompt?.() && editor.handleCadTransformInput?.(raw)) return true;
+      // Active EXTEND/FILLET/CHAMFER/... tools take their typed options and Enter.
+      if (editor.handleModifyToolInput?.(raw)) return true;
+      const selectionModify = /^(DIVIDE|DIV|ARRAYRECT)\s+(.+)$/.exec(upper);
+      const pendingModify = ['DIVIDE', 'ARRAYRECT'].includes(pendingCommand) && /^[\d.]/.test(raw);
+      if (selectionModify || pendingModify) {
+        const name = pendingModify ? pendingCommand : selectionModify![1] === 'DIV' ? 'DIVIDE' : selectionModify![1];
+        const values = (pendingModify ? raw : selectionModify![2]).split(/[\s,;]+/).filter(Boolean).map(Number);
+        pendingCommand = '';
+        editor.runSelectionModify?.(name, values);
+        lastCommand = raw;
+        scheduleSnapshot();
+        return true;
+      }
       if (!raw) {
         if (mode !== 'select' || textInputActive) editor.signals.drawingSaveRequested.dispatch();
         else if (lastCommand) return handle.command(lastCommand);
@@ -2186,6 +2202,25 @@ export async function createThreeEditor(
       const command = definition?.command || raw.toUpperCase();
       if (definition && !['REPEAT', 'UNDO', 'REDO'].includes(command)) lastCommand = raw;
       scheduleSnapshot();
+      if (
+        definition?.tool &&
+        editor.startModifyTool?.(definition.tool, raw.split(/\s+/).slice(1).join(' '))
+      ) {
+        pendingCommand = '';
+        return true;
+      }
+      if (command === 'JOIN') {
+        pendingCommand = '';
+        editor.runSelectionModify?.('JOIN');
+        return true;
+      }
+      if (command === 'DIVIDE' || command === 'ARRAYRECT') {
+        pendingCommand = command;
+        options.onMessage?.(
+          i18n.t(command === 'DIVIDE' ? 'modifyTool.divide.count' : 'modifyTool.arrayRect.usage'),
+        );
+        return true;
+      }
       if (definition?.tool) {
         editor.setDrawingEditMode(false);
         editor.setDrawingMode(definition.tool);

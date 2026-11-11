@@ -63,8 +63,9 @@ def config(provider):
     return result
 
 
-def enabled():
-    return [{'id': name, 'label': spec['label']} for name, spec in PROVIDERS.items() if config(name)]
+def listing():
+    """Every supported provider; the sign-in page greys out those without credentials."""
+    return [{'id': name, 'label': spec['label'], 'enabled': config(name) is not None} for name, spec in PROVIDERS.items()]
 
 
 def authorize_url(provider, state, redirect_uri):

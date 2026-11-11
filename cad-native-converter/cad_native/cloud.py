@@ -2,6 +2,7 @@
 
 Imported only in account/storage mode; original offline reader needs no SDKs.
 """
+import base64
 from datetime import datetime, timedelta, timezone
 from email.message import EmailMessage
 import hashlib
@@ -15,6 +16,7 @@ from pathlib import Path
 import re
 import secrets
 import smtplib
+import struct
 import subprocess
 import sys
 import tempfile
@@ -71,6 +73,35 @@ def fail(status, code, message):
     raise ApiError(status, code, message)
 
 
+def totp_code(secret, step):
+    """RFC 6238 time-based code (SHA-1, 6 digits, 30 s steps) as authenticator apps compute it."""
+    key = base64.b32decode(secret + '=' * (-len(secret) % 8))
+    mac = hmac.new(key, struct.pack('>Q', step), hashlib.sha1).digest()
+    offset = mac[-1] & 15
+    return '%06d' % ((struct.unpack('>I', mac[offset:offset+4])[0] & 0x7fffffff) % 1000000)
+
+
+def totp_step(secret, code):
+    """The time step a 6-digit code belongs to (one step of clock drift allowed), else None."""
+    code = code.strip().replace(' ', '') if isinstance(code, str) else ''
+    if not re.fullmatch(r'\d{6}', code):
+        return None
+    now = int(time.time()) // 30
+    return next((step for step in (now - 1, now, now + 1) if hmac.compare_digest(totp_code(secret, step), code)), None)
+
+
+def recovery_codes():
+    return [secrets.token_hex(4) for _ in range(10)]
+
+
+def shown_code(code):
+    return f'{code[:4]}-{code[4:]}'
+
+
+def iso(value):
+    return value.isoformat() if isinstance(value, datetime) else value
+
+
 USERNAME = re.compile(r'[a-z0-9][a-z0-9._-]{2,31}')
 
 
@@ -80,6 +111,8 @@ def public_user(user):
     result['hasPassword'] = bool(user.get('passwordHash'))
     result['identities'] = [{'provider': i['provider'], 'email': i.get('email'), 'linkedAt': i.get('linkedAt')}
                             for i in user.get('identities', [])]
+    result['twoFactor'] = bool(user.get('totpEnabled'))
+    result['recoveryCodesLeft'] = len(user.get('recoveryCodes', [])) if user.get('totpEnabled') else 0
     return result
 
 
@@ -200,8 +233,63 @@ class CloudStore(FileVersions):
         user = self.db.users.find_one({'id': session['userId']}) if session else None
         if not user:
             fail(401, 'UNAUTHORIZED', 'Vui lòng đăng nhập.')
+        seen = session.get('lastSeenAt')
+        if not isinstance(seen, datetime) or seen < utc() - timedelta(minutes=5):
+            self.db.sessions.update_one({'_id': session['_id']}, {'$set': {'lastSeenAt': utc()}})
         handler.account_session = session
         return user
+
+    def cookie_value(self, handler, name):
+        cookie = SimpleCookie()
+        try:
+            cookie.load(handler.headers.get('Cookie', ''))
+        except Exception:
+            return None
+        held = cookie.get(name)
+        return held.value if held else None
+
+    def short_cookie(self, name, value, seconds):
+        name = f'__Host-{name}' if self.secure_cookie else name
+        secure = '; Secure' if self.secure_cookie else ''
+        return f'{name}={value}; Path=/; HttpOnly; SameSite=Lax; Max-Age={seconds}{secure}'
+
+    def start_two_factor(self, user, days, target='/files'):
+        """Password or provider accepted; the session waits for the authenticator code (5 attempts, 5 minutes)."""
+        token = secrets.token_urlsafe(32)
+        self.db.tokens.insert_one({'_id': digest(token), 'kind': '2fa', 'userId': user['id'], 'days': days,
+                                   'next': target, 'attempts': 0, 'expiresAt': utc()+timedelta(minutes=5)})
+        return self.short_cookie('cad_2fa', token, 300)
+
+    def second_factor(self, user, code):
+        """A fresh authenticator code (each time step accepted once) or an unused recovery code, which is consumed."""
+        if not user.get('totpEnabled') or not isinstance(code, str):
+            return None
+        step = totp_step(user['totpSecret'], code)
+        if step is not None:
+            fresh = self.db.users.find_one_and_update(
+                {'id': user['id'], '$or': [{'totpLastStep': {'$exists': False}}, {'totpLastStep': {'$lt': step}}]},
+                {'$set': {'totpLastStep': step}})
+            return 'totp' if fresh else None
+        recovery = code.strip().replace('-', '').replace(' ', '').lower()
+        if re.fullmatch(r'[0-9a-f]{8}', recovery) and self.db.users.update_one(
+                {'id': user['id'], 'recoveryCodes': digest(recovery)}, {'$pull': {'recoveryCodes': digest(recovery)}}).modified_count:
+            return 'recovery'
+        return None
+
+    def delete_account(self, user):
+        """Remove the user, every session/token, and tombstone all drawings so the worker purges their objects."""
+        owner = user['id']
+        live = [d['id'] for d in self.db.drawings.find({'ownerId': owner, 'status': {'$ne': 'deleted'}}, {'id': 1})]
+        self.db.drawings.delete_many({'ownerId': owner, 'purged': True})
+        self.db.drawings.update_many({'ownerId': owner}, {'$set': {'status': 'deleted', 'deletedAt': stamp(), 'accountDeleted': True}})
+        self.fail_queued(owner, live)
+        finished = [j['id'] for j in self.db.jobs.find({'ownerId': owner, 'status': {'$ne': 'running'}}, {'id': 1})]
+        self.db.job_checkpoints.delete_many({'jobId': {'$in': finished}})
+        self.db.jobs.delete_many({'id': {'$in': finished}})
+        self.db.files.delete_many({'ownerId': owner})
+        self.db.sessions.delete_many({'userId': owner})
+        self.db.tokens.delete_many({'userId': owner})
+        self.db.users.delete_one({'id': owner})
 
     def limit(self, key, count=10, seconds=900):
         window = int(time.time()) // seconds
@@ -267,9 +355,11 @@ class CloudStore(FileVersions):
             self.db.tokens.delete_one({'_id': digest(token)})
             raise
 
-    def sign_in(self, user, days):
+    def sign_in(self, user, days, handler=None):
         token = secrets.token_urlsafe(32)
-        self.db.sessions.insert_one({'_id': digest(token), 'userId': user['id'], 'expiresAt': utc()+timedelta(days=days)})
+        agent = handler.headers.get('User-Agent', '')[:300] if handler is not None else ''
+        self.db.sessions.insert_one({'_id': digest(token), 'sid': uuid.uuid4().hex, 'userId': user['id'], 'userAgent': agent,
+                                     'createdAt': utc(), 'lastSeenAt': utc(), 'expiresAt': utc()+timedelta(days=days)})
         return self.session_cookie(token, days)
 
     def auth(self, handler, action):
@@ -278,8 +368,21 @@ class CloudStore(FileVersions):
             handler.json_response(200, public_user(self.user(handler)))
             return
         if action == 'providers' and method == 'GET':
-            from .oauth import enabled
-            handler.json_response(200, {'providers': enabled()})
+            from .oauth import listing
+            handler.json_response(200, {'providers': listing()})
+            return
+        if action == 'sessions' and method == 'GET':
+            user = self.user(handler)
+            items = []
+            for session in self.db.sessions.find({'userId': user['id'], 'expiresAt': {'$gt': utc()}}):
+                if not session.get('sid'):
+                    session['sid'] = uuid.uuid4().hex
+                    self.db.sessions.update_one({'_id': session['_id']}, {'$set': {'sid': session['sid']}})
+                items.append({'id': session['sid'], 'current': session['_id'] == handler.account_session['_id'],
+                              'userAgent': session.get('userAgent', ''), 'createdAt': iso(session.get('createdAt')),
+                              'lastSeenAt': iso(session.get('lastSeenAt')), 'expiresAt': iso(session['expiresAt'])})
+            items.sort(key=lambda item: (not item['current'], -(datetime.fromisoformat(item['lastSeenAt']).timestamp() if item['lastSeenAt'] else 0)))
+            handler.json_response(200, {'items': items})
             return
         if method != 'POST':
             fail(405, 'METHOD_NOT_ALLOWED', 'POST required.')
@@ -332,8 +435,51 @@ class CloudStore(FileVersions):
             valid = password_matches(body.get('password'), (user or {}).get('passwordHash') or self.dummy_hash)
             if not user or not user.get('passwordHash') or not valid:
                 fail(401, 'INVALID_CREDENTIALS', 'Email hoặc mật khẩu không đúng.')
-            handler.response_cookie = self.sign_in(user, 30 if body.get('remember') is True else 1)
+            days = 30 if body.get('remember') is True else 1
+            if user.get('totpEnabled'):
+                handler.response_cookie = self.start_two_factor(user, days)
+                handler.json_response(200, {'twoFactorRequired': True})
+                return
+            handler.response_cookie = self.sign_in(user, days, handler)
             handler.json_response(200, public_user(user))
+            return
+        if action == 'login-2fa':
+            held = self.cookie_value(handler, '__Host-cad_2fa' if self.secure_cookie else 'cad_2fa')
+            record = self.db.tokens.find_one_and_update(
+                {'_id': digest(held), 'kind': '2fa', 'expiresAt': {'$gt': utc()}, 'attempts': {'$lt': 5}},
+                {'$inc': {'attempts': 1}}, return_document=ReturnDocument.AFTER) if held else None
+            user = self.db.users.find_one({'id': record['userId']}) if record else None
+            if not user or not user.get('totpEnabled'):
+                handler.response_cookie = self.short_cookie('cad_2fa', '', 0)
+                fail(400, 'TWO_FACTOR_EXPIRED', 'Phiên xác thực đã hết hạn. Vui lòng đăng nhập lại.')
+            used = self.second_factor(user, body.get('code'))
+            if not used:
+                if record['attempts'] >= 5:
+                    self.db.tokens.delete_one({'_id': record['_id']})
+                fail(400, 'INVALID_2FA_CODE', 'Mã xác thực không đúng hoặc đã dùng.')
+            self.db.tokens.delete_one({'_id': record['_id']})
+            handler.response_cookie = [self.short_cookie('cad_2fa', '', 0), self.sign_in(user, record['days'], handler)]
+            user = self.db.users.find_one({'id': user['id']})
+            if used == 'recovery':
+                self.notify(user, 'Đã dùng mã dự phòng', f'Một mã dự phòng vừa được dùng để đăng nhập. Còn lại {len(user.get("recoveryCodes", []))} mã.')
+            handler.json_response(200, {'user': public_user(user), 'next': record.get('next') or '/files'})
+            return
+        if action == 'confirm-email':
+            token = body.get('token')
+            if not isinstance(token, str) or len(token) > 200:
+                fail(400, 'INVALID_TOKEN', 'Liên kết không hợp lệ hoặc đã hết hạn.')
+            record = self.db.tokens.find_one_and_delete({'_id': digest(token), 'kind': 'email-change', 'expiresAt': {'$gt': utc()}})
+            user = self.db.users.find_one({'id': record['userId']}) if record else None
+            if not user:
+                fail(400, 'INVALID_TOKEN', 'Liên kết không hợp lệ hoặc đã hết hạn.')
+            try:
+                self.db.users.update_one({'id': user['id']}, {'$set': {'email': record['newEmail'], 'verified': True}})
+            except DuplicateKeyError:
+                fail(409, 'EMAIL_EXISTS', 'Email đã được đăng ký.')
+            # Links already mailed to the previous address stop working.
+            self.db.tokens.delete_many({'userId': user['id'], 'kind': {'$in': ['verify', 'reset', 'email-change']}})
+            self.notify(user, 'Email đăng nhập đã thay đổi', f'Email đăng nhập của tài khoản đã đổi từ {user["email"]} sang {record["newEmail"]}.')
+            handler.json_response(200, {'message': 'Đã đổi email.'})
             return
         if action in ('verify-email', 'reset-password'):
             token = body.get('token')
@@ -399,6 +545,106 @@ class CloudStore(FileVersions):
                     self.notify(user, 'Tên đăng nhập đã đặt', f'Bạn có thể đăng nhập bằng tên "{changes["username"]}" và mật khẩu.')
             handler.json_response(200, public_user(self.db.users.find_one({'id': user['id']})))
             return
+        elif action == 'change-email':
+            email = body.get('email', '')
+            if not isinstance(email, str) or not re.fullmatch(r'[^\s@]{1,64}@[^\s@]{1,190}\.[^\s@]{2,}', email.strip()):
+                fail(400, 'INVALID_EMAIL', 'Email không hợp lệ.')
+            email = email.strip().lower()
+            if user.get('passwordHash') and not password_matches(body.get('password'), user['passwordHash']):
+                fail(400, 'WRONG_PASSWORD', 'Mật khẩu hiện tại không đúng.')
+            if email == user['email']:
+                fail(400, 'SAME_EMAIL', 'Đây đã là email hiện tại.')
+            if self.db.users.find_one({'email': email}, {'_id': 1}):
+                fail(409, 'EMAIL_EXISTS', 'Email đã được đăng ký.')
+            if not os.environ.get('CAD_SMTP_HOST'):
+                fail(503, 'EMAIL_UNAVAILABLE', 'Chưa cấu hình SMTP để gửi email.')
+            self.limit('email-change:'+user['id'], 5)
+            token = secrets.token_urlsafe(32)
+            self.db.tokens.delete_many({'userId': user['id'], 'kind': 'email-change'})
+            self.db.tokens.insert_one({'_id': digest(token), 'userId': user['id'], 'kind': 'email-change', 'newEmail': email,
+                                       'expiresAt': utc()+timedelta(minutes=30)})
+            try:
+                self.send_mail(email, 'CAD Native - Xác nhận email mới',
+                               f'Mở liên kết trong 30 phút để dùng địa chỉ này đăng nhập CAD Native:\n{self.origin}/confirm-email?token={quote(token)}\n')
+            except ApiError:
+                self.db.tokens.delete_one({'_id': digest(token)})
+                raise
+            self.notify(user, 'Yêu cầu đổi email', f'Có yêu cầu đổi email đăng nhập sang {email}. Email chỉ đổi sau khi xác nhận từ địa chỉ mới.')
+            handler.json_response(200, {'pendingEmail': email})
+            return
+        elif action == 'revoke-session':
+            target = body.get('id')
+            session = self.db.sessions.find_one({'userId': user['id'], 'sid': target}) if isinstance(target, str) else None
+            if not session:
+                fail(404, 'NOT_FOUND', 'Phiên đăng nhập không tồn tại.')
+            self.db.sessions.delete_one({'_id': session['_id']})
+            if session['_id'] == handler.account_session['_id']:
+                handler.response_cookie = self.session_cookie('', 0)
+        elif action == 'revoke-other-sessions':
+            removed = self.db.sessions.delete_many({'userId': user['id'], '_id': {'$ne': handler.account_session['_id']}}).deleted_count
+            handler.json_response(200, {'revoked': removed})
+            return
+        elif action == '2fa-setup':
+            if user.get('totpEnabled'):
+                fail(400, 'TWO_FACTOR_ENABLED', 'Xác thực 2 lớp đã bật.')
+            secret = base64.b32encode(secrets.token_bytes(20)).decode().rstrip('=')
+            self.db.users.update_one({'id': user['id']}, {'$set': {'totpPending': secret}})
+            uri = f"otpauth://totp/{quote('CAD Native:' + user['email'])}?secret={secret}&issuer={quote('CAD Native')}&digits=6&period=30"
+            handler.json_response(200, {'secret': secret, 'uri': uri})
+            return
+        elif action == '2fa-enable':
+            secret = user.get('totpPending')
+            if not secret or user.get('totpEnabled'):
+                fail(400, 'TWO_FACTOR_NOT_STARTED', 'Hãy bắt đầu thiết lập xác thực 2 lớp trước.')
+            step = totp_step(secret, body.get('code'))
+            if step is None:
+                fail(400, 'INVALID_2FA_CODE', 'Mã xác thực không đúng hoặc đã dùng.')
+            codes = recovery_codes()
+            self.db.users.update_one({'id': user['id']}, {
+                '$set': {'totpSecret': secret, 'totpEnabled': True, 'totpLastStep': step, 'recoveryCodes': [digest(c) for c in codes]},
+                '$unset': {'totpPending': ''}})
+            # Sessions opened before the second factor existed are signed out.
+            self.db.sessions.delete_many({'userId': user['id'], '_id': {'$ne': handler.account_session['_id']}})
+            self.notify(user, 'Đã bật xác thực 2 lớp', 'Từ nay đăng nhập cần thêm mã từ ứng dụng xác thực. Các phiên đăng nhập khác đã bị đăng xuất.')
+            handler.json_response(200, {'user': public_user(self.db.users.find_one({'id': user['id']})),
+                                        'recoveryCodes': [shown_code(c) for c in codes]})
+            return
+        elif action == '2fa-disable':
+            if not user.get('totpEnabled'):
+                fail(400, 'TWO_FACTOR_DISABLED', 'Xác thực 2 lớp chưa bật.')
+            if not self.second_factor(user, body.get('code')):
+                fail(400, 'INVALID_2FA_CODE', 'Mã xác thực không đúng hoặc đã dùng.')
+            self.db.users.update_one({'id': user['id']}, {'$unset': {'totpSecret': '', 'totpEnabled': '', 'totpLastStep': '', 'recoveryCodes': ''}})
+            self.notify(user, 'Đã tắt xác thực 2 lớp', 'Đăng nhập không còn cần mã từ ứng dụng xác thực.')
+            handler.json_response(200, public_user(self.db.users.find_one({'id': user['id']})))
+            return
+        elif action == '2fa-recovery-codes':
+            if not user.get('totpEnabled'):
+                fail(400, 'TWO_FACTOR_DISABLED', 'Xác thực 2 lớp chưa bật.')
+            if not self.second_factor(user, body.get('code')):
+                fail(400, 'INVALID_2FA_CODE', 'Mã xác thực không đúng hoặc đã dùng.')
+            codes = recovery_codes()
+            self.db.users.update_one({'id': user['id']}, {'$set': {'recoveryCodes': [digest(c) for c in codes]}})
+            self.notify(user, 'Đã tạo mã dự phòng mới', 'Các mã dự phòng cũ không còn dùng được.')
+            handler.json_response(200, {'user': public_user(self.db.users.find_one({'id': user['id']})),
+                                        'recoveryCodes': [shown_code(c) for c in codes]})
+            return
+        elif action == 'delete-account':
+            if user.get('passwordHash'):
+                if not password_matches(body.get('password'), user['passwordHash']):
+                    fail(400, 'WRONG_PASSWORD', 'Mật khẩu hiện tại không đúng.')
+            elif not isinstance(body.get('confirm'), str) or body['confirm'].strip().lower() != user['email']:
+                fail(400, 'CONFIRM_MISMATCH', 'Nhập đúng email của tài khoản để xác nhận.')
+            if user.get('totpEnabled') and not self.second_factor(user, body.get('code')):
+                fail(400, 'INVALID_2FA_CODE', 'Mã xác thực không đúng hoặc đã dùng.')
+            self.delete_account(user)
+            handler.response_cookie = self.session_cookie('', 0)
+            if os.environ.get('CAD_SMTP_HOST'):
+                try:
+                    self.send_mail(user['email'], 'CAD Native - Tài khoản đã bị xoá',
+                                   'Tài khoản CAD Native và toàn bộ bản vẽ của bạn đã bị xoá theo yêu cầu. Thao tác này không thể hoàn tác.\n')
+                except ApiError:
+                    logging.warning('Account deletion email not delivered')
         elif action == 'unlink':
             provider = body.get('provider')
             identities = [i for i in user.get('identities', []) if i['provider'] != provider]
@@ -519,6 +765,8 @@ class CloudStore(FileVersions):
                     self.db.users.update_one({'id': existing['id']}, changes)
                     user = self.db.users.find_one({'id': existing['id']})
                     self.notify(user, f'Đã liên kết {label}', f'Tài khoản {label} có cùng email đã được liên kết để đăng nhập.')
+            if user is not None and user.get('totpEnabled'):
+                return finish('/login?twoFactor=1', [self.start_two_factor(user, 30, record['next'])], site=site)
             if user is None:
                 if not person['email']:
                     raise OAuthError('OAUTH_EMAIL_REQUIRED')
@@ -528,7 +776,7 @@ class CloudStore(FileVersions):
                     self.db.users.insert_one(user)
                 except DuplicateKeyError:
                     raise OAuthError('OAUTH_EMAIL_IN_USE')
-            return finish(record['next'], [self.sign_in(user, 30)], site=site)
+            return finish(record['next'], [self.sign_in(user, 30, handler)], site=site)
         except OAuthError as error:
             return finish(f'{back}?oauthError={error.code}', site=site)
 
@@ -781,7 +1029,10 @@ class CloudStore(FileVersions):
             for item in self.objects.list_objects(self.bucket, prefix=source['prefix']+'/', recursive=True):
                 self.objects.remove_object(self.bucket, item.object_name)
             self.objects.remove_object(self.bucket, source['stagingKey'])
-            self.db.drawings.update_one({'id': source['id']}, {'$set': {'purged': True}})
+            if source.get('accountDeleted'):
+                self.db.drawings.delete_one({'id': source['id']})
+            else:
+                self.db.drawings.update_one({'id': source['id']}, {'$set': {'purged': True}})
 
     def run(self, record):
         from .server import ARTIFACTS

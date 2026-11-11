@@ -4,6 +4,7 @@ import { LocaleSelector } from './components/LocaleSelector';
 import { PasswordField } from './components/PasswordField';
 import { AccountSettings } from './components/AccountSettings';
 import { OAuthButtons } from './components/OAuthButtons';
+import { TwoFactorLogin } from './components/account/TwoFactorLogin';
 import { FileLibrary } from './components/FileLibrary';
 import { ConversionNotifications } from './components/ConversionNotifications';
 import {
@@ -34,17 +35,21 @@ async function enqueueConversion(id: string, signal: AbortSignal) {
   }
 }
 
-// Google/GitHub/Facebook sign-in returns with ?oauthError=CODE or ?oauthLinked=provider:
-// read it once, then drop it from the address bar so a reload does not repeat the message.
+// Google/GitHub/Facebook sign-in returns with ?oauthError=CODE, ?oauthLinked=provider or
+// ?twoFactor=1 (code still needed): read it once, then drop it from the address bar so a
+// reload does not repeat the message. Linking returns to the Security tab of /account.
 function takeSignInResult() {
   const query = new URLSearchParams(window.location.search);
   const failed = query.get('oauthError'),
-    linked = query.get('oauthLinked');
-  if (!failed && !linked) return null;
+    linked = query.get('oauthLinked'),
+    twoFactor = query.get('twoFactor') === '1';
+  if (!failed && !linked && !twoFactor) return null;
   query.delete('oauthError');
   query.delete('oauthLinked');
+  query.delete('twoFactor');
   const rest = query.toString();
-  window.history.replaceState(null, '', window.location.pathname + (rest ? `?${rest}` : ''));
+  const hash = window.location.pathname === '/account' ? '#security' : window.location.hash;
+  window.history.replaceState(null, '', window.location.pathname + (rest ? `?${rest}` : '') + hash);
   const label = linked
     ? { google: 'Google', github: 'GitHub', facebook: 'Facebook' }[linked] || linked
     : '';
@@ -52,6 +57,7 @@ function takeSignInResult() {
     error: failed ? localizedError(failed) : '',
     message: linked ? i18n.t('auth.linkedDone', { provider: label }) : '',
     refresh: Boolean(linked),
+    twoFactor,
   };
 }
 
@@ -64,6 +70,8 @@ export default function AccountApp() {
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
   const [pending, setPending] = useState(false);
+  // Password or provider accepted; waiting for the authenticator / recovery code.
+  const [twoFactor, setTwoFactor] = useState(false);
   const [transfers, setTransfers] = useState<
     Record<string, NativeProgress & { filename: string; bytes: number }>
   >({});
@@ -75,6 +83,7 @@ export default function AccountApp() {
       if (!result) return;
       if (result.error) setError(result.error);
       if (result.message) setMessage(result.message);
+      if (result.twoFactor) setTwoFactor(true);
       if (result.refresh)
         void accountRequest<Account>('/auth/me')
           .then(setUser)
@@ -86,6 +95,7 @@ export default function AccountApp() {
       setRouteKey(window.location.pathname + window.location.search);
       setError('');
       setMessage('');
+      setTwoFactor(false);
       showSignInResult();
     };
     const expired = () => {
@@ -115,6 +125,7 @@ export default function AccountApp() {
     '/forgot-password',
     '/reset-password',
     '/verify-email',
+    '/confirm-email',
   ].includes(path);
   useEffect(() => {
     if (!checking && !user && !publicPage) navigate('/login');
@@ -131,11 +142,15 @@ export default function AccountApp() {
         throw new Error(t('account.passwordMismatch'));
       const token = new URLSearchParams(window.location.search).get('token');
       if (path === '/login') {
-        const account = await postAccount<Account>('/auth/login', {
+        const account = await postAccount<Account | { twoFactorRequired: true }>('/auth/login', {
           email: form.get('email'),
           password,
           remember: form.get('remember') === 'on',
         });
+        if ('twoFactorRequired' in account) {
+          setTwoFactor(true);
+          return;
+        }
         setUser(account);
         navigate('/files');
       } else if (path === '/register') {
@@ -157,6 +172,10 @@ export default function AccountApp() {
         await postAccount<{ message: string }>('/auth/verify-email', { token });
         setMessage(t('account.updated'));
         if (user) setUser({ ...user, verified: true });
+      } else if (path === '/confirm-email') {
+        await postAccount<{ message: string }>('/auth/confirm-email', { token });
+        setMessage(t('auth.emailChanged'));
+        if (user) setUser(await accountRequest<Account>('/auth/me'));
       } else {
         await postAccount<{ message: string }>('/auth/reset-password', { token, password });
         setMessage(t('account.updated'));
@@ -259,6 +278,7 @@ export default function AccountApp() {
     '/forgot-password': t('account.forgot'),
     '/reset-password': t('account.reset'),
     '/verify-email': t('account.verify'),
+    '/confirm-email': t('auth.confirmEmail'),
     '/account': t('account.account'),
     '/files': t('account.library'),
   };
@@ -287,9 +307,21 @@ export default function AccountApp() {
             )}
           </div>
         </header>
-        <main className={path === '/files' ? 'library-page' : 'auth-card'}>
+        <main
+          className={
+            path === '/files'
+              ? 'library-page'
+              : path === '/account'
+                ? 'auth-card account-card'
+                : 'auth-card'
+          }
+        >
           <span className="portal-eyebrow">{t('account.eyebrow')}</span>
-          <h1>{titles[path] || t('account.login')}</h1>
+          <h1>
+            {path === '/login' && twoFactor
+              ? t('auth.twoFactor')
+              : titles[path] || t('account.login')}
+          </h1>
           {error && (
             <p className="portal-error" role="alert">
               {error}
@@ -322,6 +354,15 @@ export default function AccountApp() {
                 }}
               />
             </>
+          ) : path === '/login' && twoFactor ? (
+            <TwoFactorLogin
+              onSignedIn={(account, next) => {
+                setUser(account);
+                setTwoFactor(false);
+                navigate(next);
+              }}
+              onCancel={() => setTwoFactor(false)}
+            />
           ) : path === '/account' && user ? (
             <AccountSettings
               user={user}
@@ -352,7 +393,7 @@ export default function AccountApp() {
                   <input type="email" name="email" autoComplete="email" maxLength={254} required />
                 </label>
               )}
-              {!['/forgot-password', '/verify-email'].includes(path) && (
+              {!['/forgot-password', '/verify-email', '/confirm-email'].includes(path) && (
                 <PasswordField
                   label={t('account.password')}
                   name="password"

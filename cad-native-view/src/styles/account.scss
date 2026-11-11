@@ -604,10 +604,26 @@
   }
 }
 
-.row-transfer {display:flex;flex-direction:column;gap:5px;margin-top:8px;max-width:320px;font-size:11px;color:#b6ed9a;}
-.row-transfer progress {width:100%;height:5px;accent-color:#b6ed9a;}
-.row-transfer-error {color:#f0a5a5;}
-.uploading-row {background:#b6ed9a08;}
+.row-transfer {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  margin-top: 8px;
+  max-width: 320px;
+  font-size: 11px;
+  color: #b6ed9a;
+}
+.row-transfer progress {
+  width: 100%;
+  height: 5px;
+  accent-color: #b6ed9a;
+}
+.row-transfer-error {
+  color: #f0a5a5;
+}
+.uploading-row {
+  background: #b6ed9a08;
+}
 
 /* Sign-in with Google / GitHub / Facebook, and account settings sections. */
 .oauth-sign-in {
@@ -642,7 +658,9 @@
   height: 22px;
   padding: 0 4px;
   border-radius: 5px;
-  font: 700 12px/1 Arial, sans-serif;
+  font:
+    700 12px/1 Arial,
+    sans-serif;
   color: #fff;
   background: #405260;
 }
@@ -699,4 +717,139 @@
   color: #899cab;
   font-size: 12px;
   overflow-wrap: anywhere;
+}
+
+/* Account settings: tabs, two-step verification, devices, danger zone. */
+.oauth-button:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+.oauth-note {
+  text-align: center;
+}
+.auth-card.account-card {
+  width: min(640px, calc(100% - 32px));
+}
+.settings-tabs {
+  display: flex;
+  gap: 4px;
+  border-bottom: 1px solid #35424c;
+  overflow-x: auto;
+}
+.settings-tabs button {
+  padding: 9px 12px;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  background: none;
+  color: #899cab;
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.settings-tabs button.active {
+  color: #e1e9ef;
+  border-bottom-color: #afe591;
+}
+.settings-panel {
+  display: grid;
+  gap: 32px;
+}
+.settings-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.button.danger {
+  background: #a63939;
+  border-color: #d15c5c;
+  color: #fff;
+  &:hover:not(:disabled) {
+    background: #b94545;
+  }
+}
+.setup-key {
+  display: grid;
+  gap: 6px;
+  padding: 12px;
+  border: 1px solid #405260;
+  border-radius: 8px;
+  font-size: 12px;
+  color: #899cab;
+}
+.setup-key code,
+.recovery-codes code {
+  color: #e1e9ef;
+  font:
+    600 14px/1.4 ui-monospace,
+    Consolas,
+    monospace;
+  letter-spacing: 1px;
+  overflow-wrap: anywhere;
+}
+.recovery-codes {
+  display: grid;
+  gap: 10px;
+}
+.recovery-codes ol {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(120px, 1fr));
+  gap: 6px 16px;
+  margin: 0;
+  padding: 12px 12px 12px 32px;
+  border: 1px dashed #405260;
+  border-radius: 8px;
+}
+.session-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 8px;
+}
+.session-list li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 12px;
+  border: 1px solid #405260;
+  border-radius: 8px;
+}
+.session-list li > div {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+.session-badge {
+  justify-self: start;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: #2f4a2a;
+  color: #afe591;
+  font-size: 10px;
+  font-weight: 600;
+}
+.danger-zone {
+  padding: 16px;
+  border: 1px solid #7a3434;
+  border-radius: 10px;
+}
+.danger-zone h2 {
+  color: #ffb4b4;
+}
+.two-factor-setup {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 16px;
+}
+.two-factor-setup .setup-key {
+  flex: 1 1 220px;
+}
+.qr-code {
+  flex: none;
+  max-width: 100%;
+  height: auto;
+  border-radius: 8px;
 }

@@ -38,10 +38,22 @@ export interface Account {
   username?: string | null;
   hasPassword?: boolean;
   identities?: AccountIdentity[];
+  twoFactor?: boolean;
+  recoveryCodesLeft?: number;
 }
 export interface SignInProvider {
   id: string;
   label: string;
+  /** False when the server has no credentials for it: the button is shown greyed out. */
+  enabled: boolean;
+}
+export interface AccountSession {
+  id: string;
+  current: boolean;
+  userAgent: string;
+  createdAt?: string | null;
+  lastSeenAt?: string | null;
+  expiresAt: string;
 }
 export interface StoredDrawing {
   id: string;

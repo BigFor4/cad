@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { accountRequest, type SignInProvider } from './accountClient';
 
-// Providers come from the server: a button appears only when its credentials are configured.
+// Providers come from the server with an enabled flag (credentials configured or not).
 export function useSignInProviders() {
   const [providers, setProviders] = useState<SignInProvider[] | null>(null);
   useEffect(() => {

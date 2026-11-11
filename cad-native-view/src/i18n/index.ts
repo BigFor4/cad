@@ -18,6 +18,8 @@ import { paginationTranslations } from './pagination';
 import { libraryBulkTranslations } from './libraryBulk';
 import { interfaceTranslations } from './interface';
 import { authTranslations } from './auth';
+import { drawingToolTranslations } from './drawingTools';
+import { accountSecurityTranslations } from './accountSecurity';
 
 export const locales = [
   { code: 'vi', label: 'Vietnamese', nativeLabel: 'Tiếng Việt' },
@@ -77,6 +79,8 @@ void i18n.use(initReactI18next).init({
           ...paginationTranslations[code],
           ...libraryBulkTranslations[code],
           ...authTranslations[code],
+          ...drawingToolTranslations[code],
+          ...accountSecurityTranslations[code],
         },
       },
     ]),

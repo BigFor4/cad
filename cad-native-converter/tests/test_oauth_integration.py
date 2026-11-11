@@ -10,7 +10,9 @@ import threading
 import unittest
 import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from urllib.parse import parse_qs, urlencode, urlsplit
+import re
+import time
+from urllib.parse import parse_qs, quote, urlencode, urlsplit
 from urllib.request import urlopen
 
 from cad_native.server import Server
@@ -82,7 +84,7 @@ class OAuthIntegrationTests(unittest.TestCase):
         connection.close()
         return result
 
-    def sign_in(self, provider, profile, mode='login', cookie='', tamper=False):
+    def sign_in(self, provider, profile, mode='login', cookie='', tamper=False, full=False):
         code = uuid.uuid4().hex
         PROFILES[code] = profile
         status, _, cookies, location = self.call('GET', f'/auth/oauth/{provider}/start?mode={mode}', cookie=cookie)
@@ -93,7 +95,34 @@ class OAuthIntegrationTests(unittest.TestCase):
             'GET', f'/auth/oauth/{provider}/callback?' + urlencode({'code': code, 'state': state}),
             cookie='; '.join(filter(None, [held, cookie])))
         self.assertEqual(status, 302)
-        return location, cookies.get('cad_session', '')
+        return (location, cookies) if full else (location, cookies.get('cad_session', ''))
+
+    @staticmethod
+    def mails(address):
+        query = quote(f'to:"{address}"')
+        with urlopen(f'http://127.0.0.1:8025/api/v1/search?query={query}') as response:
+            return json.load(response)['messages']
+
+    def mail_link(self, address, page):
+        for message in self.mails(address):
+            with urlopen('http://127.0.0.1:8025/api/v1/message/' + message['ID']) as response:
+                text = json.load(response)['Text']
+            for link in re.findall(r'https?://\S+', text):
+                if '/' + page + '?' in link:
+                    return parse_qs(urlsplit(link).query)['token'][0]
+        self.fail(f'no {page} link mailed to {address}')
+
+    def enable_two_factor(self, cookie):
+        from cad_native.cloud import totp_code
+        status, setup, _, _ = self.call('POST', '/auth/2fa-setup', {}, cookie)
+        self.assertEqual(status, 200)
+        self.assertTrue(setup['uri'].startswith('otpauth://totp/'))
+        wrong = '000000' if totp_code(setup['secret'], int(time.time()) // 30) != '000000' else '111111'
+        self.assertEqual(self.call('POST', '/auth/2fa-enable', {'code': wrong}, cookie)[1]['error']['code'], 'INVALID_2FA_CODE')
+        step = int(time.time()) // 30
+        status, enabled, _, _ = self.call('POST', '/auth/2fa-enable', {'code': totp_code(setup['secret'], step)}, cookie)
+        self.assertEqual((status, enabled['user']['twoFactor'], len(enabled['recoveryCodes'])), (200, True, 10))
+        return setup['secret'], step, enabled['recoveryCodes']
 
     @staticmethod
     def google(email, verified=True, subject=None):
@@ -105,6 +134,10 @@ class OAuthIntegrationTests(unittest.TestCase):
     def login(self, identifier, password):
         status, user, cookies, _ = self.call('POST', '/auth/login', {'email': identifier, 'password': password})
         return status, user, cookies.get('cad_session', '')
+
+    def setUp(self):
+        # Dedicated test database: the per-IP sign-in limit would otherwise trip across tests.
+        self.store.db.limits.delete_many({})
 
     def tearDown(self):
         users = list(self.store.db.users.find({'email': {'$regex': r'@oauth\.example$'}}))
@@ -192,9 +225,124 @@ class OAuthIntegrationTests(unittest.TestCase):
         self.assertIn('CAD Native - Mật khẩu đã thay đổi', subjects)
         self.assertEqual(self.login(email, 'next-password-123')[0], 200)
 
-    def test_providers_listed_only_when_configured(self):
+    def test_providers_listed_with_enabled_flag(self):
         providers = self.call('GET', '/auth/providers')[1]['providers']
-        self.assertEqual([p['id'] for p in providers], ['google', 'github', 'facebook'])
+        self.assertEqual([(p['id'], p['enabled']) for p in providers], [('google', True), ('github', True), ('facebook', True)])
+        saved = os.environ.pop('CAD_OAUTH_FACEBOOK_CLIENT_ID')
+        try:
+            providers = self.call('GET', '/auth/providers')[1]['providers']
+            self.assertEqual([p['enabled'] for p in providers], [True, True, False])
+            status, _, _, location = self.call('GET', '/auth/oauth/facebook/start?mode=login')
+            self.assertEqual((status, location), (302, self.origin + '/login?oauthError=OAUTH_DISABLED'))
+        finally:
+            os.environ['CAD_OAUTH_FACEBOOK_CLIENT_ID'] = saved
+
+    def test_two_factor_password_recovery_and_provider_sign_in(self):
+        from cad_native.cloud import totp_code
+        email = f't-{uuid.uuid4().hex[:8]}@oauth.example'
+        self.register(email)
+        _, _, cookie = self.login(email, 'test-password-123')
+        _, _, other = self.login(email, 'test-password-123')
+        secret, step, codes = self.enable_two_factor(cookie)
+        self.assertEqual(self.call('GET', '/auth/me', cookie=other)[0], 401)  # older sessions signed out
+        self.assertEqual(self.call('GET', '/auth/me', cookie=cookie)[0], 200)
+        status, body, cookies, _ = self.call('POST', '/auth/login', {'email': email, 'password': 'test-password-123'})
+        self.assertEqual((status, body, 'cad_session' in cookies), (200, {'twoFactorRequired': True}, False))
+        pending = cookies['cad_2fa']
+        self.assertEqual(self.call('POST', '/auth/login-2fa', {'code': totp_code(secret, step)}, pending)[1]['error']['code'], 'INVALID_2FA_CODE')  # replay
+        status, body, cookies, _ = self.call('POST', '/auth/login-2fa', {'code': totp_code(secret, step + 1)}, pending)
+        self.assertEqual((status, body['next'], body['user']['email']), (200, '/files', email))
+        self.assertEqual(self.call('GET', '/auth/me', cookie=cookies['cad_session'])[0], 200)
+        self.assertEqual(self.call('POST', '/auth/login-2fa', {'code': '123456'}, pending)[1]['error']['code'], 'TWO_FACTOR_EXPIRED')
+        self.assertEqual(self.call('POST', '/auth/login-2fa', {'code': '123456'})[1]['error']['code'], 'TWO_FACTOR_EXPIRED')
+        pending = self.call('POST', '/auth/login', {'email': email, 'password': 'test-password-123'})[2]['cad_2fa']
+        status, body, cookies, _ = self.call('POST', '/auth/login-2fa', {'code': codes[0].upper()}, pending)
+        self.assertEqual((status, body['user']['recoveryCodesLeft']), (200, 9))
+        pending = self.call('POST', '/auth/login', {'email': email, 'password': 'test-password-123'})[2]['cad_2fa']
+        self.assertEqual(self.call('POST', '/auth/login-2fa', {'code': codes[0]}, pending)[1]['error']['code'], 'INVALID_2FA_CODE')
+        for _ in range(4):
+            self.call('POST', '/auth/login-2fa', {'code': 'ffffffff'}, pending)
+        self.assertEqual(self.call('POST', '/auth/login-2fa', {'code': codes[1]}, pending)[1]['error']['code'], 'TWO_FACTOR_EXPIRED')
+        subjects = [m['Subject'] for m in self.mails(email)]
+        self.assertIn('CAD Native - Đã bật xác thực 2 lớp', subjects)
+        self.assertIn('CAD Native - Đã dùng mã dự phòng', subjects)
+        # New recovery codes replace the old ones; disabling needs a valid code.
+        status, body, _, _ = self.call('POST', '/auth/2fa-recovery-codes', {'code': codes[2]}, cookie)
+        self.assertEqual((status, body['user']['recoveryCodesLeft']), (200, 10))
+        self.assertEqual(self.call('POST', '/auth/2fa-disable', {'code': codes[3]}, cookie)[1]['error']['code'], 'INVALID_2FA_CODE')
+        status, body, _, _ = self.call('POST', '/auth/2fa-disable', {'code': body['recoveryCodes'][0]}, cookie)
+        self.assertEqual((status, body['twoFactor']), (200, False))
+        self.assertEqual(self.login(email, 'test-password-123')[0], 200)
+        # A provider sign-in also asks for the second factor.
+        google = self.google(f'tg-{uuid.uuid4().hex[:8]}@oauth.example')
+        _, gcookie = self.sign_in('google', google)
+        gsecret, gstep, _ = self.enable_two_factor(gcookie)
+        location, cookies = self.sign_in('google', google, full=True)
+        self.assertEqual((location, 'cad_session' in cookies), (self.origin + '/login?twoFactor=1', False))
+        status, body, cookies, _ = self.call('POST', '/auth/login-2fa', {'code': totp_code(gsecret, gstep + 1)}, cookies['cad_2fa'])
+        self.assertEqual((status, body['user']['email']), (200, google['info']['email']))
+
+    def test_sessions_are_listed_and_revoked(self):
+        email = f'v-{uuid.uuid4().hex[:8]}@oauth.example'
+        self.register(email)
+        a, b = self.login(email, 'test-password-123')[2], self.login(email, 'test-password-123')[2]
+        items = self.call('GET', '/auth/sessions', cookie=a)[1]['items']
+        self.assertEqual((len(items), [i['current'] for i in items]), (2, [True, False]))
+        self.assertEqual(self.call('POST', '/auth/revoke-session', {'id': items[1]['id']}, a)[0], 200)
+        self.assertEqual(self.call('GET', '/auth/me', cookie=b)[0], 401)
+        self.assertEqual(self.call('POST', '/auth/revoke-session', {'id': 'missing'}, a)[0], 404)
+        c = self.login(email, 'test-password-123')[2]
+        self.assertEqual(self.call('POST', '/auth/revoke-other-sessions', {}, a)[1], {'revoked': 1})
+        self.assertEqual((self.call('GET', '/auth/me', cookie=c)[0], self.call('GET', '/auth/me', cookie=a)[0]), (401, 200))
+        own = self.call('GET', '/auth/sessions', cookie=a)[1]['items'][0]['id']
+        status, _, cookies, _ = self.call('POST', '/auth/revoke-session', {'id': own}, a)
+        self.assertEqual((status, cookies.get('cad_session')), (200, 'cad_session='))
+        self.assertEqual(self.call('GET', '/auth/me', cookie=a)[0], 401)
+
+    def test_email_changes_only_after_new_address_confirms(self):
+        email, new = f'e-{uuid.uuid4().hex[:8]}@oauth.example', f'n-{uuid.uuid4().hex[:8]}@oauth.example'
+        taken = f'k-{uuid.uuid4().hex[:8]}@oauth.example'
+        self.register(email)
+        self.register(taken)
+        cookie = self.login(email, 'test-password-123')[2]
+        self.assertEqual(self.call('POST', '/auth/change-email', {'email': new, 'password': 'wrong-password'}, cookie)[1]['error']['code'], 'WRONG_PASSWORD')
+        self.assertEqual(self.call('POST', '/auth/change-email', {'email': taken, 'password': 'test-password-123'}, cookie)[1]['error']['code'], 'EMAIL_EXISTS')
+        self.assertEqual(self.call('POST', '/auth/change-email', {'email': email, 'password': 'test-password-123'}, cookie)[1]['error']['code'], 'SAME_EMAIL')
+        status, body, _, _ = self.call('POST', '/auth/change-email', {'email': new.upper(), 'password': 'test-password-123'}, cookie)
+        self.assertEqual((status, body), (200, {'pendingEmail': new}))
+        self.assertEqual(self.call('GET', '/auth/me', cookie=cookie)[1]['email'], email)
+        token = self.mail_link(new, 'confirm-email')
+        self.assertEqual(self.call('POST', '/auth/confirm-email', {'token': token})[0], 200)
+        self.assertEqual(self.call('POST', '/auth/confirm-email', {'token': token})[0], 400)
+        me = self.call('GET', '/auth/me', cookie=cookie)[1]
+        self.assertEqual((me['email'], me['verified']), (new, True))
+        self.assertEqual((self.login(new, 'test-password-123')[0], self.login(email, 'test-password-123')[0]), (200, 401))
+        subjects = [m['Subject'] for m in self.mails(email)]
+        self.assertIn('CAD Native - Yêu cầu đổi email', subjects)
+        self.assertIn('CAD Native - Email đăng nhập đã thay đổi', subjects)
+
+    def test_delete_account_removes_user_sessions_and_drawings(self):
+        email = f'd-{uuid.uuid4().hex[:8]}@oauth.example'
+        self.register(email)
+        status, user, cookie = self.login(email, 'test-password-123')
+        status, upload, _, _ = self.call('POST', '/v1/drawings/uploads', {'filename': 'a.cadview', 'bytes': 10, 'formatForm': 'THREEJSVIEW'}, cookie)
+        self.assertEqual(status, 201)
+        self.assertEqual(self.call('POST', '/auth/delete-account', {'password': 'wrong-password'}, cookie)[1]['error']['code'], 'WRONG_PASSWORD')
+        status, _, cookies, _ = self.call('POST', '/auth/delete-account', {'password': 'test-password-123'}, cookie)
+        self.assertEqual((status, cookies.get('cad_session')), (200, 'cad_session='))
+        self.assertEqual(self.call('GET', '/auth/me', cookie=cookie)[0], 401)
+        self.assertEqual(self.login(email, 'test-password-123')[0], 401)
+        self.assertIsNone(self.store.db.users.find_one({'id': user['id']}))
+        self.assertEqual(self.store.db.files.count_documents({'ownerId': user['id']}), 0)
+        self.assertEqual(self.store.db.drawings.count_documents({'ownerId': user['id'], 'accountDeleted': {'$ne': True}}), 0)
+        self.assertIn('CAD Native - Tài khoản đã bị xoá', [m['Subject'] for m in self.mails(email)])
+        self.store.db.drawings.delete_many({'ownerId': user['id']})
+        google = f'dg-{uuid.uuid4().hex[:8]}@oauth.example'
+        _, gcookie = self.sign_in('google', self.google(google))
+        self.enable_two_factor(gcookie)
+        self.assertEqual(self.call('POST', '/auth/delete-account', {'confirm': 'someone@else.example'}, gcookie)[1]['error']['code'], 'CONFIRM_MISMATCH')
+        self.assertEqual(self.call('POST', '/auth/delete-account', {'confirm': google}, gcookie)[1]['error']['code'], 'INVALID_2FA_CODE')
+        self.assertEqual(self.store.db.users.count_documents({'email': google}), 1)
 
 
 if __name__ == '__main__':

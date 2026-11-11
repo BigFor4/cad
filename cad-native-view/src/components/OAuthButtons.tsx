@@ -12,6 +12,7 @@ export function ProviderMark({ id }: { id: string }) {
   );
 }
 
+// Every supported provider is shown; one without server credentials is greyed out.
 export function OAuthButtons({ next }: { next?: string }) {
   const { t } = useTranslation();
   const providers = useSignInProviders();
@@ -26,12 +27,17 @@ export function OAuthButtons({ next }: { next?: string }) {
           key={provider.id}
           type="button"
           className={`button secondary oauth-button oauth-${provider.id}`}
+          disabled={!provider.enabled}
+          title={provider.enabled ? undefined : t('auth.providerNotConfigured')}
           onClick={() => window.location.assign(oauthStartUrl(provider.id, 'login', next))}
         >
           <ProviderMark id={provider.id} />
           {t('auth.continueWith', { provider: provider.label })}
         </button>
       ))}
+      {!providers.some((provider) => provider.enabled) && (
+        <small className="portal-muted oauth-note">{t('auth.noProviders')}</small>
+      )}
     </div>
   );
 }

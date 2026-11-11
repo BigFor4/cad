@@ -68,6 +68,7 @@ import { createTransformSession } from './DrawingTransformSession.mjs';
 import { createBatchTransformPreview } from './DrawingBatchTransformPreview.mjs';
 import { SetDrawingTransformCommand } from './commands/SetDrawingTransformCommand.js';
 import { getNearestSegmentSide, offsetCircleRadius, offsetPolyline } from './DrawingOffset.mjs';
+import { createModifyTools, joinSelection, divideSelection, rectangularArraySelection } from './DrawingModifyTools.mjs';
 import { getMeshBoundarySegments, getMeshGroupBoundarySegments } from './DrawingSelectionGeometry.mjs';
 import { getDrawingLinePositions } from './DrawingLineGeometry.mjs';
 import { createDrawingRenderScheduler } from './DrawingRenderScheduler.mjs';
@@ -6562,6 +6563,232 @@ function Viewport( editor ) {
 		signals.modifyPromptChanged.dispatch( 'OFFSET: select another object, or press Esc to finish' );
 	}
 
+	// CAD modify / inquiry tools (EXTEND, FILLET, CHAMFER, BREAK, LENGTHEN,
+	// ARRAYPOLAR, POLYGON, ANGLE, ID) and the selection commands JOIN, DIVIDE and
+	// ARRAYRECT. Prompts and click sequences live in DrawingModifyTools.mjs and
+	// the geometry in DrawingModifyGeometry.mjs; this block adapts the viewport.
+	const isModifiableLine = object => Boolean( object?.isLine && object.parent && object.visible !== false && object.userData.drawType !== 'text' && ! object.userData.cadDisplayOnly && ! object.userData.layerLocked && ! object.userData.locked && ! object.userData?.odaMergedRender );
+
+	function modifyToolPath( object, pair = null ) {
+		if ( ! isModifiableLine( object ) ) return null;
+		const world = getTrimWorldPoints( object ).map( point => ( { x: point.x, z: point.z } ) );
+		if ( object.isLineSegments ) {
+			if ( pair === null || pair * 2 + 1 >= world.length ) return null;
+			return { object, path: [ world[ pair * 2 ], world[ pair * 2 + 1 ] ], closed: false, pair };
+		}
+		if ( world.length < 2 ) return null;
+		const type = object.userData.editData?.type;
+		const ends = Math.hypot( world[ 0 ].x - world[ world.length - 1 ].x, world[ 0 ].z - world[ world.length - 1 ].z );
+		const closed = Boolean( object.userData.editData?.closed || type === 'box' || type === 'circle' ) || ( world.length > 2 && ends < 1e-7 );
+		if ( closed && ends >= 1e-7 ) world.push( { ...world[ 0 ] } );
+		return { object, path: world, closed, pair: null };
+	}
+
+	function modifyToolPick( event ) {
+		const screen = getMousePosition( container.dom, event.clientX, event.clientY );
+		const pointer = { x: screen[ 0 ], y: screen[ 1 ] };
+		const hit = selector.getPointerIntersects( pointer, camera ).find( entry => entry.object?.isLine && entry.object.userData.drawType !== 'text' );
+		const object = hit?.object?.userData?.odaMergedRender ? getClickBoxObject( pointer, isModifiableLine ) : hit?.object;
+		if ( ! isModifiableLine( object ) ) return null;
+		let pair = null;
+		if ( object.isLineSegments ) {
+			const cursor = getDrawingPoint( event, true );
+			const world = getTrimWorldPoints( object );
+			let best = Infinity;
+			for ( let index = 0; cursor && index + 1 < world.length; index += 2 ) {
+				const start = world[ index ], end = world[ index + 1 ];
+				const dx = end.x - start.x, dz = end.z - start.z, size = dx * dx + dz * dz;
+				const t = size ? Math.max( 0, Math.min( 1, ( ( cursor.x - start.x ) * dx + ( cursor.z - start.z ) * dz ) / size ) ) : 0;
+				const gap = Math.hypot( cursor.x - start.x - dx * t, cursor.z - start.z - dz * t );
+				if ( gap < best ) { best = gap; pair = index / 2; }
+			}
+		}
+		return modifyToolPath( object, pair );
+	}
+
+	function modifyToolLineColor( like ) {
+		const material = Array.isArray( like?.material ) ? like.material[ 0 ] : like?.material;
+		if ( like?.userData?.lineColor !== undefined ) return like.userData.lineColor;
+		return material?.color && ! material.vertexColors ? material.color.getHex() : drawingStyle.lineColor;
+	}
+
+	function modifyToolNewLine( points, closed, like, name ) {
+		const vectors = points.map( point => new THREE.Vector3( point.x, 0, point.z ) );
+		const color = like ? modifyToolLineColor( like ) : drawingStyle.lineColor;
+		const opacity = like ? 1 : drawingStyle.opacity ?? 1;
+		const line = new THREE.Line(
+			new THREE.BufferGeometry().setFromPoints( closed ? vectors.concat( [ vectors[ 0 ].clone() ] ) : vectors ),
+			new THREE.LineBasicMaterial( { color, transparent: opacity < 1, opacity } )
+		);
+		line.name = name || 'Polyline';
+		line.userData.lineColor = color;
+		line.userData.odaEditorCreated = true;
+		addEditHandles( line, vectors.map( vector => vector.clone() ), 'points', closed );
+		ensureDrawingIdentity( line, like ? getDrawingLayerForObject( like ) : 'ODA_MARKUP' );
+		return line;
+	}
+
+	function modifyToolReplacement( source, paths, closed ) {
+		const replacement = source.clone( false );
+		const vectors = paths.map( path => path.map( point => new THREE.Vector3( point.x, 0, point.z ) ) );
+		const drawn = source.isLineSegments
+			? vectors.flatMap( path => path.slice( 1 ).flatMap( ( point, index ) => [ path[ index ], point ] ) )
+			: closed ? vectors[ 0 ].concat( [ vectors[ 0 ][ 0 ].clone() ] ) : vectors[ 0 ];
+		replacement.visible = true;
+		replacement.geometry = new THREE.BufferGeometry().setFromPoints( drawn );
+		replacement.material = getTrimReplacementMaterial( source );
+		replacement.position.set( 0, 0, 0 ); replacement.quaternion.identity(); replacement.scale.set( 1, 1, 1 ); replacement.updateMatrix();
+		replacement.userData = { ...source.userData };
+		clearMergedRenderMarker( replacement );
+		// The analytic native descriptor no longer matches the edited polyline.
+		for ( const key of [ 'drawingDescriptor', 'drawingGeometryEdit', 'cadAllowAnalyticSnaps' ] ) delete replacement.userData[ key ];
+		replacement.userData.trimSourceId = source.userData.drawingEntityId || source.userData.trimSourceId || `entity:${ source.uuid }`;
+		if ( source.isLineSegments || ! source.userData.editData ) delete replacement.userData.editData;
+		else addEditHandles( replacement, vectors[ 0 ].map( point => point.clone() ), 'points', closed );
+		return replacement;
+	}
+
+	// One undo step: replace each edited source by its new pieces and add new entities.
+	function modifyToolReplace( edits, additions = [] ) {
+		const commands = [];
+		const byObject = new Map();
+		for ( const edit of edits ) {
+			if ( ! byObject.has( edit.pick.object ) ) byObject.set( edit.pick.object, [] );
+			byObject.get( edit.pick.object ).push( edit );
+		}
+		for ( const [ object, objectEdits ] of byObject ) {
+			removeEditHandles( object );
+			commands.push( new RemoveObjectCommand( editor, object ) );
+			if ( object.isLineSegments ) {
+				const world = getTrimWorldPoints( object ).map( point => ( { x: point.x, z: point.z } ) );
+				const replaced = new Set( objectEdits.map( edit => edit.pick.pair ) );
+				const paths = [];
+				for ( let index = 0; index + 1 < world.length; index += 2 ) if ( ! replaced.has( index / 2 ) ) paths.push( [ world[ index ], world[ index + 1 ] ] );
+				for ( const edit of objectEdits ) paths.push( ...edit.paths.filter( path => path.length >= 2 ) );
+				if ( paths.length ) commands.push( new AddObjectCommand( editor, modifyToolReplacement( object, paths, false ), false ) );
+				continue;
+			}
+			for ( const edit of objectEdits ) for ( const path of edit.paths ) {
+				if ( path.length < 2 ) continue;
+				const closed = Boolean( edit.closed ) && path.length > 2;
+				commands.push( new AddObjectCommand( editor, modifyToolReplacement( object, [ path ], closed ), false ) );
+			}
+		}
+		for ( const addition of additions ) {
+			if ( addition.points?.length < 2 ) continue;
+			commands.push( new AddObjectCommand( editor, modifyToolNewLine( addition.points, Boolean( addition.closed ), addition.like?.object || null, addition.name ), false ) );
+		}
+		if ( ! commands.length ) return false;
+		clearPreview();
+		editor.execute( new MultiCmdsCommand( editor, commands ) );
+		editor.selectObjects?.( [] );
+		render();
+		return true;
+	}
+
+	function modifyToolCopies( targets, matrices ) {
+		const copies = [];
+		for ( const matrix of matrices ) for ( const source of targets ) {
+			source.updateMatrixWorld( true );
+			const clone = cloneForClipboard( source );
+			if ( clone.userData.editData ) addEditHandles( clone, clone.userData.editData.points, clone.userData.editData.type, clone.userData.editData.closed );
+			clone.matrix.copy( source.matrixWorld ).premultiply( matrix );
+			clone.matrix.decompose( clone.position, clone.quaternion, clone.scale );
+			clone.updateMatrixWorld( true );
+			copies.push( clone );
+		}
+		if ( copies.length ) editor.execute( new AddMultipleObjectsCommand( editor, copies ) );
+		render();
+		return copies.length;
+	}
+
+	function modifyToolSelection() {
+		const targets = getEditTargets().filter( target => target && target !== scene && target !== camera );
+		try { return editor.prepareCadEditObjects?.( targets ) || targets; } catch ( error ) { transformPrompt( error.message ); return []; }
+	}
+
+	function modifyToolCad( point ) {
+		const matrix = scene.userData.cadCoordinates?.viewToWcs;
+		if ( Array.isArray( matrix ) && matrix.length === 16 ) {
+			const world = new THREE.Vector3( point.x, 0, point.z ).applyMatrix4( new THREE.Matrix4().fromArray( matrix ).transpose() );
+			if ( Number.isFinite( world.x ) && Number.isFinite( world.y ) ) return { x: world.x, y: world.y };
+		}
+		return { x: - point.x, y: point.z };
+	}
+
+	const modifyToolApi = {
+		prompt: transformPrompt,
+		point: event => { const point = getDrawingPoint( event ); return point ? { x: point.x, z: point.z } : null; },
+		cursor: event => { const point = getDrawingPoint( event, true ); return point ? { x: point.x, z: point.z } : null; },
+		pick: modifyToolPick,
+		pathOf: object => modifyToolPath( object ),
+		boundaries: pick => {
+			const segments = getTrimCutterSegments( pick.object ).map( segment => segment.map( point => ( { x: point.x, z: point.z } ) ) );
+			// Other pairs of the same LINE batch are separate CAD lines and also bound.
+			if ( pick.object.isLineSegments ) {
+				const world = getTrimWorldPoints( pick.object );
+				for ( let index = 0; index + 1 < world.length; index += 2 ) if ( index / 2 !== pick.pair ) segments.push( [ { x: world[ index ].x, z: world[ index ].z }, { x: world[ index + 1 ].x, z: world[ index + 1 ].z } ] );
+			}
+			return segments;
+		},
+		replace: modifyToolReplace,
+		highlight: picks => { if ( picks.length ) updatePreviewPaths( picks.map( pick => pick.path.map( point => new THREE.Vector3( point.x, 0.05, point.z ) ) ) ); else clearPreview(); },
+		previewPaths: paths => updatePreviewPaths( paths.map( path => path.map( point => new THREE.Vector3( point.x, 0, point.z ) ) ) ),
+		clearPreview: () => { clearPreview(); render(); },
+		selection: modifyToolSelection,
+		finish: () => editor.setDrawingMode( 'select' ),
+		toCad: modifyToolCad,
+		joinTolerance: () => Math.max( 1e-6, getWorldUnitsPerPixel( camera, new THREE.Vector3() ) * 0.01 ),
+		addPolylines: items => {
+			for ( const item of items ) {
+				const vectors = item.points.map( point => new THREE.Vector3( point.x, 0, point.z ) );
+				addLine( item.closed ? vectors.concat( [ vectors[ 0 ].clone() ] ) : vectors, item.name || 'Polyline', { points: vectors.map( vector => vector.clone() ), type: 'points', closed: Boolean( item.closed ) } );
+			}
+			commitPendingDrawings();
+			render();
+		},
+		addPoints: points => {
+			const markers = points.map( point => {
+				const [ markerPoint ] = getPointMarkerPoints( new THREE.Vector3( point.x, 0, point.z ) );
+				const marker = new THREE.Points(
+					new THREE.BufferGeometry().setFromPoints( [ markerPoint ] ),
+					new THREE.PointsMaterial( { color: drawingStyle.lineColor, size: 9, sizeAttenuation: false, depthTest: false } )
+				);
+				marker.name = 'Point';
+				marker.userData.drawType = 'point';
+				marker.userData.lineColor = drawingStyle.lineColor;
+				marker.userData.odaEditorCreated = true;
+				ensureDrawingIdentity( marker, 'ODA_MARKUP' );
+				return marker;
+			} );
+			if ( markers.length ) editor.execute( new AddMultipleObjectsCommand( editor, markers ) );
+			render();
+		},
+		arrayPolar: ( targets, center, angles ) => modifyToolCopies( targets, angles.map( angle => new THREE.Matrix4().makeTranslation( center.x, 0, center.z )
+			.multiply( new THREE.Matrix4().makeRotationY( angle ) )
+			.multiply( new THREE.Matrix4().makeTranslation( - center.x, 0, - center.z ) ) ) ),
+		arrayRect: ( targets, offsets ) => modifyToolCopies( targets, offsets.map( offset => new THREE.Matrix4().makeTranslation( - offset.x, 0, offset.y ) ) )
+	};
+	const modifyTools = createModifyTools( modifyToolApi );
+
+	editor.startModifyTool = ( mode, args = '' ) => {
+		if ( ! modifyTools.handles( mode ) ) return false;
+		const selection = mode === 'arraypolar' ? modifyToolSelection() : [];
+		editor.setDrawingEditMode?.( false );
+		editor.setDrawingMode( mode );
+		return modifyTools.begin( mode, args, selection );
+	};
+	editor.handleModifyToolInput = raw => modifyTools.handles( drawingMode ) && modifyTools.mode === drawingMode ? modifyTools.input( raw ) : false;
+	editor.getModifyToolPrompt = () => modifyTools.handles( drawingMode ) ? modifyTools.prompt() : '';
+	editor.runSelectionModify = ( command, values = [] ) => {
+		let message = '';
+		if ( command === 'JOIN' ) message = joinSelection( modifyToolApi );
+		if ( command === 'DIVIDE' ) message = divideSelection( modifyToolApi, values[ 0 ] );
+		if ( command === 'ARRAYRECT' ) message = rectangularArraySelection( modifyToolApi, ...values );
+		if ( message ) transformPrompt( message );
+		return message;
+	};
+
 
 	function getProjectedBounds( object ) {
 		const bounds = new THREE.Box3().setFromObject( object );
@@ -7115,6 +7342,8 @@ function Viewport( editor ) {
 		document.addEventListener( 'mouseup', onMouseUp );
 		if ( drawingMode !== 'select' ) {
 			event.preventDefault();
+			// Modify tools act on mouse up (like OFFSET); no drag stroke starts here.
+			if ( modifyTools.handles( drawingMode ) ) return;
 			const point = getDrawingPoint( event, drawingMode === 'trim' || drawingMode === 'eraser' );
 			if ( drawingMode === 'eraser' ) {
 				drawingStart = point;
@@ -7160,6 +7389,13 @@ function Viewport( editor ) {
 		}
 
 		if ( drawingMode !== 'select' ) {
+			if ( modifyTools.handles( drawingMode ) ) {
+				modifyTools.click( event );
+				document.removeEventListener( 'mouseup', onMouseUp );
+				event.preventDefault();
+				render();
+				return;
+			}
 			if ( drawingMode === 'offset' ) {
 				offsetAt( event );
 				document.removeEventListener( 'mouseup', onMouseUp );
@@ -7781,6 +8017,7 @@ function Viewport( editor ) {
 			scheduleTransformPreview();
 			return;
 		}
+		if ( ! cadTransform && modifyTools.handles( drawingMode ) ) { modifyTools.move( event ); render(); return; }
 		if ( cadTransform || ! drawingStart && drawingMode !== 'select' ) { getDrawingPoint( event ); render(); return; }
 		if ( drawingMode === 'offset' && offsetTarget ) {
 			const point = getDrawingPoint( event );
@@ -7988,6 +8225,7 @@ function Viewport( editor ) {
 			finishActiveDrawing();
 			cancelDrawings();
 			if ( drawingMode === 'offset' ) offsetTarget = null;
+			if ( modifyTools.handles( drawingMode ) ) modifyTools.reset();
 		}
 		if ( mode !== 'select' ) {
 			editor.deselect();
@@ -8000,6 +8238,11 @@ function Viewport( editor ) {
 		controls.enabled = true;
 	} );
 	signals.drawingCoordinateRequested.add( function ( value ) {
+		if ( modifyTools.handles( drawingMode ) ) {
+			const coordinate = parseDrawingWorldCoordinate( value, modifyTools.anchor() );
+			if ( coordinate ) { modifyTools.typedPoint( { x: coordinate.x, z: coordinate.z } ); render(); }
+			return;
+		}
 		const anchor = drawingPoints[ drawingPoints.length - 1 ];
         const coordinate = parseDrawingWorldCoordinate( value, anchor );
 		if ( coordinate && acceptDrawingPoint( new THREE.Vector3( coordinate.x, 0, coordinate.z ) ) ) render();

@@ -11,6 +11,7 @@ const drawTools = [
   ['CIRCLE', 'drawTool.circle', 'circle'],
   ['RECTANGLE', 'drawTool.box', 'rectangle'],
   ['POLYGON', 'drawTool.polygon', 'polygon'],
+  ['NGON', 'commandGuide.NGON.name', 'hexagon'],
   ['ELLIPSE', 'drawTool.ellipse', 'circle'],
   ['SPLINE', 'drawTool.spline', 'wave-sine'],
   ['ARROW', 'drawTool.arrow', 'arrow-up-right'],
@@ -32,6 +33,22 @@ const planSymbols = [
   ['TOILET', 'drawTool.toilet', 'toilet'],
   ['SINK', 'drawTool.sink', 'drop'],
   ['BATHTUB', 'drawTool.bathtub', 'bathtub'],
+] as const;
+
+// Pick-based and selection-based modify / inquiry commands (DrawingModifyTools.mjs).
+const modifyTools = [
+  ['EXTEND', 'arrow-line-right'],
+  ['FILLET', 'bezier-curve'],
+  ['CHAMFER', 'corners-in'],
+  ['BREAK', 'scissors'],
+  ['BREAKATPOINT', 'split-horizontal'],
+  ['JOIN', 'link'],
+  ['LENGTHEN', 'arrows-horizontal'],
+  ['ARRAYRECT', 'grid-four'],
+  ['ARRAYPOLAR', 'circles-three'],
+  ['DIVIDE', 'dots-three'],
+  ['ANGLE', 'angle'],
+  ['ID', 'crosshair'],
 ] as const;
 
 const arcMethods = [
@@ -59,7 +76,7 @@ export function DrawingToolsMenu({ editor, disabled, onCommand, activeCommand = 
   const trigger = useRef<HTMLButtonElement>(null);
   const menu = useRef<HTMLDivElement>(null);
   const [open, setOpen] = useState(false);
-  const [submenu, setSubmenu] = useState<'arc' | 'symbols' | null>(null);
+  const [submenu, setSubmenu] = useState<'arc' | 'symbols' | 'modify' | null>(null);
   const [rootPosition, setRootPosition] = useState({ left: 8, top: 8 });
   const [submenuPosition, setSubmenuPosition] = useState({ left: 8, top: 8 });
 
@@ -108,7 +125,7 @@ export function DrawingToolsMenu({ editor, disabled, onCommand, activeCommand = 
     setOpen(true);
   }
 
-  function openSubmenu(value: 'arc' | 'symbols') {
+  function openSubmenu(value: 'arc' | 'symbols' | 'modify') {
     if (submenu === value) return;
     const rootWidth = 238;
     const submenuWidth = 248;
@@ -199,6 +216,19 @@ export function DrawingToolsMenu({ editor, disabled, onCommand, activeCommand = 
               <button
                 type="button"
                 role="menuitem"
+                className={submenu === 'modify' || modifyTools.some(([command]) => command === activeCommand) ? 'active' : ''}
+                aria-haspopup="menu"
+                aria-expanded={submenu === 'modify'}
+                onMouseEnter={() => openSubmenu('modify')}
+                onClick={() => openSubmenu('modify')}
+              >
+                <i className="ph ph-wrench drawing-tool-icon" aria-hidden="true" />
+                <span>{t('drawMenu.modify')}</span>
+                <i className="ph ph-caret-right drawing-tool-icon menu-chevron" aria-hidden="true" />
+              </button>
+              <button
+                type="button"
+                role="menuitem"
                 onMouseEnter={() => setSubmenu(null)}
                 onClick={() => chooseCommand('DIST')}
                 className={activeCommand === 'DIST' ? 'active' : ''}
@@ -223,7 +253,13 @@ export function DrawingToolsMenu({ editor, disabled, onCommand, activeCommand = 
               <nav
                 className="drawing-tools-submenu"
                 role="menu"
-                aria-label={t(submenu === 'arc' ? 'drawMenu.arcMethods' : 'drawMenu.planSymbols')}
+                aria-label={t(
+                  submenu === 'arc'
+                    ? 'drawMenu.arcMethods'
+                    : submenu === 'modify'
+                      ? 'drawMenu.modify'
+                      : 'drawMenu.planSymbols',
+                )}
                 style={submenuPosition}
               >
                 {submenu === 'arc' ? (
@@ -260,6 +296,21 @@ export function DrawingToolsMenu({ editor, disabled, onCommand, activeCommand = 
                       Continue
                     </button>
                   </>
+                ) : submenu === 'modify' ? (
+                  modifyTools.map(([command, icon]) => (
+                    <button
+                      key={command}
+                      type="button"
+                      role="menuitem"
+                      title={command}
+                      onClick={() => chooseCommand(command)}
+                      className={activeCommand === command ? 'active' : ''}
+                      aria-current={activeCommand === command ? 'true' : undefined}
+                    >
+                      <i className={`ph ph-${icon} drawing-tool-icon`} aria-hidden="true" />
+                      <span>{t(`commandGuide.${command}.name`)}</span>
+                    </button>
+                  ))
                 ) : (
                   planSymbols.map(([command, label, icon]) => (
                     <button
